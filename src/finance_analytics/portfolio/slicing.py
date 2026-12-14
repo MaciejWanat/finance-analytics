@@ -17,6 +17,7 @@ same numbers as no filter.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 
 import pandas as pd
@@ -111,6 +112,24 @@ def part_flows(v: Valuation) -> pd.DataFrame:
     # Only bond flows carry a symbol that may have no row left (a series redeemed before the first valued day).
     flows["asset_class"] = flows["symbol"].map(classes).fillna("bond")
     return flows[FLOW_COLUMNS].sort_values("date", kind="stable", ignore_index=True)
+
+
+def without_accounts(v: Valuation, accounts: Collection[str]) -> Valuation:
+    """`v` without the rows, flows and income of `accounts`; `v` itself when none of them is in it.
+
+    For the bank accounts (D-102): their flows are their balance changes (D-027), so leaving out both the rows and the
+    flows leaves the investments with their own deposits, value and result. The total still runs over every day of
+    `v`, at zero where nothing is left."""
+    if not accounts:
+        return v
+    daily = v.daily[~v.daily["account_id"].isin(accounts)]
+    flows = v.flows[~v.flows["account_id"].isin(accounts)]
+    income = v.income[~v.income["account_id"].isin(accounts)] if not v.income.empty else v.income
+    if len(daily) == len(v.daily) and len(flows) == len(v.flows):
+        return v
+    last = v.total.index[-1] if not v.total.empty else v.last_day
+    return replace(v, daily=daily.reset_index(drop=True), flows=flows.reset_index(drop=True),
+                   income=income.reset_index(drop=True), last_day=last)
 
 
 def slice_valuation(v: Valuation, part: Slice) -> Valuation:

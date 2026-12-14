@@ -63,7 +63,9 @@ Profiled times are about 1.5–2× the real ones.
     `fx_pnl` and "Dzisiaj" over the whole history, with its breakdown by source (`attribution.daily_sources`,
     the same price and currency tables as `fx_pnl` once more, D-088) (cheap vector maths, still the largest part); the shadow S&P 500
     portfolio of the period with the portfolio's currency mix (`benchmark.compare` with `fx_daily` from the same
-    `daily_sources`, vector maths, D-090); in 1D instead its 5-minute version (`benchmark.compare_day`, from the
+    `daily_sources`, vector maths, D-090), on the investments only (D-102: `slicing.without_accounts` drops the
+    bank accounts, a filter of a few thousand rows, and `daily_sources` runs once more on them, ~17 ms on the
+    demo, only when bank accounts exist; "Wpłacony kapitał" and "Zysk do wpłat" use the same); in 1D instead its 5-minute version (`benchmark.compare_day`, from the
     S&P 500's saved quotes, `ui.data.load_index_day`, one more read of `intraday_quotes`, D-091) and the currency
     tile from the 5-minute rows (one group-by); "Rocznie od początku" (D-095): one XIRR from the first day to
     today (two with the CPI factor), its earlier points cached per data version (`xirr_history`, a few dozen XIRR

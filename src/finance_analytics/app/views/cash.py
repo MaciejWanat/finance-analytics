@@ -211,7 +211,8 @@ if not stale.empty:
     st.warning(f"Saldo starsze niż {STALE_DAYS} dni: {names}. Dopisz nowe, żeby wartość portfela była aktualna.",
                icon=":material/schedule:")
 st.caption(":material/info: Zmiany salda między wpisami liczą się jak wpłaty i wypłaty, więc gotówka nie pokazuje "
-           "zwrotu (odsetki z konta też nie). Zmienia ją tylko kurs walut przy kontach w obcej walucie.")
+           "zwrotu (odsetki z konta też nie). Zmienia ją tylko kurs walut przy kontach w obcej walucie. Na Portfelu "
+           "salda banków nie wchodzą do wpłaconego kapitału ani do porównania z S&P 500.")
 
 # ------------------------------------------------------------------------------------------ add / edit
 account_form()

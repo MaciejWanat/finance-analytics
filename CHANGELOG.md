@@ -27,6 +27,11 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- **"Wpłacony kapitał" counts only the investments:** deposits and withdrawals of the XTB accounts and bond purchases
+  less coupons and redemptions. A bank balance that falls because you spent money is no longer shown as a withdrawal.
+  "Zysk do wpłat" compares the investments with that money, without bank cash, and "Czy pobiłeś giełdę?" with its
+  S&P 500 line no longer buys the index with your salary or sells it for your spending: the shadow portfolio keeps
+  the same bank balances as you.
 - **"1T" and "1M" every hour:** the charts of a week or a month are no longer a few straight segments. The main
   chart on Portfel, the tiles' small charts and their "Pełny wykres", and on Zwroty the TWR, the falls from the peak
   and the split into prices and currencies are drawn every hour from Yahoo's hourly prices, with weekends left out

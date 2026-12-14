@@ -43,7 +43,7 @@ from finance_analytics.market.live import live_symbols
 from finance_analytics.portfolio import inflation
 from finance_analytics.portfolio.attribution import daily_sources, fx_pnl
 from finance_analytics.portfolio.benchmark import compare, compare_day
-from finance_analytics.portfolio.intraday import moment_days, moment_flows, moment_index, pinned
+from finance_analytics.portfolio.intraday import Intraday, moment_days, moment_flows, moment_index, pinned
 from finance_analytics.portfolio.returns import (
     period_return,
     period_xirr,
@@ -53,6 +53,7 @@ from finance_analytics.portfolio.returns import (
     underwater,
     xirr_curve,
 )
+from finance_analytics.portfolio.slicing import without_accounts
 from finance_analytics.portfolio.today import day_breakdown, position_day_returns, today_result
 from finance_analytics.portfolio.valuation import market_days
 from finance_analytics.preferences import Preferences, PreferencesError, load_preferences, save_preferences
@@ -138,6 +139,17 @@ HOURLY = period in HOURLY_RANGES  # 1T and 1M: the curves every hour (D-097)
 MOVES = ["value_pln", "fx_pln", "px_pln", "rate_pln", "fx_move", "px_move"]  # what "Po inflacji" scales
 # What the value chart shows: a new period or unit resets its zoom; live redraws keep it (D-072).
 CHART_VIEW = f"{period}|{real_view}"
+# Bank accounts (D-102): their balances are in the value, but they are not money put into investments, so the
+# deposits, "Zysk do wpłat" and the S&P 500 comparison leave them out.
+_banks = reports.bank_accounts(settings.db_path)
+BANK_IDS, BANK_ALIASES = frozenset(_banks["id"]), frozenset(_banks["alias"])
+
+
+def investments(intra: Intraday | None) -> Intraday | None:
+    """The 1D or hourly rows without the bank accounts (D-102)."""
+    if not BANK_ALIASES or intra is None:
+        return intra
+    return Intraday(intra.rows[~intra.rows["account"].isin(BANK_ALIASES)], intra.missing)
 
 
 def day_values(v, window):
@@ -258,25 +270,38 @@ def headline() -> None:
     """KPI tiles and the main chart; live in online mode (D-069)."""
     v, live_at = live_valuation()
     _, total, flows, _ = scaled(v)
+    # The investments (D-102): the same without the bank accounts, for the money put in and the S&P 500.
+    vi = without_accounts(v, BANK_IDS)
+    _, invested_total, invested_flows, _ = scaled(vi)
+    invested_total = invested_total.reindex(total.index, fill_value=0.0)
     window = total[total.index >= start]
     mode = current_mode()
     day = one_day(settings, v) if DAY is not None else None  # its end moves with the clock
     intra = day_values(v, day) if day is not None else None
+    intra_invested = investments(intra)
     curve = intra.total if intra is not None else None
+    curve_invested = intra_invested.total.reindex(curve.index, fill_value=0.0) if intra is not None else None
     # 1T and 1M (D-097): every hour, the market value pinned to the period's base close; None until the quotes
     # reach back to the start (the daily points meanwhile).
     hour_quotes, hours = hour_values(v) if HOURLY else (None, None)
     hcurve = pinned(hours.total, float(window.iloc[0])) if hours is not None else None
+    hours_invested = investments(hours)
+    # The investments every hour: the market value without the banks, and the same pinned like the whole.
+    market_invested = (hours_invested.total.reindex(hours.total.index, fill_value=0.0)
+                       if hours is not None else None)
+    hcurve_invested = hcurve - (hours.total - market_invested) if hours is not None else None
     # ------------------------------------------------------------------------------------------- KPIs
     value_now = total.iloc[-1]
     in_window = flows[(flows.index > start) & (flows.index <= end)].sum()
     result = value_now - window.iloc[0] - in_window
     index = twr_index(total, flows)
     twr_period = period_return(index, start, end)
-    contributed = flows.sum()
+    contributed = invested_flows.sum()
+    paid_in_window = invested_flows[(invested_flows.index > start) & (invested_flows.index <= end)].sum()
 
     # Every tile gets a sparkline over the selected period, so the tiles line up and read alike.
     cumulative_flows = flows.groupby(level=0).sum().reindex(total.index, fill_value=0.0).cumsum()
+    cumulative_invested = invested_flows.groupby(level=0).sum().reindex(total.index, fill_value=0.0).cumsum()
     span = (end - start).days
     step = "D" if span <= DAILY_POINTS_DAYS else "W-FRI" if span <= 180 else "ME"
 
@@ -289,8 +314,8 @@ def headline() -> None:
 
     daily_result = total - window.iloc[0] - (cumulative_flows - cumulative_flows.asof(start))
     period_result = daily_result
-    # How far below the money put in the portfolio has been (D-049): (value - deposits) / deposits.
-    uw = underwater(total, cumulative_flows, start)
+    # How far below the money put in the investments have been (D-049, D-102): (value - deposits) / deposits.
+    uw = underwater(invested_total, cumulative_invested, start)
     in_window_ratio = daily_ratio = uw.series[uw.series.index >= start].dropna()
     lowest = (f"min. {fmt_pct(uw.worst)} ({uw.day:%m.%Y})" if uw.worst is not None and uw.worst < 0
               else "nigdy poniżej wpłat" if uw.worst is not None else None)
@@ -319,8 +344,8 @@ def headline() -> None:
         fx_by_currency = ((by_currency.iloc[-1] - by_currency.iloc[0]) if len(by_currency)
                           else pd.Series(dtype=float)).sort_values(key=abs, ascending=False)
         fx_total = float(fx_by_currency.sum())
-        deposits = cumulative_flows.iloc[-1]
-        contributed_ratio = (curve - deposits) / deposits if deposits > 0 else None
+        deposits = cumulative_invested.iloc[-1]
+        contributed_ratio = (curve_invested - deposits) / deposits if deposits > 0 else None
         in_window_ratio = contributed_ratio if contributed_ratio is not None else in_window_ratio
     deposits_hours = None
     if hcurve is not None:
@@ -331,8 +356,8 @@ def headline() -> None:
         paid = moment_flows(hcurve.index, flows).cumsum()
         period_result = hcurve - window.iloc[0] - paid
         fx_cumulative = pinned(hours.fx_part, 0.0, fx_total)
-        deposits_hours = float(cumulative_flows.asof(start)) + paid
-        in_window_ratio = ((hcurve - deposits_hours) / deposits_hours).where(deposits_hours > 0).dropna()
+        deposits_hours = float(cumulative_invested.asof(start)) + moment_flows(hcurve.index, invested_flows).cumsum()
+        in_window_ratio = ((hcurve_invested - deposits_hours) / deposits_hours).where(deposits_hours > 0).dropna()
 
     # The tile shows the two currencies that mattered most as coloured badges; the help lists all of them.
     fx_badges = [(f"{currency} {_short(amount)}", float(amount)) for currency, amount in fx_by_currency.head(2).items()]
@@ -397,16 +422,24 @@ def headline() -> None:
 
     # "Czy pobiłeś giełdę?" (D-080, D-090): the portfolio against the same money put into the S&P 500 on the same
     # days, with the portfolio's own currency mix, so exchange rates count the same on both sides. Computed in
-    # nominal złoty (the index is nominal); with "Po inflacji" the gap is then put in today's złoty.
+    # nominal złoty (the index is nominal); with "Po inflacji" the gap is then put in today's złoty. Only the
+    # investments go into the index (D-102): the shadow keeps the same bank balances as the portfolio, so salaries
+    # and spending do not buy or sell it, and the gap is the investments' alone.
     nominal_flows = v.flows.set_index("date")["amount_pln"].sort_index()
     index_usd = load_benchmark(settings, v.total.index, in_pln=False)
-    vs = compare(v.total, nominal_flows, index_usd, start, fx_daily=nominal_sources["fx"])
+    invested = not vi.daily.empty
+    vs = vs_day = vs_hours = None
+    if invested:
+        nominal_invested = vi.total.reindex(v.total.index, fill_value=0.0)
+        invested_fx = (nominal_sources if vi is v else daily_sources(vi))["fx"]
+        vs = compare(nominal_invested, vi.flows.set_index("date")["amount_pln"].sort_index(), index_usd, start,
+                     fx_daily=invested_fx)
+        bank_nominal = v.total - nominal_invested
     # 1D (D-091): the same shadow every 5 minutes, from the S&P 500's own moves since the start of the day and the
     # portfolio's currency moves at market rates, so the tile and both charts follow the day as it goes.
-    vs_day = vs_hours = None
-    if curve is not None:
-        vs_day = compare_day(curve, load_index_day(settings, day), intra.fx_part)
-    if hcurve is not None:
+    if curve is not None and invested:
+        vs_day = compare_day(curve_invested, load_index_day(settings, day), intra_invested.fx_part)
+    if hcurve is not None and invested:
         # 1T and 1M (D-097): the same shadow every hour, from the S&P 500's hourly bars and the portfolio's currency
         # moves at market rates; deposits buy it at the first hour of their day.
         level = hour_quotes.index.dropna()
@@ -416,9 +449,9 @@ def headline() -> None:
             level = pd.Series(level.reindex(hcurve.index.tz_convert("UTC")).to_numpy(), index=hcurve.index)
             # Like 1D's: the market values from the market value at the start, so the gap leaves out the start's
             # NBP-vs-market difference; the shadow is then drawn with the same pin as the portfolio.
-            fx_steps = hours.rows.groupby("ts")["fx_move"].sum().reindex(hcurve.index).fillna(0.0)
-            market = hours.total
-            vs_hours = compare(market, moment_flows(market.index, flows), level, market.index[0], fx_daily=fx_steps)
+            fx_steps = hours_invested.rows.groupby("ts")["fx_move"].sum().reindex(hcurve.index).fillna(0.0)
+            vs_hours = compare(market_invested, moment_flows(market_invested.index, invested_flows), level,
+                               market_invested.index[0], fx_daily=fx_steps)
     if vs_hours is not None and len(vs_hours.gap) > 1:
         gap = vs_hours.gap
         gap_now = float(gap.iloc[-1])
@@ -436,14 +469,15 @@ def headline() -> None:
             trend=trend(gap), trend_water=True,
             series=daily_gap if daily_gap is not None else gap, series_start=start,
             series_today=(lambda: gap) if daily_gap is not None else None,
-            series_note="Twój portfel minus portfel-cień, który za te same wpłaty, w te same dni, kupował indeks "
+            series_note="Twój portfel minus portfel-cień, który za te same wpłaty na inwestycje, w te same dni, "
+                        "kupował indeks "
                         "S&P 500 w tych samych walutach co Ty; w wybranym okresie co godzinę. Powyżej zera wygrywasz "
                         "z indeksem, poniżej przegrywasz.")
     elif vs_day is not None:
-        gap = vs_day.gap(curve)
+        gap = vs_day.gap(curve_invested)
         gap_now = float(gap.iloc[-1])
-        first = float(curve.iloc[0])
-        own = (float(curve.iloc[-1]) / first) / (1 + float(intra.fx_part.iloc[-1]) / first) - 1
+        first = float(curve_invested.iloc[0])
+        own = (float(curve_invested.iloc[-1]) / first) / (1 + float(intra_invested.fx_part.iloc[-1]) / first) - 1
         market_tile = Kpi(
             "Czy pobiłeś giełdę?", "Tak" if gap_now > 0.005 else "Nie",
             delta=("+" if gap_now > 0 else "") + fmt_money_compact(gap_now),
@@ -469,9 +503,13 @@ def headline() -> None:
             + (f" Stan na zamknięcie indeksu z {fmt_date(gap.index[-1])}." if gap.index[-1] < end else ""),
             trend=gap.resample(step).last().dropna().round(0).tolist(), trend_water=True,
             series=gap, series_start=start,
-            series_note="Twój portfel minus portfel-cień, który za te same wpłaty, w te same dni, kupował indeks "
+            series_note="Twój portfel minus portfel-cień, który za te same wpłaty na inwestycje, w te same dni, "
+                        "kupował indeks "
                         "S&P 500 (z dywidendami) w tych samych walutach co Ty, więc kursy działają na obu tak samo. "
                         "Powyżej zera wygrywasz z indeksem, poniżej przegrywasz.")
+    elif not invested:  # only bank accounts (or a filter keeping only them): nothing to put into the index
+        market_tile = Kpi("Czy pobiłeś giełdę?", "–", delta="brak inwestycji", delta_color="off",
+                          help=G["beat_market_no_investments"])
     else:
         # Quotes up to the period start but no close after it (1D before the US close): wait, do not ask to download.
         waiting = index_usd[index_usd.index <= start].notna().any()
@@ -505,7 +543,7 @@ def headline() -> None:
             series_note="Roczny zwrot (XIRR) od pierwszej wpłaty do końca każdego "
                         + {"D": "dnia", "W-FRI": "tygodnia"}.get(freq, "miesiąca")
                         + ". Nie zależy od wybranego okresu: zmienia się tylko z wynikiem i wpłatami.")
-    deposits_now = float(cumulative_flows.iloc[-1])
+    deposits_now = float(cumulative_invested.iloc[-1])
     moments = curve is not None or hcurve is not None  # the curves are moments, not days
     fx_before_today = float(fx_cumulative.iloc[-2]) if not moments and len(fx_cumulative) > 1 else 0.0
     every = ("co 5 minut." if curve is not None else "dzień po dniu, w wybranym okresie co godzinę."
@@ -548,21 +586,24 @@ def headline() -> None:
                                 "kursów NBP." if hcurve is not None
                            else "w walucie razy zmiana kursu NBP, dzień po dniu.")),
         Kpi("Wpłacony kapitał", fmt_money_compact(contributed), delta_color="off",
-            delta=fmt_money_compact(in_window) + " w okresie" if in_window else None,
+            delta=fmt_money_compact(paid_in_window) + " w okresie" if paid_in_window else None,
             help=G["contributed"] + (" Każda wpłata przeliczona na dzisiejsze złote." if real_view else ""),
             trend=trend(pd.Series(contributed, index=curve.index) if curve is not None
-                        else deposits_hours if deposits_hours is not None else cumulative_flows),
-            series=cumulative_flows, series_start=start, series_note="Suma wpłat minus wypłaty, narastająco.",
+                        else deposits_hours if deposits_hours is not None else cumulative_invested),
+            series=cumulative_invested, series_start=start,
+            series_note="Suma wpłat minus wypłaty na inwestycje (XTB, obligacje), narastająco. Salda kont bankowych "
+                        "się nie liczą.",
             series_today=from_today(lambda c: pd.Series(deposits_now, index=c.total.index), deposits_hours)),
         Kpi("Zysk do wpłat", fmt_pct(uw.current) if uw.current is not None else "–",
             delta=lowest, delta_color="off", help=ratio_help,
             trend=trend(in_window_ratio, 4) if moments
             else in_window_ratio.resample(step).last().dropna().round(4).tolist(),
             trend_kind="pct", trend_water=True, series=in_window_ratio if curve is not None else daily_ratio,
-            series_today=(from_today(lambda c: (c.total - deposits_now) / deposits_now, in_window_ratio)
+            series_today=(from_today(lambda c: (investments(c).total - deposits_now) / deposits_now,
+                                     in_window_ratio)
                           if deposits_now > 0 else None),
-            series_note="(Wartość portfela − wpłaty) / wpłaty, dzień po dniu. Poniżej zera portfel był wart mniej "
-                        "niż wpłacone pieniądze."),
+            series_note="(Wartość inwestycji − wpłaty) / wpłaty, dzień po dniu, bez kont bankowych. Poniżej zera "
+                        "inwestycje były warte mniej niż wpłacone na nie pieniądze."),
         xirr_tile,
     ]
     kpi_row(tiles[:4])
@@ -594,7 +635,8 @@ def headline() -> None:
                     help=G["result_period"] + " " + G["intraday"])
     # The S&P 500 as a reference: the shadow portfolio of the market tile (D-085, D-090); in 1D its 5-minute version
     # (D-091). The hover adds each line's return since the period start (D-092): TWR on daily data; within a day the
-    # result over the base close.
+    # result over the base close. The shadow holds the same bank balances as the portfolio (D-102), so both lines
+    # are the whole wealth and their gap is the tile's.
     base = float(window.iloc[0])
     shadow = shadow_result = shadow_pct = None
     if hcurve is not None:
@@ -602,7 +644,7 @@ def headline() -> None:
         result_series = period_result
         result_pct = pinned(moment_index(hcurve, flows), 1.0, 1 + twr_period) - 1
         if vs_hours is not None:
-            shadow = vs_hours.shadow + (hcurve - hours.total).reindex(vs_hours.shadow.index)
+            shadow = vs_hours.shadow + (hcurve - market_invested).reindex(vs_hours.shadow.index)
             shadow_result = shadow - base - paid.reindex(shadow.index)
             shadow_pct = vs_hours.growth - 1
     elif day is None:
@@ -612,7 +654,8 @@ def headline() -> None:
             growth = vs.growth
             if factor is not None:  # one złoty of the shadow in today's złoty, over its first day's
                 growth = growth * factor.reindex(growth.index).fillna(1.0) / float(factor.asof(start))
-            shadow = vs.shadow * factor.reindex(vs.shadow.index).fillna(1.0) if factor is not None else vs.shadow
+            shadow = vs.shadow + bank_nominal.reindex(vs.shadow.index)
+            shadow = shadow * factor.reindex(shadow.index).fillna(1.0) if factor is not None else shadow
             paid = (cumulative_flows - cumulative_flows.asof(start)).reindex(shadow.index).ffill()
             shadow_result = shadow - float(shadow.iloc[0]) - paid
             shadow_pct = growth - 1
@@ -621,7 +664,7 @@ def headline() -> None:
         result_pct = period_result / base if base else None
         if vs_day is not None:
             # Both start from the portfolio's first point of the day; the result is measured like the portfolio's.
-            shadow = vs_day.shadow
+            shadow = vs_day.shadow + (curve - curve_invested)
             shadow_result = shadow - base - in_window
             shadow_pct = shadow_result / base if base else None
     missing_index = (" Brak notowań S&P 500 z dziś: pobierają się razem z notowaniami Twoich instrumentów."

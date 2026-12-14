@@ -9,7 +9,7 @@ import pytest
 from test_valuation import FX, PRICES, D, lot, make_inputs
 
 from finance_analytics.portfolio.returns import twr_index
-from finance_analytics.portfolio.slicing import Slice, part_flows, slice_valuation
+from finance_analytics.portfolio.slicing import Slice, part_flows, slice_valuation, without_accounts
 from finance_analytics.portfolio.valuation import CASH_SYMBOL, value_portfolio
 
 STOCKS = Slice(classes=frozenset({"stock"}))
@@ -52,6 +52,30 @@ def test_a_dividend_leaves_the_position_for_the_accounts_cash():
     on_the_day = flows[flows["date"] == D("2026-01-06")].set_index("symbol")["amount_pln"]
     assert on_the_day["NVDA.US"] == pytest.approx(-4.25 * 4.1)
     assert on_the_day[CASH_SYMBOL] == pytest.approx(4.25 * 4.1)
+
+
+def test_without_the_bank_accounts_the_investments_keep_their_own_deposits_and_value():
+    """D-102: the bank's spending is a flow of the whole portfolio, not of the investments."""
+    accounts = pd.DataFrame([("usd", "XTB USD", "USD", None), ("bank-pln", "Bank PLN", "PLN", None)],
+                            columns=["account_id", "alias", "currency", "tax_wrapper"])
+    inputs = make_inputs(lots=[lot()], prices=PRICES, fx=FX, accounts=accounts,
+                         ledger=[("usd", D("2026-01-05"), "DEPOSIT", 1000.0)])
+    inputs.cash_snapshots = pd.DataFrame({"account_id": ["bank-pln", "bank-pln"],
+                                          "date": [D("2026-01-05"), D("2026-01-06")], "balance": [5000.0, 4500.0]})
+    v = value_portfolio(inputs, date(2026, 1, 7))
+    assert flows_of(v)[D("2026-01-06")] == pytest.approx(-500.0)
+    invested = without_accounts(v, {"bank-pln"})
+    assert flows_of(invested).to_dict() == {D("2026-01-05"): pytest.approx(4000.0)}  # 1000 USD × 4.0
+    assert set(invested.daily["account_id"]) == {"usd"}
+    bank = v.daily[v.daily["account_id"] == "bank-pln"].groupby("date")["value_pln"].sum()
+    pd.testing.assert_series_equal(v.total - invested.total, bank, check_names=False, check_freq=False)
+    # The bank's value moved only with its flows, so the whole and the investments earned the same.
+    def result(part):
+        flows = flows_of(part)
+        return part.total.iloc[-1] - part.total.iloc[0] - flows[flows.index > part.total.index[0]].sum()
+
+    assert result(v) == pytest.approx(result(invested))
+    assert without_accounts(v, set()) is v and without_accounts(v, {"elsewhere"}) is v
 
 
 def test_no_filter_is_the_valuation_itself():

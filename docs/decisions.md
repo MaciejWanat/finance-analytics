@@ -987,7 +987,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a day's or a week's move is visible in every period; the axis no longer starts at zero on short periods, which the readable tick labels make clear.
 
 ### D-090 "Czy pobiłeś giełdę?" without the currency luck; a "Wynik w okresie" chart on Portfel
-- **Date:** 2026-12-11 · **Status:** Accepted (refines D-080 and D-085); the chart under "Wartość portfela" and its own switch superseded by D-092 (one chart, one switch)
+- **Date:** 2026-12-11 · **Status:** Accepted (refines D-080 and D-085); the chart under "Wartość portfela" and its own switch superseded by D-092 (one chart, one switch); bank accounts left out of the shadow by D-102
 - **Context:** the tile compared the portfolio with the S&P 500 in PLN at NBP rates, so a portfolio of European stocks "beat the market" whenever the euro gained on the dollar. The user wants the tile to answer whether their investments grew more than the S&P 500, as if the same money had been put into the index in exactly the currency mix of their portfolio. They also want a full-size chart of the result in the period under "Wartość portfela", with the S&P 500 for comparison.
 - **Decision:**
   - The shadow portfolio takes on the portfolio's currency mix: each day it grows by the index's own return in dollars (total return, `^SP500TR`) times the portfolio's currency return that day, `fx / value the day before`, where `fx` is the currency effect of positions and foreign cash (`attribution.daily_sources`, the same as "Wynik na walutach"). Deposits still buy the shadow at that day's close (`benchmark.compare(..., fx_daily=)`). The same currency moves hit both sides, so the gap is the choice of investments alone.
@@ -1044,7 +1044,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a few more Yahoo tickers per update and in the live feed. On a US holiday with Europe open the model holds the ETF flat; on a European holiday with the US open it moves while the real price stands still.
 
 ### D-095 Portfel fills its second row: "Wpłacony kapitał" back, the annual rate from the first day
-- **Date:** 2026-12-14 · **Status:** Accepted (amends the tile list of D-092)
+- **Date:** 2026-12-14 · **Status:** Accepted (amends the tile list of D-092); "Wpłacony kapitał" and "Zysk do wpłat" without bank accounts by D-102
 - **Context:** after D-092 the second row of tiles had two empty places (4 + 2). Seeing the page, the user asked to fill them for now, until the tiles can be chosen (I-003).
 - **Decision:**
   - **Tiles, two rows of four:** "Wartość portfela", "Dzisiaj", "Wynik w okresie", "Czy pobiłeś giełdę?"; then "Wynik na walutach", "Wpłacony kapitał", "Zysk do wpłat", "Rocznie od początku".
@@ -1078,6 +1078,18 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - **Per redraw:** quotes before the current hour are cached per `market.intraday.version` (row count and newest moment), the current hour is read fresh. Measured on the demo: about 35 ms (1T) and 50 ms (1M) per live redraw.
 - **Testing:** a hand-computed span over a holding and its cash: continuous over midnight, the last point equal to the daily valuation, the rate scaled to NBP's at the end; deposits alone give no return; an hourly bar never replaces a 5-minute one.
 - **Consequences:** one more Yahoo request per ticker every 6 hours online; still only tickers (R-009). 3M and longer stay daily. Porównanie keeps daily points in 1T and 1M.
+
+### D-102 The money put in means the investments: bank accounts out of "Wpłacony kapitał", "Zysk do wpłat" and the S&P 500 comparison
+- **Date:** 2026-12-14 · **Status:** Accepted (amends D-095 and D-090; the flows of D-027 stay as they are)
+- **Context:** in 1T "Wpłacony kapitał" showed "−500 zł w okresie" with nothing taken out of XTB: a bank balance had fallen (spending), and every change of a bank balance is an external flow (D-027). The user: buying something is not a change of the investments; the money put in should mean stocks, ETFs and bonds, not the bank. Chosen in a short interview: deposits into the investments (XTB accounts with their cash, bond purchases less coupons and redemptions), and the S&P 500 comparison without bank accounts too.
+- **Decision:**
+  - **Investments** = the portfolio without the accounts of kind `bank` (`slicing.without_accounts`: their rows, flows and income left out). Bank cash flows equal its balance changes, so the investments keep their own deposits, value and result. With the page's filter on, the same is taken from the filtered part.
+  - **"Wpłacony kapitał"**: deposits minus withdrawals of the investments: XTB deposits, withdrawals and sub-account transfers (D-043), bond purchases less the coupons and redemptions paid out (D-026). A transfer from XTB to a bank is a withdrawal. "w okresie", the sparkline and "Pełny wykres" follow.
+  - **"Zysk do wpłat"**: `(value of the investments − their deposits) / their deposits` (`underwater`, D-049), daily, every 5 minutes in 1D and every hour in 1T and 1M. Bank cash is neither a deposit nor a profit.
+  - **"Czy pobiłeś giełdę?"** and the "S&P 500 dla porównania" line: the shadow is built on the investments only (value, flows, currency effect `daily_sources` of the investments; in 1D and every hour their 5-minute and hourly rows), so a salary or spending neither buys nor sells the index. The shadow holds the same bank balances as the portfolio: the line drawn is the shadow plus the bank value, so it compares with the whole portfolio on both "Wynik" and "Wartość", and the gap is the investments' alone. With only bank accounts in the filter the tile shows "–" and "brak inwestycji".
+  - Unchanged: "Wartość portfela", "Wynik w okresie" and its TWR, "Dzisiaj", "Wynik na walutach" and "Rocznie od początku" stay on the whole portfolio, bank accounts included; Zwroty is unchanged.
+- **Testing:** a bank balance falling by 500 zł is a flow of the whole portfolio and not of the investments, the investments plus the bank give the whole value, and both earn the same; Portfel with such a bank account shows the deposits without it in 1D, 1T and Maks.
+- **Consequences:** one more `daily_sources` per redraw of the headline when bank accounts exist (~17 ms on the demo). Bank interest is still not a return (D-027). "Rocznie od początku" keeps the bank accounts, whose balance changes act as deposits earning nothing; whether it should follow is open.
 
 ---
 

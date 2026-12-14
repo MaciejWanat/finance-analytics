@@ -31,8 +31,9 @@ G: dict[str, str] = {
         "Liczony na TWR, więc nowe wpłaty nie ukrywają spadków."
     ),
     "profit_ratio": (
-        "Zysk całkowity jako procent wpłaconych pieniędzy: (wartość portfela − wpłaty) / wpłaty. Np. wpłaciłeś "
-        "1000 zł, masz 1250 zł: +25%. Pod spodem to samo po inflacji, z wpłatami w dzisiejszych złotych."
+        "Zysk całkowity jako procent wpłaconych pieniędzy: (wartość inwestycji − wpłaty) / wpłaty. Np. wpłaciłeś "
+        "1000 zł, masz 1250 zł: +25%. Inwestycje to rachunki XTB i obligacje, bez kont bankowych: saldo w banku nie "
+        "jest ani wpłatą, ani zyskiem. Pod spodem to samo po inflacji, z wpłatami w dzisiejszych złotych."
     ),
     "balance_edit": (
         "Tabela działa jak arkusz: zmieniasz konto, datę, kwotę albo notatkę w komórce, dodajesz wiersz na dole "
@@ -73,8 +74,13 @@ G: dict[str, str] = {
         "w indeksie tyle, ile był wart Twój portfel, a każdą Twoją wpłatę wydaje na indeks tego samego dnia (wypłatę "
         "bierze ze sprzedaży indeksu). Cień trzyma te same waluty co Ty: gdy euro drożeje, zyskuje na tym tak samo "
         "jak Twoje spółki z Europy. Kursy walut nie decydują więc o wyniku porównania; liczy się tylko, czy Twoje "
-        "wybory (spółki, obligacje, gotówka, moment zakupów) dały więcej niż indeks. Kwota to różnica między Twoim "
-        "portfelem a tym cieniem. Wykres pokazuje, jak ta różnica zmieniała się w czasie."
+        "wybory (spółki, obligacje, gotówka, moment zakupów) dały więcej niż indeks. Konta bankowe się nie liczą: "
+        "cień ma w banku to samo co Ty, a pensja i wydatki nie kupują ani nie sprzedają indeksu. Kwota to różnica "
+        "między Twoim portfelem a tym cieniem. Wykres pokazuje, jak ta różnica zmieniała się w czasie."
+    ),
+    "beat_market_no_investments": (
+        "Do porównania z S&P 500 liczą się tylko inwestycje (rachunki XTB i obligacje), a w wybranej części portfela "
+        "są same konta bankowe."
     ),
     "beat_market_day": (
         "W 1D indeks to S&P 500 bez dywidend (notowania co 5 minut są tylko dla niego; jednodniowe dywidendy są "
@@ -111,7 +117,11 @@ G: dict[str, str] = {
         "instrumentu wobec kosztu przeliczonego po kursie NBP z dnia zakupu. Wynik w złotych obok uwzględnia "
         "też waluty, więc procent i kwota mogą mieć różne znaki."
     ),
-    "contributed": "Suma wszystkich wpłat minus wypłaty, przeliczona na PLN po kursie NBP z dnia operacji.",
+    "contributed": (
+        "Suma wpłat minus wypłaty na inwestycje, przeliczona na PLN po kursie NBP z dnia operacji: wpłaty i wypłaty "
+        "z rachunków XTB oraz zakupy obligacji minus wypłacone kupony i wykupy. Salda kont bankowych się nie liczą: "
+        "pensja i wydatki to nie zmiana inwestycji. Przelew z XTB do banku jest wypłatą."
+    ),
     "portfolio_value": "Wartość wszystkich pozycji i gotówki na wszystkich rachunkach, w PLN.",
     # --- stocks vs currency -----------------------------------------------------------------
     "attribution": (
@@ -458,7 +468,8 @@ G: dict[str, str] = {
     ),
     "sp500_reference": (
         "Dodaje na wykresie linię portfela-cienia z kafelka „Czy pobiłeś giełdę?”: te same wpłaty i wypłaty, w te "
-        "same dni, włożone w indeks S&P 500 (z dywidendami), w tych samych walutach co Twój portfel. Na wykresie "
+        "same dni, włożone w indeks S&P 500 (z dywidendami), w tych samych walutach co Twój portfel; salda kont "
+        "bankowych cień trzyma takie same jak Ty. Na wykresie "
         "wyniku obie linie startują od zera, na wykresie wartości od wartości portfela na początku okresu."
     ),
     "compare_series": (

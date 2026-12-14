@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import pandas as pd
 import pytest
@@ -19,6 +20,9 @@ from finance_analytics.config import APP_DIR, DATA_DIR_ENV, Settings
 from finance_analytics.db import connect, migrate
 from finance_analytics.market.intraday import store_bars
 from finance_analytics.mock.xtb_export import write_mock_export
+from finance_analytics.portfolio.valuation import load_inputs, value_portfolio
+from finance_analytics.sources.accounts import add_bank_account
+from finance_analytics.sources.cash import append_snapshot, cash_file
 from finance_analytics.sources.sync import import_xtb, sync
 
 PAGES = {name: str(APP_DIR / "views" / f"{name}.py") for name in ("portfolio", "returns", "compare", "dividends")}
@@ -33,6 +37,10 @@ def data_dir(tmp_path_factory):
     settings = Settings(data_dir=root / "data")
     write_mock_export(root / "export")
     import_xtb(root / "export", settings)
+    # A bank account whose balance fell this week (spending): in the value, not in the deposits (D-102).
+    bank = add_bank_account(settings.accounts_file, "Bank PLN", "PLN")
+    append_snapshot(cash_file(settings.manual_dir), bank.id, date.today() - timedelta(days=100), Decimal("5000"))
+    append_snapshot(cash_file(settings.manual_dir), bank.id, date.today() - timedelta(days=3), Decimal("4500"))
     sync(settings)
     now = datetime.now(UTC)
     days = pd.date_range("2024-10-01", date.today(), freq="D")
@@ -161,6 +169,26 @@ def test_portfel_annual_rate_is_from_the_first_day_in_every_period(data_dir, mon
         tile = next(m for m in at.metric if m.label == "Rocznie od początku")
         shown[period] = tile.value
     assert shown["1T"] == shown["Maks."] and shown["1T"] != "–"
+
+
+@pytest.mark.parametrize("period", ["1D", "1T", "Maks."])
+def test_portfel_deposits_leave_out_the_bank_accounts(data_dir, monkeypatch, period):
+    """D-102: a bank balance that fell (spending) is not money taken out of the investments."""
+    from ui.fmt import fmt_money_compact
+
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    at = AppTest.from_file(PAGES["portfolio"], default_timeout=90)
+    at.session_state["period"] = period
+    at.run()
+    assert not at.exception, at.exception
+    v = value_portfolio(load_inputs(data_dir.db_path), date.today())
+    bank = v.flows["type"] == "BANK"
+    assert bank.sum() == 2  # the first balance and the fall of 500 zł
+    tile = next(m for m in at.metric if m.label == "Wpłacony kapitał")
+    assert tile.value == fmt_money_compact(v.flows.loc[~bank, "amount_pln"].sum())
+    week = v.flows[~bank & (v.flows["date"] > pd.Timestamp(date.today() - timedelta(days=7)))]
+    if week.empty:  # no deposit into XTB this week: no "w okresie", the bank's −500 zł is not one
+        assert period == "Maks." or not tile.delta
 
 
 def test_portfel_opens_on_the_last_period_chosen(data_dir, monkeypatch):
