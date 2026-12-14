@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-15
+
 ### Added
 
 - **Breakdown of "Dzisiaj":** hovering over the tile's "?" shows today's result without currencies first,
@@ -271,6 +273,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.14.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.14.0
 [0.13.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.13.0
 [0.12.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.12.0
 [0.11.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.11.0
