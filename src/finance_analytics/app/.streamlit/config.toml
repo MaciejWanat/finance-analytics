@@ -5,7 +5,8 @@
 gatherUsageStats = false
 
 [server]
-# Listen on this machine only; never expose the app on the network.
+# Listen on this machine only. `fa ui --address` overrides it on the user's explicit request, e.g. 0.0.0.0 to open the
+# app to the home network without a password (D-107); nothing else may expose the app on the network.
 address = "localhost"
 port = 8501
 runOnSave = false

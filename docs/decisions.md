@@ -94,7 +94,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Decision:** no PSD2 aggregators (GoCardless Bank Account Data, Salt Edge, Tink, Enable Banking, Kontomatik), because account data would pass through a third party. Bank integrations are file importers of statement exports only.
 
 ### D-011 Privacy guarantees in code
-- **Date:** 2026-11-16 · **Status:** Accepted
+- **Date:** 2026-11-16 · **Status:** Accepted; "binds to `localhost` only" is the default since D-107, which allows another address on request
 - **Decision:**
   - Network access is allowed only in `src/finance_analytics/market/`; a test enforces it.
   - Streamlit telemetry is off (`browser.gatherUsageStats = false`) and the server binds to `localhost` only.
@@ -1249,6 +1249,19 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - A line whose first local quote is more than 7 days after the later of the period's start and that day lacks older quotes (`Shadow.history_missing`). The ranking notes "od dd.mm.yyyy (brak starszych)" and a caption sends the user to "Dane rynkowe". A line that starts late because its series does starts with the note of D-099.
   - The line still starts on its first local quote, as before.
 - **Testing:** a fund listed in 2009 whose prices begin twelve days into the period lacks history; the same prices with the listing on that day start later; a first quote within a week of the start is no gap.
+
+### D-107 The UI may listen on the home network, on request
+- **Date:** 2026-12-14 · **Status:** Accepted (amends the "binds to `localhost` only" point of D-011)
+- **Context:** the user wants the app running all the time on another computer at home and opened from a browser on their PC, with no tunnel and no console. It must not be reachable from the internet. Anyone on the home network seeing it is acceptable to them; a password or firewall rules to maintain is not wanted.
+- **Decision:**
+  - `fa ui --address <addr>` passes the address to Streamlit's `server.address`. The default stays `localhost`, in `.streamlit/config.toml` and on the command line, so nothing changes unless the user asks.
+  - For the home network the address is `0.0.0.0`: every IPv4 interface, localhost included. Not `::`, because on IPv6 a device at home can have a global address, and whether the router blocks it is the router's business.
+  - Any address other than `localhost`, `127.0.0.1` or `::1` prints a warning: other devices on the network can open the UI, without a password.
+  - The app gets no login, TLS or firewall of its own. Keeping it off the internet is the router's job: no port forwarding and no DMZ pointing at that computer. Streamlit does not open ports through UPnP.
+- **Consequences:**
+  - Anyone who knows the Wi-Fi password can open the app and see the data; a separate guest network keeps visitors out.
+  - Traffic on the home network is plain HTTP.
+  - `fa demo` keeps listening on localhost only.
 
 ---
 

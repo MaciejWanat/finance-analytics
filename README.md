@@ -216,6 +216,12 @@ fa ui
 The UI opens at http://localhost:8501 and listens on this computer only. The terminal shows which
 data folder it uses. Stop it with `Ctrl+C`.
 
+**Opening it from another device at home.** If the app runs on another computer at home, for
+example one that is always on, start it with `fa ui --no-open --address 0.0.0.0`. Then open
+`http://<that computer's address>:8501` in a browser on your PC. Anyone on your home network can
+open it then, **without a password**. Don't use it on a network you don't trust, and never forward
+the port from your router to the internet. The app itself has no login (D-107).
+
 ## Everyday use
 
 - **New XTB export:** import it as above. Overlapping exports are fine: operations are
@@ -277,7 +283,7 @@ export FA_DATA_DIR="$HOME/finanse/data"  # macOS / Linux, this shell only
 | Command | What it does |
 |---|---|
 | `fa init` | Data folder, database, privacy git hook. |
-| `fa ui [--port N] [--no-open] [--dev]` | Start the UI on `localhost`; `--dev` adds auto-rerun on save and developer pages. |
+| `fa ui [--port N] [--address A] [--no-open] [--dev]` | Start the UI on `localhost`; `--address 0.0.0.0` opens it to the home network without a password; `--dev` adds auto-rerun on save and developer pages. |
 | `fa demo [--no-ui] [--port N]` | Build the demo folder from synthetic data and open the UI on it. |
 | `fa import xtb <folder\|zip\|xlsx>` | Archive an xStation export into the data folder and sync. |
 | `fa import inbox` | Check the inbox folder set on *Ustawienia* once. |

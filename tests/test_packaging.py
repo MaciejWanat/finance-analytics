@@ -98,6 +98,22 @@ def test_ui_runs_streamlit_from_the_app_folder(monkeypatch, tmp_path):
     assert cmd[cmd.index("--server.address") + 1] == "localhost"
     assert env[DATA_DIR_ENV] == str(tmp_path / "data")
     assert str(tmp_path / "data") in result.output
+    assert "Warning" not in result.output
+
+
+def test_ui_listens_on_another_address_only_on_request_and_warns(monkeypatch, tmp_path):
+    """`--address` opens the UI to the network (D-107); the default stays localhost (D-011)."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "data"))
+    calls = []
+    monkeypatch.setattr(cli.subprocess, "call", lambda cmd, cwd, env: calls.append(cmd) or 0)
+
+    result = CliRunner().invoke(cli.main, ["ui", "--no-open", "--address", "0.0.0.0", "--port", "8599"])
+
+    assert result.exit_code == 0, result.output
+    cmd, = calls
+    assert cmd[cmd.index("--server.address") + 1] == "0.0.0.0"
+    assert "http://localhost:8599" in result.output  # 0.0.0.0 includes localhost
+    assert "Warning" in result.output and "without a password" in result.output
 
 
 def test_init_of_an_installed_app_leaves_git_alone(monkeypatch):

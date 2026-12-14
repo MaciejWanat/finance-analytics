@@ -27,6 +27,8 @@ from finance_analytics.db import connect, migrate
 from finance_analytics.sources import accounts as accounts_file
 
 APP_MAIN = APP_DIR / "main.py"
+_LOCAL_ADDRESSES = frozenset({"localhost", "127.0.0.1", "::1"})  # reachable from this computer only (D-011)
+_ALL_INTERFACES = frozenset({"0.0.0.0", "::", ""})
 
 @click.group()
 @click.version_option(__version__, prog_name="fa")
@@ -263,12 +265,15 @@ def import_inbox_command() -> None:
 
 
 @main.command()
-@click.option("--port", default=8501, show_default=True, help="Port on localhost.")
+@click.option("--port", default=8501, show_default=True, help="Port to listen on.")
+@click.option("--address", default="localhost", show_default=True,
+              help="Address to listen on. Anything but localhost lets other devices on the network open the UI, "
+                   "without a password: 0.0.0.0 for the home network (D-107).")
 @click.option("--dev", is_flag=True, help="Show developer pages (style preview on synthetic data).")
 @click.option("--open/--no-open", "open_browser", default=True, show_default=True, help="Open a browser tab.")
-def ui(port: int, dev: bool, open_browser: bool) -> None:
-    """Start the web UI on localhost."""
-    _launch_ui(get_settings(), port, dev, open_browser)
+def ui(port: int, address: str, dev: bool, open_browser: bool) -> None:
+    """Start the web UI, on localhost unless --address says otherwise."""
+    _launch_ui(get_settings(), port, dev, open_browser, address=address)
 
 
 @main.command()
@@ -304,7 +309,7 @@ def demo(port: int, open_browser: bool, no_ui: bool) -> None:
         _launch_ui(settings, port, dev=True, open_browser=open_browser)
 
 
-def _launch_ui(settings: Settings, port: int, dev: bool, open_browser: bool) -> None:
+def _launch_ui(settings: Settings, port: int, dev: bool, open_browser: bool, address: str = "localhost") -> None:
     if not APP_MAIN.exists():
         raise click.ClickException(f"UI entry point not found: {APP_MAIN}")
     if _prepare(settings):  # schema up to date before any page reads it
@@ -320,8 +325,9 @@ def _launch_ui(settings: Settings, port: int, dev: bool, open_browser: bool) -> 
         sys.executable, "-m", "streamlit", "run", str(APP_MAIN),
         "--server.port", str(port),
         # Also set in .streamlit/config.toml; repeated here so they hold even if
-        # Streamlit is started from another working directory (D-011).
-        "--server.address", "localhost",
+        # Streamlit is started from another working directory (D-011). The address is
+        # localhost unless the user asks for another one (D-107).
+        "--server.address", address,
         "--browser.gatherUsageStats", "false",
         # Headless skips Streamlit's first-run e-mail prompt; we open the tab ourselves.
         "--server.headless", "true",
@@ -330,9 +336,13 @@ def _launch_ui(settings: Settings, port: int, dev: bool, open_browser: bool) -> 
         # The app's static/ folder: the local plotly.js of charts that update in place (D-072).
         "--server.enableStaticServing", "true",
     ]
-    url = f"http://localhost:{port}"
+    # 0.0.0.0 listens on localhost too; a single other address (e.g. a LAN IP) only on itself.
+    url = f"http://{'localhost' if address in _ALL_INTERFACES | _LOCAL_ADDRESSES else address}:{port}"
     click.echo(f"Data directory: {settings.data_dir}")
     click.echo(f"Starting the UI at {url} (Ctrl+C to stop)")
+    if address not in _LOCAL_ADDRESSES:
+        click.echo(f"Warning: the UI listens on {address}:{port}, so other devices on the network can open it, "
+                   "without a password. Use it only on a network you trust, never forwarded from the internet (D-107).")
     if open_browser:
         threading.Timer(2.0, webbrowser.open, args=[url]).start()
     # Streamlit reads .streamlit/config.toml (theme, privacy settings) from its working directory: the app folder.

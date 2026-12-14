@@ -45,6 +45,7 @@ pip install -e ".[dev]"
 fa init            # data/ dirs, DB migrations, enables the privacy pre-commit hook
 fa ui              # Streamlit UI on http://localhost:8501 (applies migrations first, and syncs if any ran)
 fa ui --dev        # plus auto-rerun on save and developer pages (style preview on synthetic data)
+fa ui --no-open --address 0.0.0.0   # open to the home network, no password (D-107); localhost by default
 fa demo [--no-ui]  # data-demo/ from a synthetic export, mock bond purchases and mock bank balances, then the UI on it
 fa mock-xtb [OUT_DIR]   # synthetic xStation export (default xtb_export in the demo directory)
 fa import xtb <folder|zip>  # archive an export (folder, xStation zip or .xlsx) into data/raw/xtb and sync

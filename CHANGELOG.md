@@ -38,6 +38,9 @@ All notable changes to this project are listed here. The format follows
   When a line starts later only because older quotes are not downloaded yet, the page says so and points to
   "Dane rynkowe".
 - **Commissions from the XTB export** are now read (open and closed positions) and counted as a cost.
+- **`fa ui --address`:** run the app on another computer at home and open it from your PC's browser.
+  `--address 0.0.0.0` opens it to the home network, without a password, and `fa ui` then prints a warning saying so.
+  Without the option the app still listens on this computer only.
 
 ### Changed
 
