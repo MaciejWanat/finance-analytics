@@ -1,4 +1,4 @@
-"""The portfolio against the S&P 500 (D-080): the shadow portfolio and the index in PLN."""
+"""The portfolio against the S&P 500 (D-080, D-090): the shadow portfolio, the index in PLN and in its own currency."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 from finance_analytics.db import migrate
 from finance_analytics.market.update import with_benchmark
-from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER, compare, index_in_pln
+from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER, compare, index_in_own_currency, index_in_pln
 
 DAYS = pd.date_range("2026-01-01", periods=5, freq="D")
 NO_FLOWS = pd.Series(dtype=float)
@@ -23,6 +23,67 @@ def test_same_as_index_is_not_beating_it():
     assert vs.gap.abs().max() == pytest.approx(0)
     assert not vs.beaten
     assert vs.index_return == pytest.approx(0.30)
+
+
+def test_currency_gain_is_not_beating_the_index():
+    # EUR stocks flat in euro while EUR/PLN rises 10%; the S&P 500 flat in dollars. The PLN value rises only on the
+    # rate, so with the currency taken out (D-090) the portfolio merely matched the index.
+    usd_index = pd.Series(100.0, index=DAYS)
+    total = pd.Series([1000.0, 1025.0, 1050.0, 1075.0, 1100.0], index=DAYS)
+    fx = total.diff().fillna(0.0)  # the whole change is the currency effect
+    vs = compare(total, NO_FLOWS, usd_index, DAYS[0], fx_daily=fx)
+    assert vs.gap.abs().max() == pytest.approx(0)
+    assert vs.shadow.iloc[-1] == pytest.approx(1100)  # the shadow got the same euro gain
+    assert vs.own_return == pytest.approx(0) and vs.index_return == pytest.approx(0)
+    assert not vs.beaten
+
+
+def test_index_beats_a_portfolio_that_only_had_currency_luck():
+    # Same portfolio, but the S&P 500 rose 5% in dollars: it wins although the PLN value rose more.
+    usd_index = pd.Series([100.0, 101.0, 102.0, 104.0, 105.0], index=DAYS)
+    total = pd.Series([1000.0, 1025.0, 1050.0, 1075.0, 1100.0], index=DAYS)
+    vs = compare(total, NO_FLOWS, usd_index, DAYS[0], fx_daily=total.diff().fillna(0.0))
+    assert vs.shadow.iloc[-1] == pytest.approx(1100 * 1.05)
+    assert vs.gap.iloc[-1] == pytest.approx(1100 - 1155)
+    assert not vs.beaten
+
+
+def test_deposit_with_currency_mix_buys_at_its_close():
+    usd_index = pd.Series([100.0, 100.0, 110.0, 110.0, 110.0], index=DAYS)
+    total = pd.Series([1000.0, 1500.0, 1650.0, 1650.0, 1815.0], index=DAYS)
+    flows = pd.Series([500.0], index=[DAYS[1]])
+    fx = pd.Series([0.0, 0.0, 0.0, 0.0, 165.0], index=DAYS)  # +10% on the currency on the last day
+    vs = compare(total, flows, usd_index, DAYS[0], fx_daily=fx)
+    # 1000 + 500 deposited at 100, +10% index, then +10% currency: 1500 × 1.1 × 1.1.
+    assert vs.shadow.iloc[-1] == pytest.approx(1815)
+    assert vs.gap.iloc[-1] == pytest.approx(0)
+    assert vs.own_return == pytest.approx(0.10)  # without the currency, only the 10% of day 2
+
+
+def test_day_shadow_follows_the_index_and_the_portfolio_currencies():
+    """D-091: within one day the shadow starts with the portfolio's first point and moves by the index since the
+    window start and by the portfolio's FX part."""
+    from finance_analytics.portfolio.benchmark import compare_day
+
+    moments = pd.date_range("2026-12-11 00:00", periods=4, freq="5min", tz="Europe/Warsaw")
+    quotes = pd.Series([100.0, 101.0], index=pd.DatetimeIndex(["2026-12-10 21:00", "2026-12-10 23:05"], tz="UTC"))
+    curve = pd.Series([10_000.0, 10_050.0, 10_150.0, 10_300.0], index=moments)
+    fx_part = pd.Series([0.0, 0.0, 100.0, 100.0], index=moments)  # +1% of 10 000 zł on currencies
+    day = compare_day(curve, quotes, fx_part)
+    # The index moved 100 -> 101 at 00:05 local; the currency +1% from 00:10.
+    assert day.shadow.tolist() == pytest.approx([10_000.0, 10_100.0, 10_201.0, 10_201.0])
+    assert day.index_return == pytest.approx(0.01)
+    assert day.gap(curve).tolist() == pytest.approx([0.0, -50.0, -51.0, 99.0])
+    assert compare_day(curve, pd.Series(dtype=float), fx_part) is None
+    late = pd.Series([100.0], index=pd.DatetimeIndex(["2026-12-11 12:00"], tz="UTC"))
+    assert compare_day(curve, late, fx_part) is None  # nothing known at the window start
+
+
+def test_index_in_own_currency_carries_closes():
+    close = pd.Series([100.0, 102.0], index=[DAYS[0], DAYS[2]])
+    level = index_in_own_currency(close, DAYS)
+    assert level.tolist()[:3] == [100.0, 100.0, 102.0]
+    assert level.iloc[3:].isna().all()
 
 
 def test_deposit_buys_the_index_on_its_day():
@@ -78,3 +139,11 @@ def test_benchmark_is_fetched_from_the_portfolio_first_day():
     conn.execute("INSERT INTO cash_snapshots (account_id, date, balance, row_no) VALUES ('bank', '2025-03-01', 1, 1)")
     needed = with_benchmark(conn, {"AAPL": date(2025, 5, 1)})
     assert needed == {"AAPL": date(2025, 5, 1), BENCHMARK_TICKER: date(2025, 3, 1)}
+
+
+def test_shadow_growth_is_its_return_without_deposits():
+    """D-092: the hover of the main chart gives the shadow's TWR, growth − 1, which a deposit does not move."""
+    index = pd.Series([100.0, 100.0, 110.0, 110.0, 121.0], index=DAYS)
+    total = pd.Series([1000.0, 2000.0, 2200.0, 2200.0, 2420.0], index=DAYS)
+    vs = compare(total, pd.Series([1000.0], index=[DAYS[1]]), index, DAYS[0])
+    assert (vs.growth - 1).tolist() == pytest.approx([0.0, 0.0, 0.10, 0.10, 0.21])

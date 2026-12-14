@@ -153,12 +153,15 @@ def period_xirr(values: pd.Series, flows: pd.Series, start: pd.Timestamp, end: p
     return xirr(cashflows)
 
 
-def xirr_curve(values: pd.Series, flows: pd.Series, start: pd.Timestamp, freq: str = "W-FRI") -> pd.Series:
+def xirr_curve(
+    values: pd.Series, flows: pd.Series, start: pd.Timestamp, freq: str = "W-FRI", since: pd.Timestamp | None = None
+) -> pd.Series:
     """XIRR from `start` to each later day, on the last day of every `freq` period (D-083, D-084): how the annual
     rate of the period developed. A few days after `start` it is a short result put on a yearly basis, so it swings
-    hard. Days without a solution are left out."""
+    hard. Days without a solution are left out. With `since`, only the days after it (the rate from the first day,
+    seen over a shorter period, D-095)."""
     flows = flows.groupby(level=0).sum()
-    days = values[values.index > start]
+    days = values[values.index > (max(start, since) if since is not None else start)]
     ends = days.groupby(pd.Grouper(freq=freq)).tail(1).index if len(days) else []
     rates = {end: period_xirr(values, flows, start, end) for end in ends}
     rates = {day: rate for day, rate in rates.items() if rate is not None}

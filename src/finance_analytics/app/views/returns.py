@@ -1,16 +1,18 @@
-"""Returns: TWR, XIRR, drawdowns and monthly returns (D-022). "1D": the day of the "Dzisiaj" tile, its curves
-every 5 minutes (D-070)."""
+"""Returns: TWR, XIRR, drawdowns, monthly returns (D-022) and the composition over time (moved from Portfel, D-092).
+"1D": the day of the "Dzisiaj" tile, its curves every 5 minutes (D-070)."""
 
 from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
-from ui.charts import current_mode, drawdown_chart, line_chart, returns_heatmap, show
+from ui.charts import current_mode, drawdown_chart, line_chart, returns_heatmap, show, stacked_bars
 from ui.components import Kpi, empty_state, kpi_row, page_header, section, table
 from ui.data import (
+    BREAKDOWNS,
     DAILY_POINTS_DAYS,
     ONE_DAY,
     RANGES,
+    composition,
     load_intraday,
     load_valuation,
     one_day,
@@ -308,3 +310,24 @@ with right:
         pd.DataFrame({"year": [str(y) for y in grid.index], "r": grid["year"].to_numpy()}),
         percents=["r"], signed=["r"], labels={"year": "Rok", "r": "Zwrot"},
     )
+
+# ------------------------------------------------------------------------------- composition over time
+# What the portfolio was made of in the period (D-092, before on Portfel): the value of each part at the end of every
+# day, week or month (1D: every hour), split by the control right above the chart.
+window_days = (end - start).days
+frequency, frequency_label = (("D", "dnia") if window_days <= DAILY_POINTS_DAYS
+                              else ("W-FRI", "tygodnia") if window_days <= 100 else ("ME", "miesiąca"))
+if intra is not None:
+    frequency_label = "godziny"
+section("Skład portfela w czasie",
+        f"Wartość na koniec każdej {frequency_label}, w PLN." if frequency_label == "godziny"
+        else f"Wartość na koniec każdego {frequency_label}, w PLN.", help=G["composition"])
+breakdown = st.segmented_control(
+    "Podział", list(BREAKDOWNS), default="Klasa aktywów", key="returns_breakdown", required=True, help=G["breakdown"]
+)
+parts = composition(v.daily, BREAKDOWNS[breakdown], mode)
+if intra is not None:
+    bars = parts.fold(intra.rows, "ts").resample("h").last()
+else:
+    bars = parts.wide[parts.wide.index >= start][parts.parts].resample(frequency).last()
+show(stacked_bars(bars, mode=mode, colors=parts.colors, height=340), key="composition")

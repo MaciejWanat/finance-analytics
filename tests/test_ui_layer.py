@@ -1,6 +1,7 @@
 from datetime import date
 
 import pandas as pd
+import pytest
 from ui.fmt import MINUS, NBSP, fmt_date, fmt_money, fmt_money_compact, fmt_number, fmt_pct
 from ui.theme import OTHER_LABEL, TOKENS, color_map, template
 
@@ -58,6 +59,24 @@ def test_chart_builders_produce_figures():
     assert len(line_chart(df, mode="dark").data) == 2
     bars = stacked_bars(df, mode="light")
     assert bars.layout.barmode == "stack"
+
+
+def test_area_total_fits_the_y_axis_to_the_values():
+    from ui.charts import area_total
+
+    idx = pd.date_range("2026-01-01", periods=7, freq="D")
+    week = pd.Series([480_000.0, 482_000, 479_000, 485_000, 490_000, 488_000, 491_000], index=idx)
+    low, high = area_total(week, name="Portfel", mode="light").layout.yaxis.range
+    assert 470_000 < low < 479_000 and 491_000 < high < 500_000  # a week's move, not an axis from zero
+
+    # The reference line counts too, so it is never cut off.
+    sp500 = pd.Series(470_000.0, index=idx)
+    low, _ = area_total(week, name="Portfel", mode="light", reference=sp500, reference_name="S&P").layout.yaxis.range
+    assert low < 470_000
+
+    # A history from the first deposit keeps zero as its floor.
+    growth = pd.Series([1_000.0, 50_000, 120_000, 200_000], index=idx[:4])
+    assert area_total(growth, name="Portfel", mode="light").layout.yaxis.range[0] == 0
 
 
 def test_category_bars_one_column_per_part_with_shares():
@@ -295,3 +314,102 @@ def test_table_marks_put_a_coloured_dot_before_each_row():
     assert not at.exception
     frame = at.dataframe[0].value
     assert list(frame.columns)[:2] == [" ", "name"] and frame.iloc[:, 0].tolist() == ["●", "●"]
+
+
+def test_intraday_chart_takes_a_reference_line_with_a_legend():
+    from datetime import datetime
+
+    from ui.charts import intraday_chart
+
+    idx = pd.date_range("2026-12-11 09:00", periods=4, freq="5min", tz="Europe/Warsaw")
+    curve = pd.Series([100.0, 101.0, 102.0, 101.5], index=idx)
+    until = datetime.fromisoformat("2026-12-12T00:00:00+01:00")
+    plain = intraday_chart(curve, baseline=100.0, baseline_label="x", until=until, mode="light")
+    assert not plain.layout.showlegend
+    ref = pd.Series([100.0, 99.0, 98.0, 97.0], index=idx)
+    fig = intraday_chart(curve, baseline=100.0, baseline_label="x", until=until, mode="dark", reference=ref,
+                         reference_name="S&P 500")
+    assert fig.layout.showlegend and fig.data[-1].name == "S&P 500"
+    assert fig.layout.yaxis.range[0] < 97.0  # the reference is never cut off
+
+
+def test_result_chart_keeps_zero_in_sight_and_splits_gains_from_losses():
+    from ui.charts import result_chart
+
+    idx = pd.date_range("2026-01-01", periods=5, freq="D")
+    result = pd.Series([0.0, 3_000, 5_000, -2_000, 4_000], index=idx)
+    fig = result_chart(result, mode="light")
+    assert len(fig.data) == 3  # loss wash, gain wash, the line
+    assert not fig.layout.showlegend
+    gains = pd.Series([0.0, 5_000, 6_000, 7_000, 8_000], index=idx)
+    low, high = result_chart(gains, mode="dark").layout.yaxis.range
+    assert low <= 0 < 8_000 < high
+    with_ref = result_chart(gains, mode="light", reference=gains * 1.5, reference_name="S&P 500")
+    assert with_ref.layout.showlegend and with_ref.layout.yaxis.range[1] > 12_000
+
+
+def test_main_chart_hovers_add_the_return_since_the_start():
+    """D-092: the hover of the main chart gives the amount and each line's return since the period start."""
+    from datetime import datetime
+
+    from ui.charts import area_total, intraday_chart, result_chart
+
+    idx = pd.date_range("2026-01-01", periods=3, freq="D")
+    result = pd.Series([0.0, 100.0, -50.0], index=idx)
+    pct = pd.Series([0.0, 0.01, -0.005], index=idx)
+    fig = result_chart(result, mode="light", pct=pct, reference=result * 2, reference_name="S&P 500",
+                       reference_pct=pct * 2)
+    line, ref = fig.data[-2], fig.data[-1]
+    assert line.customdata.tolist() == [0.0, 0.01, -0.005] and "%{customdata:+.2%}" in line.hovertemplate
+    assert ref.customdata.tolist() == [0.0, 0.02, -0.01] and "S&P 500" in ref.hovertemplate
+    assert "customdata" not in result_chart(result, mode="light").data[-1].hovertemplate  # nothing to add
+    value = area_total(result + 1000, name="Portfel", mode="dark", pct=pct)
+    assert value.data[0].customdata.tolist() == [0.0, 0.01, -0.005]
+    moments = pd.date_range("2026-12-11 09:00", periods=2, freq="5min", tz="Europe/Warsaw")
+    day = intraday_chart(pd.Series([100.0, 101.0], index=moments), baseline=100.0, baseline_label="x",
+                         until=datetime.fromisoformat("2026-12-12T00:00:00+01:00"), mode="light",
+                         reference=pd.Series([100.0, 98.0], index=moments), reference_name="S&P 500")
+    assert day.data[-1].customdata.tolist() == pytest.approx([0.0, -0.02])  # the reference since the close too
+
+
+def test_composition_folds_past_eight_parts_and_keeps_colours_by_part():
+    from ui.data import composition
+    from ui.theme import ASSET_CLASS_LABELS
+
+    days = pd.to_datetime(["2026-01-01", "2026-01-02"])
+    symbols = [f"S{i}" for i in range(10)]
+    rows = pd.DataFrame([{"date": d, "symbol": s, "asset_class": "stock", "value_pln": 100.0 + 10 * i}
+                         for d in days for i, s in enumerate(symbols)])
+    parts = composition(rows, "symbol", "light")
+    assert len(parts.parts) == 8 and parts.parts[-1] == OTHER_LABEL
+    assert parts.parts[:-1] == sorted(parts.parts[:-1])  # alphabetical: the colour follows the part
+    assert list(parts.today.index[[0, -1]]) == ["S9", OTHER_LABEL]  # largest first; "Inne" (330 zł) last (D-096)
+    assert parts.today.sum() == pytest.approx(rows[rows.date == days[1]].value_pln.sum())
+    assert parts.wide[OTHER_LABEL].iloc[-1] == pytest.approx(100 + 110 + 120)  # the three smallest
+    by_class = composition(rows.assign(asset_class=["stock", "etf"] * 10), "asset_class", "dark")
+    assert set(by_class.parts) == {ASSET_CLASS_LABELS["stock"], ASSET_CLASS_LABELS["etf"]}
+    assert by_class.colors[ASSET_CLASS_LABELS["etf"]] == TOKENS["dark"].series[1]  # fixed class order, D-040
+    # Rows of another grain (1D) fall into the same parts, the rest into "Inne".
+    hourly = rows[rows.date == days[1]].rename(columns={"date": "ts"})
+    folded = parts.fold(hourly, "ts")
+    assert list(folded.columns) == parts.parts
+    assert folded[OTHER_LABEL].iloc[0] == pytest.approx(330)
+
+
+def test_allocation_puts_each_parts_figures_under_a_thin_bar():
+    """D-096: a thin bar (blocks only for parts above zero) and, largest first, a swatch, name, share and amount."""
+    from ui.components import allocation_html
+
+    values = pd.Series({"ETF": 600.0, "Akcje <A&B>": 300.0, "Gotówka": 100.0, "Pusta": 0.0})
+    colors = {"ETF": "#111111", "Akcje <A&B>": "#222222", "Gotówka": "#333333", "Pusta": "#444444"}
+    out = allocation_html(values, colors, "dark")
+    assert "height:8px" in out and out.count("border-radius:4px") == 3  # no block for the part at zero
+    assert "flex:0.600000 1 0" in out and "background:#111111" in out
+    assert "Akcje &lt;A&amp;B&gt;" in out and "<A&B>" not in out  # names are escaped
+    shown = [fmt_pct(0.6, 1, signed=False), fmt_pct(0.3, 1, signed=False), fmt_pct(0.1, 1, signed=False)]
+    assert [out.index(s) for s in shown] == sorted(out.index(s) for s in shown)  # in the given order, largest first
+    assert fmt_money(600, decimals=0) in out and f"{fmt_pct(0.6, 1, signed=False)} portfela" in out  # the hover
+    assert TOKENS["dark"].ink_primary in out
+    assert "repeat(4, minmax(0, 1fr))" in out  # one row for up to six parts
+    eight = pd.Series({f"P{i}": 10.0 - i for i in range(8)})
+    assert "repeat(4, minmax(0, 1fr))" in allocation_html(eight, {}, "light")  # two rows of four

@@ -14,13 +14,47 @@ All notable changes to this project are listed here. The format follows
   classes and/or instruments; other pages always show the whole portfolio. Every number and chart then covers only that part, measured like a portfolio of its
   own: buying an instrument is a deposit into the part, selling it or a dividend a withdrawal, so TWR, XIRR and the
   result show what the chosen holdings earned. Kept while the browser tab is open.
-- **"S&P 500 dla porównania" on the Portfel value chart:** a dotted line of the same deposits and withdrawals put
-  into the S&P 500 (with dividends, in PLN), for the whole portfolio or the filtered part.
+- **"S&P 500 dla porównania" on the Portfel chart:** a dotted line of the same deposits and withdrawals put
+  into the S&P 500 (with dividends), for the whole portfolio or the filtered part.
+- **S&P 500 in 1D:** the "S&P 500 dla porównania" line and the "Czy pobiłeś giełdę?" tile now work within the
+  day too, from S&P 500 quotes every 5 minutes, which are fetched together with your instruments.
+- **Portfel opens on the last period you chose,** also after restarting the app (saved in `settings.yaml`).
 - **Porównanie page:** up to 8 lines on one chart: the whole portfolio, asset classes, single instruments and the
   S&P 500. Each part is measured like a portfolio of its own, so the lines compare the cumulative TWR of what you
   actually held (or, with "Wartość w zł", its value). A line breaks while nothing is held and continues after a
   repurchase. Every period, 1D included; a table under the chart gives each line's TWR, result in zł, largest fall
   and end value.
+
+### Changed
+
+- **Portfel is a daily check:** it answers how you are doing in the period, whether you beat the S&P 500 and what
+  your money is in today. Eight tiles in two rows: "Wartość portfela", "Dzisiaj", "Wynik w okresie", "Czy pobiłeś
+  giełdę?"; then "Wynik na walutach", "Wpłacony kapitał", "Zysk do wpłat" and "Rocznie od początku". One main chart, the result in the period in zł (green above zero, red
+  below), with a "Wynik | Wartość" switch for the value with deposits; the hover adds the return in % (TWR) of the
+  portfolio and of the S&P 500 line. Below it "Alokacja dziś" across the whole width, then the positions.
+  - "Alokacja dziś" is a thin bar with each part's share and amount under it, largest first and "Inne" last,
+    instead of a tall bar and a table stretched over the page.
+  - "Roczny zwrot (XIRR)" of the period is replaced by "Rocznie od początku": XIRR from your first deposit to
+    today, the same in every period. A day or a month put on a yearly basis gave meaningless numbers; the rate of a
+    period stays on Zwroty, for periods of a year or more.
+  - The composition over time ("Skład portfela w czasie") moved to Zwroty.
+- **"Czy pobiłeś giełdę?" ignores exchange rates:** the S&P 500 shadow portfolio now holds the same currencies as
+  your portfolio, so a stronger euro or a weaker dollar no longer decides whether you beat the index. The tooltip
+  gives your return without currencies and the S&P 500's return in dollars. The "S&P 500 dla porównania" line uses
+  the same shadow.
+
+### Fixed
+
+- **No more stream tracebacks in the console:** with live prices from Yahoo's stream, every dropped connection
+  or moment without network printed a long error from yfinance. The feed already reconnects on its own and shows
+  the problem in its status, so these messages are no longer printed.
+- **"Wynik na walutach" in 1D matches its chart:** the amount was counted from NBP rates (fixed around noon) while
+  the chart showed market rates since the start of the day, so the two could even differ in sign. In 1D both now
+  use the market rates.
+- **Readable "Wartość portfela" chart on short periods:** the y-axis now follows the values instead of starting
+  at zero, so a week's move ("1T", "1M") is no longer a flat line. Histories that start near zero ("Maks.") keep
+  zero as the floor. The same applies to the value charts on Obligacje and Gotówka. Charts of one week also show
+  dates under the axis again instead of "00:00" under every day.
 
 ## [0.13.0] - 2026-11-19
 

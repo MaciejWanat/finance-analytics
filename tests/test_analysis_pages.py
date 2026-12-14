@@ -80,7 +80,69 @@ def test_one_day_on_portfel_shows_hours_and_the_previous_close(data_dir, monkeyp
     at.run()
     captions = " ".join(c.value for c in at.caption)
     assert "co 5 minut" in captions and "względem zamknięcia" in captions
-    assert "Wartość na koniec każdej godziny" in captions
+
+
+def test_one_day_on_zwroty_shows_the_composition_every_hour(data_dir, monkeypatch):
+    """The composition over time moved from Portfel to Zwroty (D-092), with its hourly bars in 1D."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    at = AppTest.from_file(PAGES["returns"], default_timeout=90)
+    at.session_state["returns_period"] = "1D"
+    at.session_state["returns_breakdown"] = "Instrument"
+    at.run()
+    assert not at.exception, at.exception
+    assert any("Wartość na koniec każdej godziny" in c.value for c in at.caption)
+
+
+@pytest.mark.parametrize("period", ["1D", "1M", "Maks."])
+def test_portfel_main_chart_shows_the_result_or_the_value(data_dir, monkeypatch, period):
+    """D-092: one main chart, "Wynik" by default; "Wartość" changes the heading, not the layout."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    at = AppTest.from_file(PAGES["portfolio"], default_timeout=90)
+    at.session_state["period"] = period
+    at.run()
+    assert not at.exception, at.exception
+    headings = [h.value for h in at.subheader]
+    assert any("Wynik w okresie" in h for h in headings) and not any("Wartość portfela" in h for h in headings)
+    assert at.segmented_control(key="main_measure").value == "Wynik"
+    at.segmented_control(key="main_measure").set_value("Wartość").run()
+    assert not at.exception, at.exception
+    assert any("Wartość portfela" in h.value for h in at.subheader)
+    labels = [m.label for m in at.metric]
+    assert labels[:8] == ["Wartość portfela", "Dzisiaj", "Wynik w okresie", "Czy pobiłeś giełdę?",  # D-092, D-095
+                          "Wynik na walutach", "Wpłacony kapitał", "Zysk do wpłat", "Rocznie od początku"]
+
+
+def test_portfel_annual_rate_is_from_the_first_day_in_every_period(data_dir, monkeypatch):
+    """D-095: the XIRR tile is the rate since the first day, so a short period is never put on a yearly basis."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    shown = {}
+    for period in ("1T", "Maks."):
+        at = AppTest.from_file(PAGES["portfolio"], default_timeout=90)
+        at.session_state["period"] = period
+        at.run()
+        assert not at.exception, at.exception
+        tile = next(m for m in at.metric if m.label == "Rocznie od początku")
+        shown[period] = tile.value
+    assert shown["1T"] == shown["Maks."] and shown["1T"] != "–"
+
+
+def test_portfel_opens_on_the_last_period_chosen(data_dir, monkeypatch):
+    """D-093: the period chosen on Portfel is saved in settings.yaml and is the next session's default."""
+    from finance_analytics.preferences import load_preferences
+
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    try:
+        at = AppTest.from_file(PAGES["portfolio"], default_timeout=90)
+        at.run()
+        assert at.segmented_control(key="period").value == "Maks."
+        at.segmented_control(key="period").set_value("1M").run()
+        assert not at.exception, at.exception
+        assert load_preferences(data_dir).period == "1M"
+        again = AppTest.from_file(PAGES["portfolio"], default_timeout=90)
+        again.run()
+        assert again.segmented_control(key="period").value == "1M"
+    finally:
+        data_dir.preferences_file.unlink(missing_ok=True)
 
 
 def test_one_day_offline_without_quotes_offers_a_fetch(tmp_path, monkeypatch, data_dir):
@@ -116,8 +178,8 @@ def test_live_charts_use_the_in_place_component_when_static_serving_is_on(data_d
     finally:
         config.set_option("server.enableStaticServing", previous)
     assert not at.exception, at.exception
-    assert len(at.get("bidi_component")) >= 7  # six sparklines and the value chart
-    assert len(at.get("plotly_chart")) == 2  # composition and allocation stay Streamlit's own
+    assert len(at.get("bidi_component")) >= 9  # eight sparklines and the main chart (D-092, D-095)
+    assert len(at.get("plotly_chart")) == 0  # the allocation is no chart any more (D-096)
 
 
 # ----------------------------------------------------------------------------- portfolio filter (D-085)

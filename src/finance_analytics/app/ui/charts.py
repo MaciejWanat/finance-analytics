@@ -1,12 +1,12 @@
 """Chart builders. Pages create charts only through these functions (D-012).
 
 Form choices follow the data's job:
-- one series over time (total value)      -> area_total: 2px line + 10% wash
+- one series over time (total value)      -> area_total: 2px line + 10% wash, y fitted
 - several series over time (comparison)   -> line_chart
 - composition over time (value per part)  -> stacked_bars (e.g. monthly)
 - one series during one day (the 1D range) -> intraday_chart: line, wash, dashed previous close (D-070)
-Part-to-whole at a glance is a segmented bar, not a donut (added with the
-allocation view).
+Part-to-whole today is no chart here: `components.allocation` (a thin segmented bar over the parts' figures),
+never a donut.
 """
 
 from __future__ import annotations
@@ -24,9 +24,21 @@ from ui.theme import PLOTLY_CONFIG, TOKENS, Mode, color_map, template
 
 HOVER_PLN = "%{y:,.2f} zł"
 
+
+def _with_pct(series: pd.Series, pct: pd.Series | None, value: str, name: str = "") -> dict:
+    """Scatter arguments for a hover of `value`, followed by `pct` (a return since the start, as a fraction) when
+    given: "12 345,67 zł · +1,23%" (D-092)."""
+    extra = f"<extra>{name}</extra>"
+    if pct is None:
+        return {"hovertemplate": f"{value}{extra}"}
+    return {"customdata": pct.reindex(series.index).to_numpy(dtype=float),
+            "hovertemplate": f"{value} · %{{customdata:+.2%}}{extra}"}
+
 # Numeric date formats keep the axis Polish without loading a Plotly locale.
 _DATE_TICK_STOPS = [
-    {"dtickrange": [None, 86_400_000], "value": "%H:%M"},  # ticks within a day (zoomed in, "1D" in the big chart)
+    # Ticks within a day (zoomed in, "1D" in the big chart). Up to 12 h only: the bounds are inclusive, so a stop
+    # ending at one day would also catch daily ticks ("1T") and print 00:00 under every day.
+    {"dtickrange": [None, 43_200_000], "value": "%H:%M"},
     {"dtickrange": [86_400_000, "M1"], "value": "%d.%m"},
     {"dtickrange": ["M1", "M12"], "value": "%m.%Y"},
     {"dtickrange": ["M12", None], "value": "%Y"},
@@ -73,9 +85,15 @@ def _base(mode: Mode, height: int) -> go.Figure:
 
 
 def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, reference: pd.Series | None = None,
-               reference_name: str = "") -> go.Figure:
+               reference_name: str = "", pct: pd.Series | None = None,
+               reference_pct: pd.Series | None = None) -> go.Figure:
     """One series over time, e.g. total portfolio value. No legend: the title names it. `reference`: a second line
-    to compare with (the S&P 500 shadow portfolio, D-085), dashed, in the second series colour, with a legend."""
+    to compare with (the S&P 500 shadow portfolio, D-085), dashed, in the second series colour, with a legend.
+    `pct`, `reference_pct`: each line's return since the start, added to its hover (D-092).
+
+    The y-axis is fitted to the values (both lines), so a week's move is not a flat line on an axis from zero; the
+    wash runs down to the bottom of the plot. Zero stays the floor when the padding would reach it (a history from
+    the first deposit), the rule of the enlarged KPI chart (D-076, `live_chart.fitY`)."""
     color = TOKENS[mode].series[0]
     fig = _base(mode, height)
     fig.add_trace(
@@ -87,19 +105,73 @@ def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, r
             line={"color": color, "width": 2},
             fill="tozeroy",
             fillcolor=_rgba(color, 0.10),
-            hovertemplate=f"{HOVER_PLN}<extra></extra>",
+            **_with_pct(series, pct, HOVER_PLN),
         )
     )
     if reference is not None and len(reference):
         fig.add_trace(go.Scatter(
             x=reference.index, y=reference.values, name=reference_name, mode="lines",
             line={"color": TOKENS[mode].series[1], "width": 2, "dash": "dot"},
-            hovertemplate=f"{HOVER_PLN}<extra>{reference_name}</extra>",
+            **_with_pct(reference, reference_pct, HOVER_PLN, reference_name),
         ))
         fig.update_layout(showlegend=True, legend={"orientation": "h", "y": 1.08, "x": 0})
     else:
         fig.update_layout(showlegend=False)
+    y_range = _fitted_range([series] if reference is None else [series, reference])
+    if y_range is not None:
+        fig.update_yaxes(range=y_range)
     return fig
+
+
+def result_chart(series: pd.Series, *, mode: Mode, height: int = 300, reference: pd.Series | None = None,
+                 reference_name: str = "", until: datetime | None = None, pct: pd.Series | None = None,
+                 reference_pct: pd.Series | None = None) -> go.Figure:
+    """A gain or loss over time, e.g. the result in the period: like the tile's water sparkline, green above the zero
+    line and red below it, with the line itself in the first series colour and zero always in sight (D-090).
+    `reference`: a second result to compare with (the S&P 500 shadow), dashed, with a legend. Moments within one day
+    (1D) get hours on the axis, up to `until`. `pct`, `reference_pct`: each line's return since the start, added to
+    its hover (D-092)."""
+    tokens = TOKENS[mode]
+    color = tokens.series[0]
+    fig = _base(mode, height)
+    if is_intraday(series.index):
+        _time_axis(fig)
+        if until is not None and len(series):
+            fig.update_xaxes(range=[series.index[0], until])
+    values = series.astype(float)
+    for part, fill in ((values.clip(upper=0.0), tokens.bad), (values.clip(lower=0.0), tokens.good)):
+        if part.abs().sum() > 0:
+            fig.add_trace(go.Scatter(x=series.index, y=part.values, mode="lines", line={"width": 0}, fill="tozeroy",
+                                     fillcolor=_rgba(fill, 0.18), hoverinfo="skip", showlegend=False))
+    fig.add_trace(go.Scatter(x=series.index, y=values.values, name="Portfel", mode="lines",
+                             line={"color": color, "width": 2}, **_with_pct(series, pct, "%{y:+,.2f} zł")))
+    if reference is not None and len(reference):
+        fig.add_trace(go.Scatter(
+            x=reference.index, y=reference.values, name=reference_name, mode="lines",
+            line={"color": tokens.series[1], "width": 2, "dash": "dot"},
+            **_with_pct(reference, reference_pct, "%{y:+,.2f} zł", reference_name),
+        ))
+        fig.update_layout(showlegend=True, legend={"orientation": "h", "y": 1.08, "x": 0})
+    else:
+        fig.update_layout(showlegend=False)
+    fig.add_hline(y=0, line={"color": tokens.baseline, "width": 1})
+    zero = pd.Series([0.0], index=series.index[:1])
+    y_range = _fitted_range([series, zero] if reference is None else [series, zero, reference])
+    if y_range is not None:
+        fig.update_yaxes(range=y_range)
+    return fig
+
+
+def _fitted_range(series: Sequence[pd.Series]) -> list[float] | None:
+    """[low, high] around the values with 8% padding (as `live_chart.fitY`); zero as the floor when the values never
+    go below it and the padding would cross it. None when there is nothing to fit (plotly's autorange then)."""
+    values = pd.concat([s.astype(float) for s in series]).replace([float("inf"), float("-inf")], float("nan")).dropna()
+    if values.empty:
+        return None
+    low, high = float(values.min()), float(values.max())
+    pad = (high - low) * 0.08 or abs(high) * 0.01 or 1.0
+    floor = 0.0 if low >= 0 and low - pad < 0 else low - pad
+    return [floor, high + pad]
 
 
 def line_chart(
@@ -171,18 +243,21 @@ def stacked_bars(
 
 def intraday_chart(
     series: pd.Series, *, baseline: float | None, baseline_label: str, until: datetime, mode: Mode,
-    height: int = 340,
+    height: int = 340, reference: pd.Series | None = None, reference_name: str = "",
 ) -> go.Figure:
     """One series during one day, the 1D range (D-070): a 2px line with a 10% wash down to the lowest point (a
     day's moves would vanish on an axis from zero), a dashed line at the previous close (a real threshold, named
     in ink), hours on the axis up to `until`, so the line grows to the right while the day lasts. The hover adds
-    the change since that close."""
+    the change since that close. `reference`: a second line at the same moments (the S&P 500 shadow, D-091), dashed,
+    with a legend, as in `area_total`; its hover too gives the change since that close (D-092)."""
     tokens = TOKENS[mode]
     color = tokens.series[0]
     fig = _base(mode, height)
     _time_axis(fig)
     values = series.astype(float)
     low, high = float(values.min()), float(values.max())
+    if reference is not None and len(reference):
+        low, high = min(low, float(reference.min())), max(high, float(reference.max()))
     if baseline is not None:
         low, high = min(low, baseline), max(high, baseline)
     pad = (high - low) * 0.12 or abs(high) * 0.002 or 1.0
@@ -196,13 +271,22 @@ def intraday_chart(
         hovertemplate=f"{HOVER_PLN} · %{{customdata:+.2%}}<extra></extra>" if baseline else
         f"{HOVER_PLN}<extra></extra>",
     ))
+    if reference is not None and len(reference):
+        fig.add_trace(go.Scatter(
+            x=reference.index, y=reference.values, name=reference_name, mode="lines",
+            line={"color": tokens.series[1], "width": 2, "dash": "dot"},
+            **_with_pct(reference, reference / baseline - 1 if baseline else None, HOVER_PLN, reference_name),
+        ))
+        # Plotly reverses the legend of filled ("tonexty") charts; keep the portfolio first.
+        fig.update_layout(showlegend=True, legend={"orientation": "h", "y": 1.08, "x": 0, "traceorder": "normal"})
+    else:
+        fig.update_layout(showlegend=False)
     if baseline is not None:
         fig.add_hline(y=baseline, line={"color": tokens.ink_muted, "width": 1, "dash": "dash"},
                       annotation={"text": baseline_label, "font": {"color": tokens.ink_secondary, "size": 12}},
                       annotation_position="top left")
     fig.update_xaxes(range=[series.index[0], until])
     fig.update_yaxes(range=[floor, high + pad])
-    fig.update_layout(showlegend=False)
     return fig
 
 
@@ -256,48 +340,6 @@ def returns_heatmap(grid: pd.DataFrame, *, mode: Mode, cap: float = 0.08) -> go.
     return fig
 
 
-_DARK_TEXT_ON = {"#eda100", "#c98500"}  # yellow slots carry near-black labels
-
-
-def segmented_bar(
-    values: pd.Series,
-    *,
-    mode: Mode,
-    colors: dict[str, str] | None = None,
-    hover_unit: str = "zł",
-) -> go.Figure:
-    """One whole split into parts (allocation), as a single tall bar.
-
-    Each part shows its share inside when it is wide enough; name, amount and share
-    are in the legend and the tooltip.
-    """
-    tokens = TOKENS[mode]
-    values = values[values > 0]
-    colors = colors or color_map(list(values.index), mode)
-    total = float(values.sum()) or 1.0
-    fig = go.Figure(layout={"template": template(mode), "height": 110})
-    for label, value in values.items():
-        share = value / total
-        color = colors[label]
-        fig.add_trace(
-            go.Bar(
-                x=[value], y=[""], orientation="h", name=str(label),
-                marker={"color": color, "line": {"color": tokens.surface, "width": 2}},
-                text=[fmt_pct(share, 0, signed=False) if share >= 0.06 else ""],
-                textposition="inside", insidetextanchor="start",
-                textfont={"color": "#0b0b0b" if color in _DARK_TEXT_ON else "#ffffff", "size": 13},
-                customdata=[[share * 100]],
-                hovertemplate=f"<b>%{{x:,.0f}} {hover_unit}</b> · %{{customdata[0]:.1f}}%<extra>{label}</extra>",
-            )
-        )
-    fig.update_layout(
-        barmode="stack", barcornerradius=4, bargap=0, hovermode="closest",
-        margin={"l": 0, "r": 0, "t": 30, "b": 0},
-        xaxis={"visible": False, "range": [0, total]}, yaxis={"visible": False},
-    )
-    return fig
-
-
 def category_bars(
     values: pd.Series,
     *,
@@ -343,7 +385,7 @@ def sparkline(values: Sequence[float], *, color: str, kind: str = "money", mode:
     """KPI tile sparkline: area down to the lowest point, Polish number format in the hover (12 345,67 zł).
 
     `water=True` fills from the zero line instead: red below it (under water), green above it.
-    Built in one constructor call: six tiles redraw with every live tick, and Plotly validates every
+    Built in one constructor call: every tile redraws with every live tick, and Plotly validates every
     `add_trace` and `update_*` call on its own (D-071).
     """
     tokens = TOKENS[mode]

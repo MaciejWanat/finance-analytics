@@ -181,6 +181,17 @@ def test_xirr_curve_covers_the_whole_period():
     assert empty[empty.index < D("2026-01-01")].empty
 
 
+def test_xirr_curve_since_a_later_day_keeps_the_rate_from_the_start():
+    """D-095: the rate from the first day, seen only over the last weeks: the same rates, fewer points."""
+    days = pd.date_range("2024-01-01", "2026-01-01", freq="D")
+    values = pd.Series(1000 * 1.10 ** ((days - days[0]).days / 365.25), index=days)
+    flows = pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+    whole = xirr_curve(values, flows, days[0], "D")
+    recent = xirr_curve(values, flows, days[0], "D", since=D("2025-12-01"))
+    assert recent.index[0] == D("2025-12-02") and recent.index[-1] == days[-1]
+    pd.testing.assert_series_equal(recent, whole[whole.index > D("2025-12-01")])
+
+
 def test_xirr_of_a_short_period_is_put_on_a_yearly_basis():
     """D-084: a day or a month is annualised too, even far beyond the old ±1000% bracket."""
     assert xirr([(date(2026, 11, 18), -1000), (date(2026, 11, 19), 1008.4)]) == pytest.approx(

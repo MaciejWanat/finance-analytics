@@ -10,15 +10,18 @@ from datetime import UTC, datetime
 
 import pandas as pd
 import streamlit as st
-from ui.charts import area_total, current_mode, intraday_chart, segmented_bar, show, stacked_bars
-from ui.components import DIALOG_OPEN, Kpi, kpi_row, page_header, section, table
+from ui.charts import area_total, current_mode, intraday_chart, result_chart, show
+from ui.components import DIALOG_OPEN, Kpi, allocation, kpi_row, page_header, section, table
 from ui.data import (
+    BREAKDOWNS,
     DAILY_POINTS_DAYS,
     FULL_RUN,
     ONE_DAY,
     RANGES,
+    composition,
     live_every,
     load_benchmark,
+    load_index_day,
     load_intraday,
     load_valuation,
     one_day,
@@ -28,7 +31,7 @@ from ui.data import (
 )
 from ui.fmt import fmt_date, fmt_money, fmt_money_compact, fmt_pct
 from ui.glossary import G
-from ui.theme import ASSET_CLASS_LABELS, OTHER_LABEL, color_map
+from ui.theme import ASSET_CLASS_LABELS
 
 from finance_analytics import reports
 from finance_analytics.config import get_settings
@@ -36,7 +39,7 @@ from finance_analytics.market.intraday import coverage, update_intraday
 from finance_analytics.market.live import live_symbols
 from finance_analytics.portfolio import inflation
 from finance_analytics.portfolio.attribution import daily_sources, fx_pnl
-from finance_analytics.portfolio.benchmark import compare
+from finance_analytics.portfolio.benchmark import compare, compare_day
 from finance_analytics.portfolio.returns import (
     period_return,
     period_xirr,
@@ -48,14 +51,13 @@ from finance_analytics.portfolio.returns import (
 )
 from finance_analytics.portfolio.today import day_breakdown, position_day_returns, today_result
 from finance_analytics.portfolio.valuation import market_days
-from finance_analytics.preferences import Preferences, PreferencesError, load_preferences
+from finance_analytics.preferences import Preferences, PreferencesError, load_preferences, save_preferences
 
-BREAKDOWNS = {"Klasa aktywów": "asset_class", "Rachunek": "account", "Instrument": "symbol", "Waluta": "currency"}
-# Fixed order = fixed palette slot per class, so a class keeps its colour whatever else the portfolio holds.
-# "other" is shown as OTHER_LABEL and gets the neutral colour.
-MAX_PARTS = 8
+# What the main chart shows (D-092): the result in the period, or the value with deposits.
+RESULT, VALUE = "Wynik", "Wartość"
+INDEX_NAME = "S&P 500 za te same wpłaty"
 
-page_header("Portfel", "Wartość wszystkich rachunków w PLN, dzień po dniu.")
+page_header("Portfel", "Jak radzi sobie Twój portfel, na tle S&P 500, i w co masz pieniądze.")
 settings = get_settings()
 require_valued_data(settings, "wartość portfela w czasie, podział na rachunki i klasy aktywów oraz bieżące pozycje")
 try:
@@ -66,10 +68,23 @@ except PreferencesError:  # the sidebar reports a broken settings file
 LIVE_EVERY = live_every(preferences)
 STREAMING = preferences.streaming  # the stream says "na żywo" without the time of the last price (D-069)
 # ------------------------------------- period, portfolio filter and inflation switch (scope the whole page)
+def remember_period() -> None:
+    """Portfel opens on the last period chosen (D-093): saved with the other preferences. Not over a broken settings
+    file (the sidebar reports it, and saving would overwrite what the user wrote), and a failed write only loses the
+    memory, not the choice."""
+    try:
+        saved = load_preferences(settings)
+        if saved.period != st.session_state.get("period"):
+            save_preferences(settings, saved.model_copy(update={"period": st.session_state.get("period")}))
+    except (PreferencesError, OSError):
+        pass
+
+
 period_col, controls_col = st.columns([3, 2], vertical_alignment="bottom")
 with period_col:
-    period = st.segmented_control("Okres", RANGES, default="Maks.", key="period", required=True,
-                                  help=G["periods"])
+    period = st.segmented_control("Okres", RANGES, default=preferences.period if preferences.period in RANGES
+                                  else "Maks.", key="period", required=True, on_change=remember_period,
+                                  help=G["periods"] + " " + G["period_remembered"])
 # Filtr and Po inflacji side by side at the right edge, centred on one line; the switch is drawn below, once the CPI
 # is known, into the same row.
 controls = controls_col.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center",
@@ -190,15 +205,15 @@ def _short(amount: float) -> str:
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
-def xirr_history(values: pd.Series, flows: pd.Series, start: pd.Timestamp, freq: str) -> pd.Series:
-    """The XIRR curve up to the day before the last (D-083): it does not move with live quotes, so live redraws
-    reuse it and add only the last day."""
-    return xirr_curve(values, flows, start, freq)
+def xirr_history(values: pd.Series, flows: pd.Series, first: pd.Timestamp, freq: str, since: pd.Timestamp) -> pd.Series:
+    """The rate from the first day (D-095) up to the day before the last: it does not move with live quotes, so live
+    redraws reuse it and add only the last day."""
+    return xirr_curve(values, flows, first, freq, since=since)
 
 
 @st.fragment(run_every=LIVE_EVERY)
 def headline() -> None:
-    """KPI tiles and the value chart; live in online mode (D-069)."""
+    """KPI tiles and the main chart; live in online mode (D-069)."""
     v, live_at = live_valuation()
     _, total, flows, _ = scaled(v)
     window = total[total.index >= start]
@@ -245,16 +260,23 @@ def headline() -> None:
     contributed_ratio = None
     if curve is not None:
         # Within one day the curves come from the 5-minute values; the tile numbers stay the daily ones, measured
-        # from the same close (D-070).
+        # from the same close (D-070), except the currency result: it is the market rates since the start of the
+        # day, like its chart, not NBP today against NBP yesterday (fixed at noon), which could even differ in sign
+        # (D-091).
         period_result = curve - window.iloc[0] - in_window
         fx_cumulative = intra.fx_part
+        by_currency = (intra.rows[intra.rows["currency"] != "PLN"].groupby(["ts", "currency"])["fx_pln"].sum()
+                       .unstack(fill_value=0.0))
+        fx_by_currency = ((by_currency.iloc[-1] - by_currency.iloc[0]) if len(by_currency)
+                          else pd.Series(dtype=float)).sort_values(key=abs, ascending=False)
+        fx_total = float(fx_by_currency.sum())
         deposits = cumulative_flows.iloc[-1]
         contributed_ratio = (curve - deposits) / deposits if deposits > 0 else None
         in_window_ratio = contributed_ratio if contributed_ratio is not None else in_window_ratio
 
     # The tile shows the two currencies that mattered most as coloured badges; the help lists all of them.
     fx_badges = [(f"{currency} {_short(amount)}", float(amount)) for currency, amount in fx_by_currency.head(2).items()]
-    fx_help = G["fx_result"] + "".join(
+    fx_help = G["fx_result" if curve is None else "fx_result_day"] + "".join(
         f" {currency}: {fmt_money(amount, decimals=0, signed=True)}." for currency, amount in fx_by_currency.items())
     # Today (D-063, D-067): the result of the last day, counted from midnight (the default) or by US sessions (with US
     # instruments held). When that day is not today the tooltip names it (no badge: the user found it noisy, D-067).
@@ -263,7 +285,7 @@ def headline() -> None:
     today_badges = [(fmt_money(today[0], decimals=0, signed=True), today[0])] if today else []
     # Where today's result came from (D-088): positions without the currency move, bonds, currencies and the rest;
     # first the result without currencies, the number the user cares about most.
-    sources = daily_sources(v)
+    sources = nominal_sources = daily_sources(v)
     if factor is not None:
         sources = sources.mul(factor.reindex(sources.index).fillna(1.0), axis=0)
     parts = day_breakdown(sources, tile)
@@ -311,67 +333,88 @@ def headline() -> None:
             return make(curves) if curves is not None else None
         return build
 
-    # "Czy pobiłeś giełdę?" (D-080): the portfolio against the same money put into the S&P 500 on the same days.
-    # Computed in nominal złoty (the index is nominal); with "Po inflacji" the gap is then put in today's złoty.
+    # "Czy pobiłeś giełdę?" (D-080, D-090): the portfolio against the same money put into the S&P 500 on the same
+    # days, with the portfolio's own currency mix, so exchange rates count the same on both sides. Computed in
+    # nominal złoty (the index is nominal); with "Po inflacji" the gap is then put in today's złoty.
     nominal_flows = v.flows.set_index("date")["amount_pln"].sort_index()
-    index_pln = load_benchmark(settings, v.total.index)
-    vs = compare(v.total, nominal_flows, index_pln, start)
-    if vs is not None and len(vs.gap) > 1:
-        gap = vs.gap * factor.reindex(vs.gap.index).fillna(1.0) if factor is not None else vs.gap
+    index_usd = load_benchmark(settings, v.total.index, in_pln=False)
+    vs = compare(v.total, nominal_flows, index_usd, start, fx_daily=nominal_sources["fx"])
+    # 1D (D-091): the same shadow every 5 minutes, from the S&P 500's own moves since the start of the day and the
+    # portfolio's currency moves at market rates, so the tile and both charts follow the day as it goes.
+    vs_day = None
+    if curve is not None:
+        vs_day = compare_day(curve, load_index_day(settings, day), intra.fx_part)
+    if vs_day is not None:
+        gap = vs_day.gap(curve)
         gap_now = float(gap.iloc[-1])
-        # The index return is nominal, so the portfolio's TWR next to it is the nominal one too.
-        twr_nominal = period_return(twr_index(v.total, nominal_flows), start, end) if real_view else twr_period
+        first = float(curve.iloc[0])
+        own = (float(curve.iloc[-1]) / first) / (1 + float(intra.fx_part.iloc[-1]) / first) - 1
         market_tile = Kpi(
-            "Czy pobiłeś giełdę?", "Tak" if gap_now > 0 else "Nie",
+            "Czy pobiłeś giełdę?", "Tak" if gap_now > 0.005 else "Nie",
             delta=("+" if gap_now > 0 else "") + fmt_money_compact(gap_now),
             help=G["beat_market"]
             + f" Różnica: {fmt_money(gap_now, decimals=0, signed=True)}"
             + (" w dzisiejszych złotych" if real_view else "")
-            + f". W tym okresie Twój portfel zarobił {fmt_pct(twr_nominal)} (TWR), a S&P 500 "
-              f"{fmt_pct(vs.index_return)} w PLN."
+            + f". Dziś Twój portfel bez wpływu walut zarobił {fmt_pct(own, 2)}, a S&P 500 "
+              f"{fmt_pct(vs_day.index_return, 2)} w dolarach. " + G["beat_market_day"],
+            trend=trend(gap), trend_water=True, series=gap,
+            series_note="Twój wynik z dziś minus wynik portfela-cienia w S&P 500 w tych samych walutach co Ty, co 5 "
+                        "minut. Powyżej zera wygrywasz z indeksem, poniżej przegrywasz.")
+    elif vs is not None and len(vs.gap) > 1:
+        gap = vs.gap * factor.reindex(vs.gap.index).fillna(1.0) if factor is not None else vs.gap
+        gap_now = float(gap.iloc[-1])
+        market_tile = Kpi(
+            "Czy pobiłeś giełdę?", "Tak" if vs.beaten else "Nie",
+            delta=("+" if gap_now > 0 else "") + fmt_money_compact(gap_now),
+            help=G["beat_market"]
+            + f" Różnica: {fmt_money(gap_now, decimals=0, signed=True)}"
+            + (" w dzisiejszych złotych" if real_view else "")
+            + f". W tym okresie Twój portfel bez wpływu walut zarobił {fmt_pct(vs.own_return)}, a S&P 500 "
+              f"{fmt_pct(vs.index_return)} w dolarach."
             + (f" Stan na zamknięcie indeksu z {fmt_date(gap.index[-1])}." if gap.index[-1] < end else ""),
             trend=gap.resample(step).last().dropna().round(0).tolist(), trend_water=True,
             series=gap, series_start=start,
             series_note="Twój portfel minus portfel-cień, który za te same wpłaty, w te same dni, kupował indeks "
-                        "S&P 500 (z dywidendami, w PLN). Powyżej zera wygrywasz z indeksem, poniżej przegrywasz.")
+                        "S&P 500 (z dywidendami) w tych samych walutach co Ty, więc kursy działają na obu tak samo. "
+                        "Powyżej zera wygrywasz z indeksem, poniżej przegrywasz.")
     else:
         # Quotes up to the period start but no close after it (1D before the US close): wait, do not ask to download.
-        waiting = index_pln[index_pln.index <= start].notna().any()
+        waiting = index_usd[index_usd.index <= start].notna().any()
         market_tile = Kpi("Czy pobiłeś giełdę?", "–",
                           delta="czeka na zamknięcie" if waiting else "brak notowań S&P 500", delta_color="off",
                           help=G["beat_market_waiting" if waiting else "beat_market_missing"])
-    # "Roczny zwrot (XIRR)" (D-083, D-084): the money-weighted annual rate of the period, for every period: a short
-    # one is put on a yearly basis too, as the user asked. With "Po inflacji" the amounts are in today's złoty, so
-    # it is the real rate; the delta gives the other.
-    xirr_tile = Kpi("Roczny zwrot (XIRR)", "–", delta="brak wyniku", delta_color="off",
-                    help=G["xirr_tile"] + " " + G["xirr_none"])
-    rate = period_xirr(total, flows, start, end)
+    # "Rocznie od początku" (D-095): the money-weighted annual rate from the first day to today, the same in
+    # every period, so a short period is never put on a yearly basis (the period's own rate is on Zwroty). With
+    # "Po inflacji" the amounts are in today's złoty, so it is the real rate; the delta gives the other.
+    first = total.index[0]
+    rate = period_xirr(total, flows, first, end)
+    xirr_tile = Kpi("Rocznie od początku", "–", delta="brak wyniku", delta_color="off",
+                    help=G["xirr_inception"] + " " + G["xirr_inception_none"])
     if rate is not None:
+        other_text = None
         if real_view:
-            other = period_xirr(v.total, nominal_flows, start, end)
+            other = period_xirr(v.total, nominal_flows, first, end)
             other_text = f"nominalnie {fmt_pct(other)}" if other is not None else None
-        else:
-            other = (period_xirr(total * cpi_factor.reindex(total.index).fillna(1.0),
-                                 flows * cpi_factor.reindex(flows.index).fillna(1.0).to_numpy(), start, end)
-                     if cpi_factor is not None else None)
+        elif cpi_factor is not None:
+            other = period_xirr(total * cpi_factor.reindex(total.index).fillna(1.0),
+                                flows * cpi_factor.reindex(flows.index).fillna(1.0).to_numpy(), first, end)
             other_text = f"realnie {fmt_pct(other)}" if other is not None else None
-        span_days = (end - start).days
-        freq, freq_text = (("D", "dnia") if span_days <= 92 else ("W-FRI", "tygodnia") if span_days <= 3 * 365
-                           else ("ME", "miesiąca"))
-        history = xirr_history(total.iloc[:-1], flows[flows.index < end], start, freq)
-        curve_xirr = pd.concat([history[history.index < end], pd.Series([rate], index=[end])])
+        # The sparkline: the same rate at the end of every step of the period; within one day the last month, day
+        # by day, as it hardly moves in a day.
+        since, freq = (end - pd.Timedelta(days=30), "D") if curve is not None else (start, step)
+        history = xirr_history(total.iloc[:-1], flows[flows.index < end], first, freq, since)
+        rates = pd.concat([history[history.index < end], pd.Series([rate], index=[end])])
         xirr_tile = Kpi(
-            "Roczny zwrot (XIRR)", fmt_pct(rate),
-            delta=other_text, delta_color="off", help=G["xirr_tile"],
-            trend=curve_xirr.round(4).tolist(), trend_kind="pct", trend_water=True,
-            series=curve_xirr, series_start=start,
-            series_note=f"Roczny zwrot (XIRR) od początku wybranego okresu do końca każdego {freq_text}: jak "
-                        "zmieniało się Twoje średnie roczne oprocentowanie. Na początku okresu, po kilku dniach, "
-                        "stopa roczna mocno skacze.")
+            "Rocznie od początku", fmt_pct(rate), delta=other_text, delta_color="off", help=G["xirr_inception"],
+            trend=rates.round(4).tolist(), trend_kind="pct", trend_water=True, series=rates, series_start=since,
+            series_note="Roczny zwrot (XIRR) od pierwszej wpłaty do końca każdego "
+                        + {"D": "dnia", "W-FRI": "tygodnia"}.get(freq, "miesiąca")
+                        + ". Nie zależy od wybranego okresu: zmienia się tylko z wynikiem i wpłatami.")
     deposits_now = float(cumulative_flows.iloc[-1])
     fx_before_today = float(fx_cumulative.iloc[-2]) if curve is None and len(fx_cumulative) > 1 else 0.0
-    # Value, today, period result, currencies; deposits, profit vs deposits, vs the S&P 500 (D-055, D-059, D-063,
-    # D-080).
+    # The daily check (D-092): value, today, the period's result and the S&P 500; then currencies, the money put in,
+    # profit vs deposits and the annual rate from the first day (D-095). Two rows of four, so every label stays
+    # readable; "Dzisiaj (model USA)" (D-094) will go after "Dzisiaj".
     tiles = [
         Kpi("Wartość portfela", fmt_money_compact(value_now),
             delta=fmt_money_compact(value_now - window.iloc[0]).replace("−", "-"),
@@ -394,6 +437,7 @@ def headline() -> None:
             series_today=from_today(lambda c: c.total - window.iloc[0] - in_window),
             series_note="Zysk lub strata od początku wybranego okresu, bez wpłat i wypłat. Inny okres wybierzesz "
                         "nad kafelkami."),
+        market_tile,
         Kpi("Wynik na walutach", fmt_money(fx_total, decimals=0, signed=True) if len(fx_by_currency) else "–",
             delta=None if fx_badges else "brak walut obcych", delta_color="off", badges=fx_badges, help=fx_help,
             trend=trend(fx_cumulative) if curve is not None
@@ -418,38 +462,68 @@ def headline() -> None:
             series_note="(Wartość portfela − wpłaty) / wpłaty, dzień po dniu. Poniżej zera portfel był wart mniej "
                         "niż wpłacone pieniądze."),
         xirr_tile,
-        market_tile,
     ]
-    # Two rows of four, so every label stays readable (D-081, D-083).
     kpi_row(tiles[:4])
     kpi_row(tiles[4:])
 
-    # -------------------------------------------------------------------------------- value over time
+    # ------------------------------------------------------------------------------------- main chart
+    # One chart (D-092): the result in the period by default, or the value with deposits; the S&P 500 shadow on
+    # request. The heading follows the measure, so it is read before the control under it is drawn.
+    measure = st.session_state.get("main_measure", RESULT)
+    unit = UNIT[0].upper() + UNIT[1:]
     live_note = (" Dzisiejsza wartość na żywo." if live_at and STREAMING
                  else f" Dzisiejsza wartość na żywo: ceny z {live_at.astimezone():%H:%M}." if live_at else "")
     if day is None:
-        section("Wartość portfela", f"{UNIT[0].upper() + UNIT[1:]}, od {window.index[0]:%d.%m.%Y} do {end:%d.%m.%Y}."
-                f"{live_note}", help=G["portfolio_value"])
+        span = f"od {window.index[0]:%d.%m.%Y} do {end:%d.%m.%Y}"
+        if measure == VALUE:
+            section("Wartość portfela", f"{unit}, {span}, razem z wpłatami.{live_note}", help=G["portfolio_value"])
+        else:
+            section("Wynik w okresie", f"{unit}: zysk lub strata {span}, bez wpłat i wypłat.{live_note}",
+                    help=G["result_period"])
     else:
         flat = f" Bez notowań w ciągu dnia (linia płaska): {', '.join(intra.missing)}." if intra.missing else ""
-        section("Wartość portfela", f"{UNIT[0].upper() + UNIT[1:]}, {fmt_date(day.day)} co 5 minut, względem "
-                f"zamknięcia {fmt_date(day.base)}.{live_note}{flat}", help=G["intraday"])
-    # The S&P 500 as a reference (D-085): the shadow portfolio of the market tile, on the daily chart only. The
-    # switch stays in place in every period, so it never moves the chart (D-060).
-    with_index = st.toggle(
-        "S&P 500 dla porównania", key="sp500_line", disabled=day is not None or vs is None,
-        help=G["sp500_reference"] + (" Niedostępne dla 1D." if day is not None else
-                                     " Brak notowań S&P 500 w tym okresie; pobierz je na stronie Dane rynkowe."
-                                     if vs is None else ""))
+        span = f"{fmt_date(day.day)} co 5 minut, względem zamknięcia {fmt_date(day.base)}"
+        if measure == VALUE:
+            section("Wartość portfela", f"{unit}, {span}.{live_note}{flat}", help=G["intraday"])
+        else:
+            section("Wynik w okresie", f"{unit}: zysk lub strata {span}.{live_note}{flat}",
+                    help=G["result_period"] + " " + G["intraday"])
+    # The S&P 500 as a reference: the shadow portfolio of the market tile (D-085, D-090); in 1D its 5-minute version
+    # (D-091). The hover adds each line's return since the period start (D-092): TWR on daily data; within a day the
+    # result over the base close.
+    base = float(window.iloc[0])
+    shadow = shadow_result = shadow_pct = None
     if day is None:
-        reference = None
-        if with_index and vs is not None:
-            reference = vs.shadow * factor.reindex(vs.shadow.index).fillna(1.0) if factor is not None else vs.shadow
-        show(area_total(window, name="Portfel", mode=mode, height=340, reference=reference,
-                        reference_name="S&P 500 za te same wpłaty"),
-             key="total", live=True, view=f"{CHART_VIEW}|{bool(reference is not None)}")
-        return
-    if coverage(settings.db_path, day.start, day.end) is None:
+        result_series = period_result[period_result.index >= start]
+        result_pct = (index / float(index.asof(start)) - 1).reindex(result_series.index)
+        if vs is not None:
+            growth = vs.growth
+            if factor is not None:  # one złoty of the shadow in today's złoty, over its first day's
+                growth = growth * factor.reindex(growth.index).fillna(1.0) / float(factor.asof(start))
+            shadow = vs.shadow * factor.reindex(vs.shadow.index).fillna(1.0) if factor is not None else vs.shadow
+            paid = (cumulative_flows - cumulative_flows.asof(start)).reindex(shadow.index).ffill()
+            shadow_result = shadow - float(shadow.iloc[0]) - paid
+            shadow_pct = growth - 1
+    else:
+        result_series = period_result
+        result_pct = period_result / base if base else None
+        if vs_day is not None:
+            # Both start from the portfolio's first point of the day; the result is measured like the portfolio's.
+            shadow = vs_day.shadow
+            shadow_result = shadow - base - in_window
+            shadow_pct = shadow_result / base if base else None
+    missing_index = (" Brak notowań S&P 500 z dziś: pobierają się razem z notowaniami Twoich instrumentów."
+                     if day is not None else
+                     " Brak notowań S&P 500 w tym okresie; pobierz je na stronie Dane rynkowe.")
+    # Both controls stay in every period and state, so the chart never moves (D-060).
+    with st.container(horizontal=True, vertical_alignment="bottom", gap="medium", key="main_chart_controls"):
+        measure = st.segmented_control("Pokaż", [RESULT, VALUE], default=RESULT, key="main_measure", required=True,
+                                       help=G["main_measure"])
+        with_index = st.toggle("S&P 500 dla porównania", key="sp500_line", disabled=shadow is None,
+                               help=G["sp500_reference"] + (missing_index if shadow is None else ""))
+    with_index = bool(with_index and shadow is not None)
+    view = f"{CHART_VIEW}|{measure}|{with_index}"
+    if day is not None and coverage(settings.db_path, day.start, day.end) is None:
         if preferences.online:
             st.info("Notowania z dziś pobierają się w tle; wykres pojawi się za chwilę.", icon=":material/schedule:")
         else:
@@ -457,73 +531,34 @@ def headline() -> None:
                     "jednorazowo przyciskiem.", icon=":material/cloud_off:")
             fetch_today_button()
         return
-    baseline = float(window.iloc[0])
-    show(intraday_chart(curve, baseline=baseline, until=day.until, mode=mode, height=340,
-                        baseline_label=f"Zamknięcie {day.base:%d.%m}: {fmt_money(baseline, decimals=0)}"),
-         key="total", live=True, view=CHART_VIEW)
+    if measure == VALUE and day is None:
+        show(area_total(window, name="Portfel", mode=mode, height=340, reference=shadow if with_index else None,
+                        reference_name=INDEX_NAME, pct=result_pct, reference_pct=shadow_pct),
+             key="main", live=True, view=view)
+    elif measure == VALUE:
+        show(intraday_chart(curve, baseline=base, until=day.until, mode=mode, height=340,
+                            baseline_label=f"Zamknięcie {day.base:%d.%m}: {fmt_money(base, decimals=0)}",
+                            reference=shadow if with_index else None, reference_name=INDEX_NAME),
+             key="main", live=True, view=view)
+    else:
+        show(result_chart(result_series, mode=mode, height=340, reference=shadow_result if with_index else None,
+                          reference_name=INDEX_NAME, until=day.until if day else None, pct=result_pct,
+                          reference_pct=shadow_pct),
+             key="main", live=True, view=view)
 
 
 headline()
-mode = current_mode()
-daily = scaled(v)[0]
 
-# ---------------------------------------------------------------------------- composition and parts
-# The breakdown filter sits right above the charts it changes.
+# ------------------------------------------------------------------------------------ allocation today
+# What the money is in today (D-092), whatever the period, split by the control right above it: a thin bar over each
+# part's share and amount, which reads well across the whole width (D-096). The composition over time is on Zwroty.
+section("Alokacja dziś", "Udział każdej części w dzisiejszej wartości portfela.",
+        help=G["allocation"] + " " + G["asset_class"])
 breakdown = st.segmented_control(
     "Podział", list(BREAKDOWNS), default="Klasa aktywów", key="breakdown", required=True, help=G["breakdown"]
 )
-column = BREAKDOWNS[breakdown]
-labelled = daily.assign(part=daily[column])
-if column == "asset_class":
-    labelled["part"] = labelled["part"].map(ASSET_CLASS_LABELS).fillna(labelled["part"])
-wide = labelled.pivot_table(index="date", columns="part", values="value_pln", aggfunc="sum").fillna(0.0)
-latest = wide.iloc[-1].sort_values(ascending=False)
-parts = sorted(latest.index)  # colour follows the entity, assigned in a stable (alphabetical) order
-if len(parts) > MAX_PARTS:
-    kept = sorted(latest.index[: MAX_PARTS - 1])
-    wide[OTHER_LABEL] = wide.drop(columns=kept).sum(axis=1)
-    wide, parts = wide[kept + [OTHER_LABEL]], kept + [OTHER_LABEL]
-if column == "asset_class":
-    colors = color_map([label for label in ASSET_CLASS_LABELS.values() if label != OTHER_LABEL], mode)
-else:
-    colors = color_map([p for p in parts if p != OTHER_LABEL], mode)
-
-window_days = (end - start).days
-frequency, frequency_label = (("D", "dnia") if window_days <= DAILY_POINTS_DAYS
-                              else ("W-FRI", "tygodnia") if window_days <= 100 else ("ME", "miesiąca"))
-bars = wide[wide.index >= start][parts].resample(frequency).last()
-if DAY is not None:  # 1D (D-070): the value at the end of each hour of the day
-    hourly = day_values(v, DAY).rows
-    if len(hourly):
-        hourly = hourly.assign(part=hourly[column])
-        if column == "asset_class":
-            hourly["part"] = hourly["part"].map(ASSET_CLASS_LABELS).fillna(hourly["part"])
-        by_hour = hourly.pivot_table(index="ts", columns="part", values="value_pln", aggfunc="sum").fillna(0.0)
-        if OTHER_LABEL in parts:
-            by_hour[OTHER_LABEL] = by_hour.drop(columns=[p for p in parts if p != OTHER_LABEL], errors="ignore").sum(
-                axis=1)
-        bars = by_hour.reindex(columns=parts, fill_value=0.0).resample("h").last()
-        frequency_label = "godziny"
-
-left, right = st.columns([3, 2], gap="large")
-with left:
-    section(f"Skład portfela: {breakdown.lower()}",
-            f"Wartość na koniec każdej {frequency_label}, {UNIT}." if frequency_label == "godziny"
-            else f"Wartość na koniec każdego {frequency_label}, {UNIT}.", help=G["composition"])
-    show(stacked_bars(bars, mode=mode, colors=colors, height=340), key="composition")
-with right:
-    section("Alokacja dziś", f"{breakdown}: udział w wartości portfela.",
-            help=G["asset_class"] if column == "asset_class" else G["allocation"])
-    today_parts = wide.iloc[-1][parts]
-    show(segmented_bar(today_parts.sort_values(ascending=False), mode=mode, colors=colors), key="allocation")
-    shares = today_parts.sort_values(ascending=False)
-    table(
-        pd.DataFrame({"part": shares.index, "value": shares.to_numpy(), "share": (shares / shares.sum()).to_numpy()}),
-        numbers={"value": 0},
-        percents=["share"],
-        labels={"part": breakdown, "value": "Wartość (zł)", "share": "Udział"},
-        helps={"share": G["share"]},
-    )
+parts = composition(scaled(v)[0], BREAKDOWNS[breakdown], current_mode())
+allocation(parts.today, parts.colors)
 
 # ------------------------------------------------------------------------------- current holdings
 section("Bieżące pozycje", "Wartość po ostatniej cenie i kursie waluty (w trybie online na żywo); koszt po kursie NBP "

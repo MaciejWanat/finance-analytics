@@ -78,6 +78,16 @@ def test_older_settings_keep_their_interval_within_the_polling_range(tmp_path):
     assert "poll_seconds: 900" in saved and "\nrefresh_" not in saved
 
 
+def test_the_portfel_period_is_saved_whole(tmp_path):
+    """D-093: Portfel saves its period on every change; the file is swapped in whole, never left half written."""
+    settings = Settings(data_dir=tmp_path)
+    assert load_preferences(settings).period is None
+    save_preferences(settings, Preferences(network="online", period="1T"))
+    loaded = load_preferences(settings)
+    assert loaded.period == "1T" and loaded.online
+    assert [f.name for f in settings.preferences_file.parent.iterdir()] == [settings.preferences_file.name]
+
+
 def test_offline_makes_no_network_calls(imported, no_network):
     with pytest.raises(OfflineError):
         update_market(imported)  # an automatic caller is refused offline
@@ -122,6 +132,18 @@ def test_update_live_polls_held_tickers_and_fx(imported):
 
     prices, fx, at = live.read_live(imported.db_path, now=MONDAY_NOON + timedelta(minutes=10))
     assert prices["NVDA"] == 123.0 and fx["USD"] == 4.0 and at is not None
+
+
+def test_sp500_is_followed_for_1d_but_values_nothing(imported):
+    """D-091: the S&P 500 is polled with the holdings (its 5-minute line for 1D), but it is not a live price."""
+    go_online(imported)
+    _seed_ticker_info(imported)
+    assert live.live_symbols(imported)[-1] == "^GSPC"
+    client = FakeQuotes()
+    live.update_live(imported, now=MONDAY_NOON, client=client)
+    assert "^GSPC" in client.calls[0]
+    prices, _, _ = live.read_live(imported.db_path, now=MONDAY_NOON + timedelta(minutes=10))
+    assert "^GSPC" not in prices
 
 
 def test_live_quotes_count_only_on_the_day_they_arrived(imported):

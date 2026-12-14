@@ -46,22 +46,32 @@ Profiled times are about 1.5–2× the real ones.
 
 ## Portfel (`views/portfolio.py`)
 
-- **Refresh:** full run on load and on any filter change (Okres, Filtr, Po inflacji, Podział). The
-  "S&P 500 dla porównania" switch reruns only `headline()`. Two live fragments in
+- **Refresh:** full run on load and on any filter change (Okres, Filtr, Po inflacji, Podział). A change of Okres
+  also saves it to `config/settings.yaml` (D-093). The main chart's "Pokaż" (Wynik / Wartość) and
+  "S&P 500 dla porównania" rerun only `headline()` (D-092). Two live fragments in
   online mode, `headline()` and `positions()`, every `live_every(preferences)`. Offline: no timer. A fragment run
   that finds a new day, or a change of market pace, reruns the whole page.
 - **Inputs:** `ui.data.load_valuation` (positions, cash ledger, prices, NBP rates, bonds, bank balances,
-  `live_quotes`; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D), `config/settings.yaml`.
+  `live_quotes`; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D), `config/settings.yaml` (also the period it opens on).
 - **Computed once per data version:** the valuation of the whole history (`_history`); the CPI factor; the S&P 500
-  in PLN for "Czy pobiłeś giełdę?" (`ui.data.load_benchmark`, D-080); the composition and allocation block (`wide`, bars, segmented bar, shares table), which is outside the fragments and
-  so changes only on a full run.
+  in dollars for "Czy pobiłeś giełdę?" (`ui.data.load_benchmark(in_pln=False)`, D-090); "Alokacja dziś"
+  (`ui.data.composition` of the last day, drawn by `components.allocation`: a thin bar and each part's figures,
+  plain HTML, D-096), which is outside the fragments and so
+  changes only on a full run.
 - **Computed on every redraw:**
   - `headline()`: live valuation (`apply_live`, cached per live key, 6 entries); `total`, flows, TWR, underwater,
     `fx_pnl` and "Dzisiaj" over the whole history, with its breakdown by source (`attribution.daily_sources`,
     the same price and currency tables as `fx_pnl` once more, D-088) (cheap vector maths, still the largest part); the shadow S&P 500
-    portfolio of the period (`benchmark.compare`, vector maths); XIRR of the period, nominal and real, plus the last
-    point of its curve (the rest of the curve is cached, `xirr_history`; daily points up to 92 days, D-083, D-084); eight sparklines
-    (one Plotly constructor each); the value chart, with the shadow S&P 500 line when switched on (D-085). With the
+    portfolio of the period with the portfolio's currency mix (`benchmark.compare` with `fx_daily` from the same
+    `daily_sources`, vector maths, D-090); in 1D instead its 5-minute version (`benchmark.compare_day`, from the
+    S&P 500's saved quotes, `ui.data.load_index_day`, one more read of `intraday_quotes`, D-091) and the currency
+    tile from the 5-minute rows (one group-by); "Rocznie od początku" (D-095): one XIRR from the first day to
+    today (two with the CPI factor), its earlier points cached per data version (`xirr_history`, a few dozen XIRR
+    solves over every flow on a full run, at most one per day of the last month in 1D); eight sparklines (one
+    Plotly constructor each); one main chart
+    (D-092): "Wynik" (`charts.result_chart`) or "Wartość" (`charts.area_total`, in 1D `charts.intraday_chart`), with
+    the shadow S&P 500 line when its switch is on, and each line's return since the period start in the hover (the
+    TWR index already computed for the tile, the shadow's `growth`). With the
     page's filter on, the part's valuation (`slicing.slice_valuation`: one pivot of quantities and unit values per
     position over the calendar) is cached per live key and filter (`_sliced`, 6 entries). With 1D also `one_day` and `load_intraday`
     (`intraday_values`, every row × every 5 minutes, vectorised).
@@ -69,12 +79,13 @@ Profiled times are about 1.5–2× the real ones.
     (`returns.position_result_trends`, one as-of join), "Wynik %" in the instrument's currency
     (`returns.position_local_results`, one rate lookup per open lot), "Dzisiaj %" per position (`today_result` for
     the day and its base close, then `today.position_day_returns`, two group-bys), the table.
-- **Sent to the browser:** per `headline()` run: eight KPI tiles in two rows of four (D-081, D-083) with sparklines (~3.5 KB each) and the value chart
-  (~44 KB on Maks.). Per `positions()` run: the holdings table (~55 KB with 26 positions), every row shown (D-082). Whole page ~142 KB
-  (Maks.), ~117 KB (1D). The value chart, the sparklines and the "Pełny wykres" dialog are live charts
+- **Sent to the browser:** per `headline()` run: eight KPI tiles in two rows of four (D-092, D-095), with sparklines
+  (~3.5 KB each) and the main chart (~44 KB on Maks.). Per `positions()` run: the holdings table (~55 KB with 26 positions), every row shown (D-082). Whole page ~142 KB
+  (Maks.), ~117 KB (1D), measured before D-092 (one chart fewer since, and the allocation is plain HTML instead of a chart, D-096). The main chart, the
+  sparklines and the "Pełny wykres" dialog are live charts
   (`ui.live_chart`, D-072): the same chart takes each new figure with `Plotly.react`, so it never disappears. Zoom
   survives redraws of the same view (`view=` period and unit) and resets on a new one. An open KPI dialog stays
-  open. The composition and allocation charts outside the fragments stay on `st.plotly_chart`. The KPI values roll
+  open. The allocation outside the fragments is plain HTML (`components.allocation`, D-096). The KPI values roll
   their changed digits (`ui.ticker`, D-074): a page script over the tiles, nothing extra from the server. While
   "Pełny wykres" is open, `headline()` also computes today every 5 minutes for that tile (`Kpi.series_today`,
   D-076), only then.
@@ -88,8 +99,11 @@ Profiled times are about 1.5–2× the real ones.
   `intraday_quotes` (1D).
 - **Computed once per data version:** the valuation of the history (`_history`).
 - **Computed on every redraw:** live valuation (`apply_live`), TWR and XIRR for the portfolio and each account,
-  drawdowns, monthly returns heatmap, attribution (prices × currencies × other); 1D: `load_intraday`.
-- **Sent to the browser:** the whole page on each run: KPI row, TWR line chart, drawdown chart, heatmap, tables.
+  drawdowns, monthly returns heatmap, attribution (prices × currencies × other), the composition over time
+  ("Skład portfela w czasie", `ui.data.composition` of every day, then bars per day, week or month; moved from
+  Portfel, D-092); 1D: `load_intraday`, and the composition's hourly bars from its rows (`Composition.fold`).
+- **Sent to the browser:** the whole page on each run: KPI row, TWR line chart, drawdown chart, heatmap, tables,
+  the composition bars.
 
 ## Porównanie (`views/compare.py`)
 

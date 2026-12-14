@@ -12,7 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from ui.charts import current_mode, detail_chart, is_intraday, show_detail, show_spark, sparkline
-from ui.fmt import MINUS, fmt_number, fmt_pct
+from ui.fmt import MINUS, fmt_money, fmt_number, fmt_pct
 from ui.live_search import live_search
 from ui.theme import TOKENS
 from ui.ticker import install_ticker
@@ -170,6 +170,56 @@ def live_status(state: LiveState, text: str, *, hover: str | None = None) -> Non
         f'<span{pulse} style="{lamp}"></span><span><b style="color:{tokens.ink_primary}">Online</b> · '
         f"{html.escape(text)}</span></div>"
     )
+
+
+def allocation_html(values: pd.Series, colors: dict[str, str], mode: str) -> str:
+    """Today's split of the portfolio (D-096): a thin segmented bar across the width, then each part's figures.
+
+    The bar (8px, a 2px surface gap between the parts, no text) shows the proportions at a glance; under it a grid,
+    largest part first, gives each part a swatch in its colour (the legend), its name, its share and its amount.
+    `values`: amount per part, largest first; `colors`: the part's colour (it follows the part, never its rank).
+    A part at or below zero draws no block on the bar but keeps its figures.
+    """
+    tokens = TOKENS[mode]
+    total = float(values.sum())
+    blocks, cells, names = [], [], []
+    for name, value in values.items():
+        name, value = str(name), float(value)
+        share = value / total if total > 0 else None
+        of_total = f", {fmt_pct(share, 1, signed=False)} portfela" if share is not None else ""
+        hover = html.escape(f"{name}: {fmt_money(value, decimals=0)}{of_total}", quote=True)
+        color = colors.get(name, tokens.other)
+        if value > 0 and total > 0:
+            blocks.append(f'<span title="{hover}" style="flex:{share:.6f} 1 0;min-width:3px;background:{color};'
+                          'border-radius:4px"></span>')
+            names.append(f"{name} {fmt_pct(share, 1, signed=False)}")
+        cells.append(
+            f'<div title="{hover}" style="min-width:0">'
+            f'<div style="display:flex;align-items:center;gap:0.45rem;font-size:0.875rem;color:{tokens.ink_secondary};'
+            'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+            f'<span style="flex:none;width:0.65rem;height:0.65rem;border-radius:3px;background:{color}"></span>'
+            f'<span style="overflow:hidden;text-overflow:ellipsis">{html.escape(name)}</span></div>'
+            f'<div style="font-size:1.4rem;font-weight:600;line-height:1.3;color:{tokens.ink_primary}">'
+            f"{fmt_pct(share, 1, signed=False)}</div>"
+            f'<div style="font-size:0.875rem;color:{tokens.ink_muted};font-variant-numeric:tabular-nums">'
+            f"{fmt_money(value, decimals=0)}</div></div>"
+        )
+    # One row for up to six parts; more go into two balanced rows. A narrow page gets two columns.
+    columns = len(cells) if len(cells) <= 6 else -(-len(cells) // 2)
+    label = html.escape("Podział portfela: " + ", ".join(names), quote=True)
+    return (
+        "<style>@media (max-width: 640px) { .fa-alloc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) "
+        "!important; } }</style>"
+        f'<div role="img" aria-label="{label}" style="display:flex;gap:2px;height:8px;margin:0.4rem 0 1.1rem">'
+        f'{"".join(blocks)}</div>'
+        f'<div class="fa-alloc-grid" style="display:grid;grid-template-columns:repeat({max(columns, 1)}, '
+        f'minmax(0, 1fr));gap:0.9rem 1.5rem">{"".join(cells)}</div>'
+    )
+
+
+def allocation(values: pd.Series, colors: dict[str, str]) -> None:
+    """Draw `allocation_html` in the current light or dark mode."""
+    st.html(allocation_html(values, colors, current_mode()))
 
 
 def run_end_marker() -> None:

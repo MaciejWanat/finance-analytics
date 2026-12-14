@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing, nullcontext
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -15,7 +16,13 @@ from finance_analytics.config import Settings
 from finance_analytics.market.feed import fx_trading, markets_active
 from finance_analytics.market.intraday import read_intraday
 from finance_analytics.market.live import read_live
-from finance_analytics.portfolio.benchmark import BENCHMARK_CURRENCY, BENCHMARK_TICKER, index_in_pln
+from finance_analytics.portfolio.benchmark import (
+    BENCHMARK_CURRENCY,
+    BENCHMARK_TICKER,
+    INTRADAY_TICKER,
+    index_in_own_currency,
+    index_in_pln,
+)
 from finance_analytics.portfolio.intraday import DayWindow, Intraday, day_window, intraday_values
 from finance_analytics.portfolio.slicing import Slice, slice_valuation
 from finance_analytics.portfolio.today import today_result
@@ -32,7 +39,7 @@ from finance_analytics.portfolio.valuation import (
 from finance_analytics.preferences import Preferences, PreferencesError, load_preferences
 from ui.components import empty_state
 from ui.glossary import G
-from ui.theme import ASSET_CLASS_LABELS
+from ui.theme import ASSET_CLASS_LABELS, OTHER_LABEL, Mode, color_map
 
 RANGES = ["1D", "1T", "1M", "3M", "YTD", "1R", "3L", "Maks."]
 ONE_DAY = "1D"  # the day of the "Dzisiaj" tile, every 5 minutes (D-070)
@@ -42,6 +49,61 @@ FILTER_CLASSES = "filter_classes"
 FILTER_SYMBOLS = "filter_symbols"
 # True while the whole app script runs (main.py); a fragment's own timer run sees False (D-069).
 FULL_RUN = "full_app_run"
+# Ways to split the portfolio into parts: "Alokacja dziś" on Portfel, the composition history on Zwroty (D-092).
+BREAKDOWNS = {"Klasa aktywów": "asset_class", "Rachunek": "account", "Instrument": "symbol", "Waluta": "currency"}
+MAX_PARTS = 8  # the palette's eight colours; past them the smallest parts fold into "Inne"
+
+
+def part_labels(rows: pd.DataFrame, column: str) -> pd.Series:
+    """The part each valuation row belongs to: its value in `column`, asset classes by their Polish name."""
+    if column == "asset_class":
+        return rows[column].map(ASSET_CLASS_LABELS).fillna(rows[column])
+    return rows[column]
+
+
+@dataclass(frozen=True)
+class Composition:
+    """The portfolio's value per part: one column per part, at most `MAX_PARTS`, each with its colour."""
+
+    wide: pd.DataFrame  # value in PLN, one row per day, one column per part in `parts` order
+    parts: list[str]  # alphabetical, so a colour follows its part; "Inne" last when parts were folded
+    colors: dict[str, str]
+    column: str  # the valuation column the parts come from
+
+    @property
+    def today(self) -> pd.Series:
+        """The value of each part on the last day, largest first; the folded "Inne" last, whatever its size."""
+        latest = self.wide.iloc[-1][self.parts].sort_values(ascending=False)
+        return pd.concat([latest.drop(OTHER_LABEL, errors="ignore"), latest.filter([OTHER_LABEL])])
+
+    def fold(self, rows: pd.DataFrame, index: str) -> pd.DataFrame:
+        """Other valuation rows (e.g. the 5-minute rows of 1D, `index="ts"`) split into the same parts, the rest of
+        them in "Inne"."""
+        wide = (rows.assign(part=part_labels(rows, self.column))
+                .pivot_table(index=index, columns="part", values="value_pln", aggfunc="sum").fillna(0.0))
+        if OTHER_LABEL in self.parts:
+            named = [p for p in self.parts if p != OTHER_LABEL]
+            wide[OTHER_LABEL] = wide.drop(columns=named, errors="ignore").sum(axis=1)
+        return wide.reindex(columns=self.parts, fill_value=0.0)
+
+
+def composition(daily: pd.DataFrame, column: str, mode: Mode) -> Composition:
+    """The daily valuation rows split by `column` (a value of `BREAKDOWNS`). Past `MAX_PARTS`, the parts largest on
+    the last day stay and the rest fold into "Inne". Asset classes keep a fixed colour per class (D-040); other parts
+    take the palette in alphabetical order, so a colour follows its part, never its rank."""
+    wide = (daily.assign(part=part_labels(daily, column))
+            .pivot_table(index="date", columns="part", values="value_pln", aggfunc="sum").fillna(0.0))
+    latest = wide.iloc[-1].sort_values(ascending=False)
+    parts = sorted(latest.index)
+    if len(parts) > MAX_PARTS:
+        kept = sorted(p for p in latest.index[: MAX_PARTS - 1] if p != OTHER_LABEL)
+        wide[OTHER_LABEL] = wide.drop(columns=kept).sum(axis=1)
+        wide, parts = wide[kept + [OTHER_LABEL]], kept + [OTHER_LABEL]
+    if column == "asset_class":
+        colors = color_map([label for label in ASSET_CLASS_LABELS.values() if label != OTHER_LABEL], mode)
+    else:
+        colors = color_map([p for p in parts if p != OTHER_LABEL], mode)
+    return Composition(wide=wide, parts=parts, colors=colors, column=column)
 
 
 def period_start(
@@ -236,17 +298,20 @@ def load_valuation(
     return valuation, live_at
 
 
-@st.cache_data(show_spinner=False, max_entries=2)
-def _benchmark(db_path: str, version: tuple, first: pd.Timestamp, last: pd.Timestamp) -> pd.Series:
+@st.cache_data(show_spinner=False, max_entries=4)
+def _benchmark(db_path: str, version: tuple, first: pd.Timestamp, last: pd.Timestamp, in_pln: bool) -> pd.Series:
     close = reports.price_series(Path(db_path), BENCHMARK_TICKER)
-    fx = reports.fx_series(Path(db_path), BENCHMARK_CURRENCY)
-    return index_in_pln(close, fx, pd.date_range(first, last, freq="D"))
+    calendar = pd.date_range(first, last, freq="D")
+    if not in_pln:
+        return index_in_own_currency(close, calendar)
+    return index_in_pln(close, reports.fx_series(Path(db_path), BENCHMARK_CURRENCY), calendar)
 
 
-def load_benchmark(settings: Settings, calendar: pd.DatetimeIndex) -> pd.Series:
-    """The S&P 500 (total return) in PLN on every day of `calendar` (D-080); cached per data version, so live
-    redraws do not read it again. All NaN when it was never downloaded."""
-    return _benchmark(str(settings.db_path), data_version(settings.db_path), calendar[0], calendar[-1])
+def load_benchmark(settings: Settings, calendar: pd.DatetimeIndex, *, in_pln: bool = True) -> pd.Series:
+    """The S&P 500 (total return) on every day of `calendar`: in PLN (D-080), or with `in_pln=False` in dollars, for
+    the shadow with the portfolio's currency mix (D-090). Cached per data version, so live redraws do not read it
+    again. All NaN when it was never downloaded."""
+    return _benchmark(str(settings.db_path), data_version(settings.db_path), calendar[0], calendar[-1], in_pln)
 
 
 def one_day(settings: Settings, v: Valuation, now: datetime | None = None) -> DayWindow:
@@ -260,6 +325,13 @@ def one_day(settings: Settings, v: Valuation, now: datetime | None = None) -> Da
     flows = v.flows.set_index("date")["amount_pln"].sort_index()
     tile = today_result(v.total, flows, market_days(v), by_us_session=by_us_session, now=now)
     return day_window(tile.day, by_us_session=by_us_session, now=now)
+
+
+def load_index_day(settings: Settings, window: DayWindow) -> pd.Series:
+    """The S&P 500 every 5 minutes (and live) around `window`, UTC moments, from 5 days before its start, so a day
+    before the US open starts from the previous close (D-091). Empty when nothing was saved."""
+    quotes = read_intraday(settings.db_path, window.start, window.end)
+    return quotes[INTRADAY_TICKER] if INTRADAY_TICKER in quotes.columns else pd.Series(dtype=float)
 
 
 def load_intraday(settings: Settings, v: Valuation, window: DayWindow) -> Intraday:

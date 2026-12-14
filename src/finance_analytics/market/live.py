@@ -21,6 +21,7 @@ from finance_analytics.db import connect, migrate
 from finance_analytics.market.intraday import store_bars
 from finance_analytics.market.network import require_online
 from finance_analytics.market.yahoo import MINOR_UNITS, YahooRateLimitError
+from finance_analytics.portfolio.benchmark import INTRADAY_TICKER
 
 FX_TICKER = "{currency}PLN=X"
 POLL_WINDOW = timedelta(minutes=60)  # minute bars asked for: the last trade is in there while a market trades
@@ -137,10 +138,12 @@ def needed_fx(conn: sqlite3.Connection) -> list[str]:
 
 
 def live_symbols(settings: Settings) -> list[str]:
-    """Every symbol that values the current day: held tickers, then FX pairs (`USDPLN=X`)."""
+    """Every symbol that values the current day: held tickers, then FX pairs (`USDPLN=X`), then the S&P 500 for the
+    1D comparison (D-091), only when there is something else to follow."""
     with closing(connect(settings.db_path)) as conn:
         migrate(conn)
-        return [*held_tickers(conn), *(FX_TICKER.format(currency=c) for c in needed_fx(conn))]
+        symbols = [*held_tickers(conn), *(FX_TICKER.format(currency=c) for c in needed_fx(conn))]
+    return [*symbols, INTRADAY_TICKER] if symbols else []
 
 
 def last_fetch(conn: sqlite3.Connection) -> datetime | None:
@@ -189,7 +192,8 @@ def read_live(db_path, now: datetime | None = None) -> tuple[dict, dict, datetim
     """Today's live quotes as ({ticker: price}, {currency: PLN per unit}, newest fetched_at).
 
     Only quotes received on today's local date count (D-069): yesterday's evening quotes (post-market until
-    2:00) do not move the new day, which starts from the daily closes.
+    2:00) do not move the new day, which starts from the daily closes. The S&P 500 of the 1D comparison is left
+    out: it values nothing.
     """
     now = now or datetime.now(UTC)
     today = now.astimezone().date()
@@ -206,6 +210,8 @@ def read_live(db_path, now: datetime | None = None) -> tuple[dict, dict, datetim
         newest = max(newest, moment) if newest else moment
         if ticker.endswith("PLN=X"):
             fx[ticker.removesuffix("PLN=X")] = price
+        elif ticker == INTRADAY_TICKER:
+            continue  # followed for the 1D comparison only, it values nothing (D-091)
         else:
             prices[ticker] = price
     return prices, fx, newest

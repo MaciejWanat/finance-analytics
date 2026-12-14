@@ -33,6 +33,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | R-014 | Some XTB holdings are priced in USD and EUR (also on the PLN account), so FX rates are needed for valuation. | 2026-11-16 |
 | R-015 | **Privacy-first is the product's main promise.** The app must be able to run 100% locally: no server-side processing, no telemetry, no outbound calls at all when the user chooses so. Any network use is limited to public market data, is visible to the user and can be switched off. | 2026-11-16 |
 | R-016 | Online/offline mode, switchable in the app settings. **Online:** live prices, FX rates and all other external data kept up to date automatically. **Offline:** the app works only on already fetched data and makes no network calls. | 2026-11-16 |
+| R-017 | Compare the portfolio's allocation with model portfolios published by a Polish personal-finance author (e.g. conservative, balanced, aggressive): which one it matches or is closest to, and how much is missing to reach each. Details open in Q-008. | 2026-12-14 |
 
 ---
 
@@ -910,7 +911,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** one more Yahoo ticker per market update. The index is not an instrument, so it is not listed in "Dane rynkowe" coverage; a download error shows with the others.
 
 ### D-081 Portfel tiles in two rows: 4 + 3
-- **Date:** 2026-11-19 · **Status:** Accepted (changes the one-row layout of D-063 and D-080); the empty place is superseded by D-083
+- **Date:** 2026-11-19 · **Status:** Accepted (changes the one-row layout of D-063 and D-080); the empty place is superseded by D-083; the layout superseded by D-092
 - **Context:** with "Czy pobiłeś giełdę?" (D-080) Portfel had seven tiles in one row; at about 1366 px their labels were cut off ("Czy pob…").
 - **Decision:** two rows of four places: "Wartość portfela", "Dzisiaj", "Wynik w okresie", "Wynik na walutach"; then "Wpłacony kapitał", "Zysk do wpłat", "Czy pobiłeś giełdę?" and one empty place, so every tile has the same width. `kpi_row(kpis, columns=)` leaves the places after the last tile empty.
 
@@ -920,7 +921,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Decision:** `table(..., height="content")` draws the table as tall as its rows (Streamlit's `height="content"`, capped at 10 000 px); "Bieżące pozycje" uses it. Other tables keep the default of ten rows. The "Szukaj" field still narrows the table.
 
 ### D-083 "Roczny zwrot (XIRR)" tile: two full rows of four on Portfel
-- **Date:** 2026-11-19 · **Status:** Accepted (fills the empty place of D-081); "only for a year or more" and the curve's start superseded by D-084
+- **Date:** 2026-11-19 · **Status:** Accepted (fills the empty place of D-081); "only for a year or more" and the curve's start superseded by D-084; the tile removed from Portfel by D-092
 - **Context:** the second row of Portfel tiles had an empty place; of the proposed tiles the user picked the annual money-weighted return.
 - **Decision:**
   - "Roczny zwrot (XIRR)" in the second row, before "Czy pobiłeś giełdę?": `period_xirr` of the selected period, shown only for periods of a year or more (D-022); shorter ones show "–" and "dla okresów od roku".
@@ -929,7 +930,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - The CPI factor is computed whenever CPI is saved (`cpi_factor`), not only with "Po inflacji".
 
 ### D-084 The XIRR tile shows an annual rate for every period
-- **Date:** 2026-11-19 · **Status:** Accepted (supersedes the one-year rule of D-083 for this tile; Zwroty keeps D-022)
+- **Date:** 2026-11-19 · **Status:** Superseded by D-092 (the tile left Portfel; Zwroty keeps D-022)
 - **Context:** "Roczny zwrot (XIRR)" showed "–" for periods under a year and no curve at "1R" (one point). The user: "daj zawsze roczny XIRR. Użytkownik powinien zawsze dostać o co prosi."
 - **Decision:**
   - The tile shows the annual XIRR of any period, "1D" included. Short periods are put on a yearly basis too, so the numbers can be very large (a month at +4% is about +60% a year, a day at +1% thousands of percent); the tooltip says so with those examples.
@@ -938,7 +939,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - "–" with "brak wyniku" only when there is no solution (e.g. nothing at the start and no deposits).
 
 ### D-085 Portfolio filter: asset classes and instruments on every analysis page; the S&P 500 line on Portfel
-- **Date:** 2026-11-19 · **Status:** Accepted; where the filter lives superseded by D-087
+- **Date:** 2026-11-19 · **Status:** Accepted; where the filter lives superseded by D-087; the S&P 500 switch above the value chart superseded by D-092
 - **Context:** the user wanted every view filtered by asset class or ticker, the two combinable, with charts showing only what the filter keeps; and the S&P 500 as a reference on the portfolio view. Agreed in an interview: two dimensions (asset class, instrument), returns of a part measured like a portfolio, the filter in the sidebar for the session, charts of the part only.
 - **Decision:**
   - **Where:** "Filtr portfela" in the sidebar, on the five analysis pages (Portfel, Zwroty, Dywidendy, Obligacje, Gotówka): "Klasa aktywów" and "Instrument" multiselects. OR within a field, AND between them; empty means everything. The instruments offered narrow to the chosen classes (`reports.filter_options`: instruments ever held, bond series bought, cash). Kept in the session across pages (`filter_classes`, `filter_symbols`; a widget copy because Streamlit forgets the state of a widget a page does not draw), not saved to disk. A filtered page says so under its header.
@@ -977,6 +978,91 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Decision:** the tile's tooltip starts with "Bez walut: ±X zł (±Y %)" (the tile's amount minus the currency part; the percent is the day's TWR with the currency part taken out, (1 + r) / (1 + fx / value at the base close) − 1), then a list in PLN: "Akcje, ETF i metale" (the price effect of every position, in its own currency at the previous day's NBP rate, as in D-023), "Obligacje" (the change of the bonds' value minus purchases and redemptions), "Waluty" (the currency effect of positions and foreign cash, D-059) and "Inne (dywidendy, odsetki, opłaty)" for the rest, shown only when at least 0,50 zł. The parts are summed over the same days as the tile (`Today.until`, `today.day_breakdown`) and add up to the tile's amount. In the tooltip only; the tile itself is unchanged.
 - **Consequences:** `attribution.daily_sources` gives the daily parts; with "Po inflacji" they are put in today's złoty like the currency tile.
 
+### D-089 Value charts fit the y-axis to the values, not to zero
+- **Date:** 2026-12-11 · **Status:** Accepted (extends D-076 to `area_total`)
+- **Context:** with the "1T" period the "Wartość portfela" chart had an axis from zero (the wash `fill="tozeroy"`), so a week's move of a portfolio worth hundreds of thousands was a flat line. D-076 had solved this only in the enlarged KPI chart, and D-070 only for "1D".
+- **Decision:** `charts.area_total` sets the y-range from the lowest to the highest value of both lines (portfolio and the S&P 500 reference) with 8% padding, the rule of `live_chart.fitY` (D-076): zero stays the floor when the values never go below it and the padding would reach it (e.g. "Maks." from the first deposit). The 10% wash still fills to zero, so it runs down to the bottom edge of the plot, as in "1D". It applies to every period and to every page using `area_total` (Portfel, Obligacje, Gotówka).
+  - Hour ticks (`%H:%M`) only up to a 12-hour tick step: plotly's `dtickrange` bounds are inclusive, so the old stop ending at one day also caught the daily ticks of "1T" and printed 00:00 under every day.
+- **Verified in the browser** on demo data: "1T" from about 456 to 470 thousand zł with dates under the axis, the S&P 500 line inside the range; "Maks." from zero (light and dark mode).
+- **Consequences:** a day's or a week's move is visible in every period; the axis no longer starts at zero on short periods, which the readable tick labels make clear.
+
+### D-090 "Czy pobiłeś giełdę?" without the currency luck; a "Wynik w okresie" chart on Portfel
+- **Date:** 2026-12-11 · **Status:** Accepted (refines D-080 and D-085); the chart under "Wartość portfela" and its own switch superseded by D-092 (one chart, one switch)
+- **Context:** the tile compared the portfolio with the S&P 500 in PLN at NBP rates, so a portfolio of European stocks "beat the market" whenever the euro gained on the dollar. The user wants the tile to answer whether their investments grew more than the S&P 500, as if the same money had been put into the index in exactly the currency mix of their portfolio. They also want a full-size chart of the result in the period under "Wartość portfela", with the S&P 500 for comparison.
+- **Decision:**
+  - The shadow portfolio takes on the portfolio's currency mix: each day it grows by the index's own return in dollars (total return, `^SP500TR`) times the portfolio's currency return that day, `fx / value the day before`, where `fx` is the currency effect of positions and foreign cash (`attribution.daily_sources`, the same as "Wynik na walutach"). Deposits still buy the shadow at that day's close (`benchmark.compare(..., fx_daily=)`). The same currency moves hit both sides, so the gap is the choice of investments alone.
+  - The tooltip gives the portfolio's return without currency moves and the index's return in dollars; "Tak" needs a gap above half a grosz (rounding noise).
+  - The same shadow is the "S&P 500 dla porównania" line on the value chart and on the new result chart, so the tile and the lines always agree. With the page's filter the currency mix is the filtered part's (D-085).
+  - "Wynik w okresie" chart (`charts.result_chart`): under "Wartość portfela", 300 px, the tile's series (value less start and flows), green wash above zero and red below as in the tile, a zero line, the y-axis fitted to the values with zero in sight, its own "S&P 500 dla porównania" switch (the shadow's value less its start and the same deposits). In 1D it shows the day every 5 minutes, without the switch.
+  - "Porównanie" keeps the S&P 500 in PLN (D-086): its lines are TWR in PLN, currencies included on every line.
+- **Verified in the browser** on demo data: "1T" and "Maks." with both switches, "1D", light and dark mode.
+- **Consequences:** the tile can say "Nie" where it said "Tak" before (and back) for a portfolio held in other currencies than the dollar; the old PLN comparison is no longer shown on Portfel.
+
+### D-091 1D: the currency tile at market rates; the S&P 500 every 5 minutes
+- **Date:** 2026-12-11 · **Status:** Accepted (refines D-070, D-080 and D-090: the S&P 500 switches and the tile now work in 1D)
+- **Context:** in 1D the "Wynik na walutach" tile showed a gain while its chart ended at a loss: the amount was NBP today against NBP yesterday (fixed around noon), the chart the market rates since the start of the day, so a move of the dollar yesterday afternoon counted in one and not in the other. The user also wants the S&P 500 comparison in 1D.
+- **Decision:**
+  - In 1D the currency tile's amount and its per-currency badges come from the same 5-minute values as its chart: the foreign holdings at the market rate, from the start of the day (midnight, or the previous US close) to now (`Intraday.rows["fx_pln"]`). Other periods keep the NBP rates. The "Dzisiaj" breakdown (D-088) stays daily, on NBP rates.
+  - The S&P 500 is followed with the holdings: `^GSPC` is the last of `live.live_symbols`, so the feed fetches its 5-minute bars and live quotes into `intraday_quotes`; `read_live` leaves it out, so it never values anything. Only when something else is followed. The price index, since Yahoo has no 5-minute bars of the total-return one; a day's dividends are negligible.
+  - The day's shadow (`benchmark.compare_day`) starts with the portfolio's first 5-minute point, not with yesterday's close: that point already holds the rates and prices of the window start, and the gap from yesterday's NBP valuation to it is currency luck the comparison leaves out. It moves by the index's own return since the window start times the portfolio's currency return at market rates (`fx_part / first point`).
+  - In 1D the "Czy pobiłeś giełdę?" tile shows that gap every 5 minutes (portfolio value − shadow value) instead of waiting for the US close; the tooltip gives today's return without currencies and the S&P 500's in dollars. Without the index's quotes it falls back to the daily comparison and its "czeka na zamknięcie".
+  - Both "S&P 500 dla porównania" switches work in 1D: the value chart (`intraday_chart(reference=)`, the portfolio first in the legend) and the result chart, where the shadow's result is measured like the portfolio's (value − yesterday's close − the day's deposits).
+- **Verified in the browser** on demo data: 1D with both switches, the currency tile equal to the end of its chart, both lines starting at the same point; light and dark mode.
+- **Consequences:** one more symbol polled and streamed while something is followed; `intraday_quotes` holds the S&P 500 too.
+
+### D-092 Portfel is the daily check: three questions, one chart, today's allocation
+- **Date:** 2026-12-14 · **Status:** Accepted (supersedes the tile layout of D-081, the Portfel XIRR tile of D-083 and D-084, the two charts of D-090 and the S&P 500 switch above the value chart of D-085); the tile list amended by D-095, the form of "Alokacja dziś" by D-096
+- **Context:** the user mainly looks at Portfel over a day, a week or a month to see how the portfolio performs, whether it does better or worse than the S&P 500, and what share of the money is in what. The page felt chaotic: with no deposits in the period, "Wartość portfela" and "Wynik w okresie" are the same curve shifted, shown up to four times (two charts and two sparklines); the XIRR tile turned a day into an annual rate of thousands of percent (D-084); analysis (deposits, XIRR, composition history) sat next to the daily figures. Agreed in an interview (`/grill-me`).
+- **Decision:**
+  - **Role:** Portfel answers three questions only: how am I doing in the period, am I beating the S&P 500, what is my money in today. Analysis lives on Zwroty and Porównanie.
+  - **Tiles, two rows of four places:** "Wartość portfela", "Dzisiaj", "Dzisiaj (model USA)" (D-094), "Wynik w okresie" (amount, TWR % as the delta); then "Czy pobiłeś giełdę?", "Wynik na walutach", "Zysk do wpłat". All keep their sparklines and "Pełny wykres".
+    - "Roczny zwrot (XIRR)" leaves Portfel; XIRR stays on Zwroty, for periods of a year or more (D-022).
+    - "Wpłacony kapitał" leaves Portfel; the amount paid in goes to the tooltip of "Zysk do wpłat".
+    - In 1D "Wynik w okresie" and "Dzisiaj" show the same result (the period is that day); accepted, so the layout does not change with the period (D-060).
+  - **One main chart, "Wynik w okresie", in zł** (the chart of D-090): a "Wynik | Wartość" control above it switches to the portfolio value (with deposits, the wealth view of "Maks."; in 1D the intraday chart of D-070). One "S&P 500 dla porównania" switch, off by default, draws the shadow portfolio of D-080/D-090 on either measure, so the chart and "Czy pobiłeś giełdę?" always agree. The hover adds the TWR % of the portfolio and of the shadow since the period start.
+  - **"Alokacja dziś" at full width** with the "Podział" control (asset class, account, instrument, currency): the share bar and the table. It shows today and does not follow "Okres".
+  - **The composition history** (stacked bars per day, week or month) moves to Zwroty, with its own "Podział" and Zwroty's period.
+  - **Order:** header and controls ("Okres", "Filtr", "Po inflacji"), tiles, the main chart, "Alokacja dziś", "Bieżące pozycje", one below the other.
+- **Consequences:** a shorter page with one curve per question. `docs/panels.md` changes for Portfel and Zwroty. Implemented before D-094: until then, and whenever no held ETF has a twin, the six tiles keep their order in places of four (4 + 2).
+
+### D-093 Portfel opens on the last chosen period
+- **Date:** 2026-12-14 · **Status:** Accepted
+- **Context:** Portfel opened on "Maks.", while the user mostly looks at 1D, 1T or 1M. Within one browser session the choice is kept already.
+- **Decision:** the period chosen on Portfel is saved as preference `period` in `config/settings.yaml` when it changes and is the default on the next start. Until a period has been chosen, and for an unknown value, it is "Maks." as before. Other pages keep their own defaults.
+- **Consequences:** one more key in `settings.yaml`, written locally; nothing leaves the machine (R-015).
+
+### D-094 "Dzisiaj (model USA)" tile: European ETFs moved by their US twins
+- **Date:** 2026-12-14 · **Status:** Accepted
+- **Context:** much of the user's portfolio is in ETFs listed in Europe (Xetra, London) on US or global indices. Their price stands still from the European close (17:30) while the US market moves until 22:00, and catches up at the next European open. So "Dzisiaj" jumps at 9:00 with yesterday's US move, although the money was made or lost during the US session. The real valuation must stay equal to xStation's (European prices); the user wants a modelled result next to it.
+- **Decision:**
+  - **Tile** "Dzisiaj (model USA)" right after "Dzisiaj", in the same form (percentage, amount badge, sparkline of the last month's results, "Pełny wykres" of every day). It is shown only while some held ETF has a twin.
+  - **Twins:** an ETF listed on a European exchange whose name contains a known index gets the first US ETF on that index from a short list in code, e.g. S&P 500 → VOO, Nasdaq 100 → QQQ, MSCI World → URTH, FTSE All-World → VT, MSCI ACWI → ACWI. As with the asset class (D-040), `data/config/instruments.yaml` overrides it: `twin: SPY`, or `twin: none` for no twin. The tooltip lists held European ETFs without a twin.
+  - **Model:** the same window as "Dzisiaj" (from midnight or by US sessions, D-067), the same holdings and the same values, except that each ETF with a twin changes by `value at the window's base × ((1 + twin's return since its last close before the window start) × (USD/PLN now / USD/PLN at the base) − 1)` instead of by its own price and currency. The twin's return includes its dividend on the ex-date, so a distributing twin's drop is not a loss. Percentage and amount are measured as in "Dzisiaj" (D-063); with "Po inflacji" and the page filter it behaves like "Dzisiaj".
+  - **Quotes:** twins are Yahoo tickers fetched like the S&P 500 (D-080, D-091): daily history from the first day the ETF is held, 5-minute bars and live quotes with the holdings; they never value anything. Online automatically, offline only on an explicit request (D-031); only tickers are sent (R-009). Without a twin's quotes the ETF keeps its real price in the model and the tooltip says so.
+  - The real valuation, every other tile and every chart stay unchanged.
+- **Testing:** a hand-computed case: an ETF worth 10 000 zł at the base, its twin +1,0 % since its last close, USD/PLN +0,2 %: the model gives +120,20 zł for it, while "Dzisiaj" gives 0 zł for it before the European open.
+- **Consequences:** a few more Yahoo tickers per update and in the live feed. On a US holiday with Europe open the model holds the ETF flat; on a European holiday with the US open it moves while the real price stands still.
+
+### D-095 Portfel fills its second row: "Wpłacony kapitał" back, the annual rate from the first day
+- **Date:** 2026-12-14 · **Status:** Accepted (amends the tile list of D-092)
+- **Context:** after D-092 the second row of tiles had two empty places (4 + 2). Seeing the page, the user asked to fill them for now, until the tiles can be chosen (I-003).
+- **Decision:**
+  - **Tiles, two rows of four:** "Wartość portfela", "Dzisiaj", "Wynik w okresie", "Czy pobiłeś giełdę?"; then "Wynik na walutach", "Wpłacony kapitał", "Zysk do wpłat", "Rocznie od początku".
+  - **"Wpłacony kapitał"** returns as it was before D-092: deposits minus withdrawals, "+X w okresie" as the delta, its cumulative sparkline. The tooltip of "Zysk do wpłat" no longer repeats the amount.
+  - **"Rocznie od początku"**: XIRR from the first day of the history (of the filtered part with "Filtr", in today's złoty with "Po inflacji") to today, the same number in every period, so a day or a month is never put on a yearly basis (the problem of D-084). The delta gives the other one, real or nominal. The sparkline shows that rate at the end of each step of the chosen period; in 1D the last month, day by day. The rate of the period itself stays on Zwroty (D-022). The label is short so it fits a tile at 1280 px; the tooltip says it is XIRR.
+- **Testing:** the tile shows the same value for "1T" and "Maks."; the curve from the first day, seen from a later day, equals the whole curve cut at that day.
+- **Consequences:** eight tiles. With "Dzisiaj (model USA)" (D-094) there will be nine; which tile gives way, or whether I-003 comes first, is decided with D-094. The rate's history is cached per data version; a live redraw solves one XIRR more.
+
+### D-096 "Alokacja dziś": a thin bar over each part's figures
+- **Date:** 2026-12-14 · **Status:** Accepted (amends the form of "Alokacja dziś" in D-092)
+- **Context:** across the whole width (D-092) the tall segmented bar became a large block of one colour and the three-column shares table stretched over the page; the user found both ugly. The chart rules allow a tall segmented bar of at most 28 px, alone in a card; beside a list of figures they call for a thin bar without text.
+- **Decision:**
+  - A **thin segmented bar** (8 px, a 2 px gap between the parts, rounded, no text) across the width: the proportions at a glance. Hovering a part gives its name, amount and share.
+  - Under it a **grid of the parts**, largest first and the folded "Inne" last: a swatch in the part's colour (the legend), the name, the share in large type and the amount in zł. Up to six parts in one row, more in two balanced rows; two columns on a narrow screen.
+  - No shares table any more: the grid gives every figure it had. The "Podział" control and the colours (they follow the part, D-092) stay.
+  - Built as `components.allocation`, plain HTML in the light or dark tokens; the Plotly `segmented_bar` is removed.
+- **Consequences:** a shorter section that fills the width evenly. The tooltip of the section explains the asset classes, as the table header did.
+
 ---
 
 ## Open questions
@@ -990,6 +1076,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-005 | Open-source licence (e.g. MIT, Apache-2.0, AGPL-3.0). | Resolved 2026-11-16 by D-030 |
 | Q-007 | Online mode: how to keep prices live, where the setting lives, how offline is enforced. | Resolved 2026-11-16 by D-021 |
 | Q-006 | XTB export details not yet confirmed: ~~(a) the text-only row in an empty *Closed Positions* sheet~~ resolved 2026-11-16: a `Profit/loss` total row; ~~(b) summary row before positions~~ resolved 2026-11-16: yes; (c) ~~cash operation types for sales and withdrawals~~ resolved 2026-11-17 by D-043 (`Stock sell`, `Withdrawal`, `Subaccount transfer`); still open: their comment formats, types for fees and FX conversion, and the *Closed Positions* value types, none of which appear in the sample; (d) on PLN/EUR accounts holding USD instruments, which currency `Amount`, `Value` and the profits are in. The mock assumes the account currency. | Open: needs a larger export or the user's answer |
+| Q-008 | Model portfolios (R-017): which published portfolios and their exact shares (categories, ranges or fixed weights, where published, how current); how the app's classes map onto them (treasury bonds, bank cash, an emergency fund, precious metals, broker cash); whether "how much is missing" is an amount to buy or a shift between classes; whether the source author may be named in the UI and the docs. | Open (2026-12-14): a separate `/grill-me` with research, after D-092 |
 
 ---
 
@@ -1002,6 +1089,7 @@ Not part of the current plan. Pick them up after a working prototype exists, wit
 |---|---|---|---|
 | I-001 | **Customisable home page from modules.** The user builds their own start page from tiles placed on a grid, e.g. KPI, value chart, allocation, dividends or holdings, and arranges them as they like. The result is a personal dashboard with exactly what they want to see. | Every existing view would need to be packaged as a self-contained module with its own settings. The layout would be stored locally (e.g. `data/config/dashboard.yaml`), in line with D-002 and R-015. Streamlit has no built-in drag-and-drop grid: a vetted component or a custom one would be needed, and it must not load anything from the internet (D-011). | 2026-11-16 |
 | I-002 | **Edit the asset class of an instrument in the UI.** A select box per ticker (e.g. on Importy or in the holdings table) that writes `data/config/instruments.yaml` (D-040). | Today the overrides file is edited by hand. Maybe also more classes then, e.g. crypto or commodities for the other ETC/ETN. | 2026-11-17 |
+| I-003 | **Customisable KPI tiles on Portfel.** The user switches tiles on and off and reorders them by drag and drop. | A smaller relative of I-001, wanted by the user in the long run (2026-12-14). The choice would be saved locally (e.g. `settings.yaml`); drag and drop needs a local component, nothing from the internet (D-011). | 2026-12-14 |
 
 ---
 

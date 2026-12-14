@@ -1,7 +1,8 @@
 """Intraday quotes for the "1D" range (D-070).
 
 Two sources fill `intraday_quotes`:
-- 5-minute bars from Yahoo for the held tickers and FX pairs, pre-market and post-market included, over the last
+- 5-minute bars from Yahoo for the held tickers, FX pairs and the S&P 500 (`live.live_symbols`, D-091),
+  pre-market and post-market included, over the last
   5 days (so Monday morning still has Friday's last price). Online, the live feed (`market.feed`) fetches them
   when it starts and every 15 minutes while some market trades; offline only on an explicit request (the
   "Pobierz notowania z dziś" button, D-031);

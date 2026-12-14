@@ -18,14 +18,14 @@ G: dict[str, str] = {
         "oprocentowanie lokaty, która z tych samych wpłat dałaby Ci dziś tę samą kwotę. "
         "Pokazywany dla okresów od roku."
     ),
-    "xirr_tile": (
-        "Ile średnio rocznie zarabia Twój portfel w wybranym okresie, z uwzględnieniem dat i kwot wpłat i wypłat "
-        "(XIRR): oprocentowanie lokaty, która z tych samych wpłat dałaby Ci dziś tę samą kwotę. Łatwo porównać z "
-        "inflacją albo lokatą. Pod spodem ta sama stopa realnie (po inflacji) albo, z włączonym „Po inflacji”, "
-        "nominalnie. Okres krótszy niż rok też jest przeliczany na rok, więc liczby bywają bardzo duże: +4% w miesiąc "
-        "to ok. +60% rocznie, a +1% w jeden dzień to kilka tysięcy procent."
+    "xirr_inception": (
+        "Ile średnio rocznie zarabia Twój portfel od pierwszej wpłaty do dziś, z uwzględnieniem dat i kwot wpłat i "
+        "wypłat (XIRR): oprocentowanie lokaty, która z tych samych wpłat dałaby Ci dziś tę samą kwotę. Łatwo "
+        "porównać z inflacją albo lokatą. Zawsze od początku, więc nie zależy od wybranego okresu; stopę samego "
+        "okresu znajdziesz na Zwrotach. Pod spodem ta sama stopa realnie (po inflacji) albo, z włączonym "
+        "„Po inflacji”, nominalnie."
     ),
-    "xirr_none": "Dla tego okresu nie da się policzyć stopy, np. bez wartości na jego początku i bez wpłat.",
+    "xirr_inception_none": "Na razie nie da się jej policzyć, np. przy historii krótszej niż dwa dni.",
     "drawdown": (
         "Spadek od szczytu: o ile procent portfel był poniżej swojego najwyższego wcześniejszego poziomu. "
         "Liczony na TWR, więc nowe wpłaty nie ukrywają spadków."
@@ -45,6 +45,12 @@ G: dict[str, str] = {
         "dokładnie różnica między dzisiejszym kursem a kursem z dnia zakupu. Po sprzedaży zostaje część zrealizowana. "
         "Ruchy samych cen akcji tu nie wchodzą."
     ),
+    "fx_result_day": (
+        "Ile zarobiłeś (+) albo straciłeś (−) dziś na samych kursach walut: akcje, ETF-y i gotówka w USD, EUR i innych "
+        "walutach, wycenione po rynkowym kursie od początku dnia (od północy albo od zamknięcia sesji w USA) do teraz, "
+        "tak jak wykres. Inne okresy liczą to z dziennych kursów NBP, które ustala się około południa, więc w 1D "
+        "dawałyby wynik od wczorajszego południa. Ruchy samych cen akcji tu nie wchodzą."
+    ),
     "real_view": (
         "Pokazuje całą stronę w dzisiejszych złotych: każdą wartość, wpłatę i koszt przeliczone wskaźnikiem cen GUS "
         "od swojego dnia do dziś. Wynik, TWR i zysk do wpłat są wtedy realne, czyli po odjęciu inflacji."
@@ -62,12 +68,17 @@ G: dict[str, str] = {
         "w złotych. Procent obok to TWR."
     ),
     "beat_market": (
-        "Czy w wybranym okresie zarobiłeś więcej, niż gdybyś po prostu kupował indeks S&P 500 (500 największych "
-        "spółek z USA, z reinwestowanymi dywidendami, przeliczony na złote po kursie NBP). Porównanie to portfel-cień: "
-        "na początku okresu ma w indeksie tyle, ile był wart Twój portfel, a każdą Twoją wpłatę wydaje na indeks tego "
-        "samego dnia (wypłatę bierze ze sprzedaży indeksu). Kwota to różnica między Twoim portfelem a tym cieniem: "
-        "plus znaczy, że Twoje wybory (spółki, obligacje, gotówka, waluty, moment zakupów) dały więcej niż indeks, "
-        "minus, że prosty fundusz na S&P 500 dałby więcej. Wykres pokazuje, jak ta różnica zmieniała się w czasie."
+        "Czy w wybranym okresie Twoje inwestycje zyskały więcej, niż gdybyś po prostu kupował indeks S&P 500 (500 "
+        "największych spółek z USA, z reinwestowanymi dywidendami). Porównanie to portfel-cień: na początku okresu ma "
+        "w indeksie tyle, ile był wart Twój portfel, a każdą Twoją wpłatę wydaje na indeks tego samego dnia (wypłatę "
+        "bierze ze sprzedaży indeksu). Cień trzyma te same waluty co Ty: gdy euro drożeje, zyskuje na tym tak samo "
+        "jak Twoje spółki z Europy. Kursy walut nie decydują więc o wyniku porównania; liczy się tylko, czy Twoje "
+        "wybory (spółki, obligacje, gotówka, moment zakupów) dały więcej niż indeks. Kwota to różnica między Twoim "
+        "portfelem a tym cieniem. Wykres pokazuje, jak ta różnica zmieniała się w czasie."
+    ),
+    "beat_market_day": (
+        "W 1D indeks to S&P 500 bez dywidend (notowania co 5 minut są tylko dla niego; jednodniowe dywidendy są "
+        "pomijalne), a kursy walut są rynkowe od początku dnia."
     ),
     "beat_market_missing": (
         "Brak notowań indeksu S&P 500 za ten okres. Pobierz dane rynkowe na stronie Dane rynkowe: indeks "
@@ -124,7 +135,10 @@ G: dict[str, str] = {
     "last_price": "Ostatnia cena zamknięcia w walucie instrumentu; w trybie online cena z ostatniego odświeżenia.",
     "trend_90": "Wynik pozycji (wartość minus koszt) w PLN w ostatnich 90 dniach. Dokupienie akcji nie wygina linii.",
     "allocation": "Podział dzisiejszej wartości portfela według wybranej kategorii.",
-    "composition": "Wartość każdej części portfela na koniec tygodnia lub miesiąca, ułożona w słupek.",
+    "composition": (
+        "Wartość każdej części portfela na koniec dnia, tygodnia lub miesiąca (w 1D: każdej godziny), ułożona w "
+        "słupek. Widać, jak zmieniał się skład portfela w wybranym okresie."
+    ),
     "asset_class": (
         "Rodzaj aktywa: akcje, ETF (fundusz notowany na giełdzie), metale szlachetne, obligacje, gotówka. "
         "Metale szlachetne to ETC, ETN i ETF z nazwą kruszcu (złoto, srebro, platyna, pallad); fundusze "
@@ -138,7 +152,13 @@ G: dict[str, str] = {
         "1D: dzień z kafelka „Dzisiaj”, co 5 minut. 1T: ostatni tydzień (7 dni). 1M: ostatni miesiąc. "
         "3M: trzy miesiące. YTD: od początku bieżącego roku. 1R: ostatni rok. 3L: trzy lata. Maks.: cała historia."
     ),
-    "breakdown": "Według czego podzielić portfel na wykresach poniżej.",
+    "breakdown": "Według czego podzielić portfel: klasy aktywów, rachunki, instrumenty albo waluty.",
+    "period_remembered": "Portfel otwiera się na ostatnio wybranym okresie, także po ponownym uruchomieniu aplikacji.",
+    "main_measure": (
+        "Wynik: zysk lub strata od początku okresu, bez wpłat i wypłat, czyli jak pracowały Twoje pieniądze. "
+        "Wartość: ile portfel był wart, razem z wpłatami, czyli jak rósł Twój majątek. Po najechaniu na wykres "
+        "obok kwoty widać zwrot w procentach (TWR) od początku okresu."
+    ),
     "intraday": (
         "Wartość portfela w ciągu dnia z kafelka „Dzisiaj”, co 5 minut, razem z pre-market i post-market w USA. "
         "Każda pozycja zmienia się z ceną instrumentu i kursem waluty, a ostatni punkt to dzisiejsza wycena. Przed "
@@ -421,8 +441,9 @@ G: dict[str, str] = {
         "siebie zobaczysz na stronie Porównanie."
     ),
     "sp500_reference": (
-        "Dodaje na wykresie linię portfela-cienia: te same wpłaty i wypłaty, w te same dni, włożone w indeks "
-        "S&P 500 (z dywidendami, w PLN). Linia startuje z wartością portfela na początku okresu."
+        "Dodaje na wykresie linię portfela-cienia z kafelka „Czy pobiłeś giełdę?”: te same wpłaty i wypłaty, w te "
+        "same dni, włożone w indeks S&P 500 (z dywidendami), w tych samych walutach co Twój portfel. Na wykresie "
+        "wyniku obie linie startują od zera, na wykresie wartości od wartości portfela na początku okresu."
     ),
     "compare_series": (
         "Do 8 linii naraz: cały portfel, klasy aktywów, pojedyncze instrumenty (łącznie ze wszystkich rachunków) "

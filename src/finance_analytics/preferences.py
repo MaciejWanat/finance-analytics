@@ -6,6 +6,7 @@ The network mode lives here: "offline" (default, no network calls at all) or "on
 
 from __future__ import annotations
 
+import os
 from typing import Literal
 
 import yaml
@@ -29,6 +30,7 @@ HEADER = """\
 # today_tile: how the "Dzisiaj" tile on Portfel counts a day (D-067). calendar_day (default) - from
 #             midnight; us_session - from one US session to the next: it starts at the open and keeps
 #             the result after the close. us_session applies only to a portfolio with US instruments.
+# period: the period Portfel opens on, the last one chosen there (D-093), e.g. 1D, 1M or Maks.
 """
 
 
@@ -46,6 +48,7 @@ class Preferences(BaseModel):
     stream_seconds: int = Field(default=5, ge=STREAM_SECONDS[0], le=STREAM_SECONDS[1])
     inbox_dir: str | None = None
     today_tile: Literal["calendar_day", "us_session"] = "calendar_day"
+    period: str | None = None  # Portfel's last period (D-093); the page checks it against its ranges
 
     @model_validator(mode="before")
     @classmethod
@@ -94,4 +97,8 @@ def save_preferences(settings: Settings, preferences: Preferences) -> None:
     path = settings.preferences_file
     path.parent.mkdir(parents=True, exist_ok=True)
     body = yaml.safe_dump(preferences.model_dump(), sort_keys=False)
-    path.write_text(HEADER + "\n" + body, encoding="utf-8")
+    # Written next to it and then swapped in, so a page reading the file meanwhile never sees half of it: Portfel
+    # saves its period on every change (D-093).
+    partial = path.with_name(path.name + ".tmp")
+    partial.write_text(HEADER + "\n" + body, encoding="utf-8")
+    os.replace(partial, path)

@@ -73,21 +73,30 @@ def yahoo_stream() -> Stream:
     warnings.filterwarnings("ignore", message=r"connect\(\) must be used as a context manager",
                             category=DeprecationWarning, module=r"yfinance\.live")
     logger = logging.getLogger("yfinance")
-    if not any(isinstance(f, _NormalCloseFilter) for f in logger.filters):
-        logger.addFilter(_NormalCloseFilter())
+    if not any(isinstance(f, _ConnectionTroubleFilter) for f in logger.filters):
+        logger.addFilter(_ConnectionTroubleFilter())
     return yf.WebSocket(verbose=False)
 
 
-class _NormalCloseFilter(logging.Filter):
-    """Drops yfinance's "Error while listening" record when the connection was closed normally (code 1000).
+class _ConnectionTroubleFilter(logging.Filter):
+    """Drops yfinance's stream error records about the connection itself, which the feed already handles.
 
-    The feed closes the stream itself (idle, resubscribe, mode change), and yfinance logs that as an error with a
-    full traceback. A real drop (any other close) is still logged.
+    yfinance logs every closed or failed stream connection as an error with a full traceback: a normal close by
+    the feed (idle, resubscribe, mode change), a drop by Yahoo ("no close frame received"), a reset connection,
+    or no network at all (DNS failure). The feed notices each of them, shows it in the status and reconnects
+    with growing pauses, so the tracebacks only flood the console. Other yfinance errors are still logged.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
         exc = record.exc_info[1] if record.exc_info else None
-        return not (exc is not None and type(exc).__name__ == "ConnectionClosedOK")
+        if exc is None or record.module != "live":
+            return True
+        return not _is_connection_trouble(exc)
+
+
+def _is_connection_trouble(exc: BaseException) -> bool:
+    """A network error (OSError: reset, refused, DNS, timeout) or any error of the websockets library."""
+    return isinstance(exc, OSError) or any(cls.__module__.startswith("websockets") for cls in type(exc).__mro__)
 
 
 @dataclass(frozen=True)

@@ -357,15 +357,22 @@ def test_a_quiet_stream_at_night_is_fine(imported):
     feed.stop()
 
 
-def test_normal_close_is_not_logged_as_an_error():
+def test_connection_trouble_is_not_logged_as_an_error():
     import logging
+    import socket
 
-    from websockets.exceptions import ConnectionClosedOK
+    from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
-    def record(exc: BaseException) -> logging.LogRecord:
-        return logging.LogRecord("yfinance", logging.ERROR, "live.py", 1, "Error while listening to messages: %s",
-                                 (exc,), (type(exc), exc, None))
+    def record(exc: BaseException, module: str = "live") -> logging.LogRecord:
+        rec = logging.LogRecord("yfinance", logging.ERROR, f"{module}.py", 1, "Error: %s",
+                                (exc,), (type(exc), exc, None))
+        assert rec.module == module
+        return rec
 
-    flt = feed_module._NormalCloseFilter()
+    flt = feed_module._ConnectionTroubleFilter()
     assert not flt.filter(record(ConnectionClosedOK(None, None)))
-    assert flt.filter(record(ConnectionError("dropped")))
+    assert not flt.filter(record(ConnectionClosedError(None, None)))
+    assert not flt.filter(record(ConnectionResetError(10054, "forcibly closed")))
+    assert not flt.filter(record(socket.gaierror(11001, "getaddrinfo failed")))
+    assert flt.filter(record(ValueError("bad message")))  # a real bug is still logged
+    assert flt.filter(record(ConnectionResetError("elsewhere"), module="history"))  # only the stream is quiet
