@@ -332,3 +332,65 @@ def test_porownanie_starts_with_the_portfolio_and_the_classes_held(data_dir, mon
     chosen = at.session_state["compare_series"]
     assert chosen[0] == "portfolio" and all(key.startswith("class:") for key in chosen[1:])
     assert len(at.session_state["compare_colors"]) == len(chosen)
+
+
+# ------------------------------------------------------------------------------------- "Co by było, gdyby…"
+
+WHAT_IF = str(APP_DIR / "views" / "what_if.py")
+
+
+@pytest.mark.parametrize("period", ["1M", "1R", "Maks."])
+@pytest.mark.parametrize("taxes", ["Rzeczywistość", "Na rękę"])
+def test_what_if_renders_every_period_and_tax_mode(data_dir, monkeypatch, period, taxes):
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    at = AppTest.from_file(WHAT_IF, default_timeout=120)
+    at.session_state["whatif_period"] = period
+    at.session_state["whatif_taxes"] = taxes
+    if taxes == "Na rękę":  # the other choices of section A too
+        at.session_state["whatif_unit"] = "Wartość"
+        at.session_state["whatif_bond"] = "TOS"
+    at.run()
+    assert not at.exception, at.exception
+    assert not at.error
+    assert [h.value for h in at.subheader] == ["Gdybym zrobił inaczej", "Moje decyzje", "Koszty i podatki",
+                                               "Ciekawostki"]
+
+
+def test_what_if_ranks_every_line_and_the_portfolio_matches_its_result(data_dir, monkeypatch):
+    """D-099: seven lines; the result of "Twój portfel" is the investments' result in the period (D-103), and the
+    sock's is zero. The reference series and gold are made up for the test and removed after it."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    days = pd.date_range("2024-10-01", date.today(), freq="D")
+    extra = [("^SP500TR", "USD"), ("ETFBW20TR.WA", "PLN"), ("XAU.NBP", "PLN")]
+    with closing(sqlite3.connect(data_dir.db_path)) as conn:
+        conn.executemany("INSERT OR REPLACE INTO ticker_info (ticker, currency, fetched_at) VALUES (?, ?, 'x')", extra)
+        conn.executemany("INSERT OR REPLACE INTO prices (ticker, date, close, currency) VALUES (?, ?, ?, ?)",
+                         [(t, f"{d:%Y-%m-%d}", 100.0 + i * 0.1, c) for t, c in extra for i, d in enumerate(days)])
+        conn.commit()
+    try:
+        at = AppTest.from_file(WHAT_IF, default_timeout=120)
+        at.session_state["whatif_period"] = "Maks."
+        at.run()
+        assert not at.exception, at.exception
+        ranking = at.dataframe[0].value
+        assert sorted(ranking["Linia"]) == sorted(["Twój portfel", "S&P 500", "MSCI World", "WIG20TR", "Złoto",
+                                                    "Obligacje skarbowe", "Skarpeta"])
+        assert ranking["Na koniec (zł)"].notna().all()
+        v = value_portfolio(load_inputs(data_dir.db_path), date.today())
+        invested = without_accounts(v, set(v.flows.loc[v.flows["type"] == "BANK", "account_id"]))
+        total = invested.total
+        flows = invested.flows.groupby("date")["amount_pln"].sum()
+        expected = total.iloc[-1] - total.iloc[0] - flows[flows.index > total.index[0]].sum()
+        mine = ranking.set_index("Linia")
+        assert mine.loc["Twój portfel", "Wynik (zł)"] == pytest.approx(expected, abs=0.01)
+        assert mine.loc["Skarpeta", "Wynik (zł)"] == pytest.approx(0, abs=0.01)
+        # "Po inflacji": the sock loses what inflation took.
+        at.toggle(key="whatif_real").set_value(True).run()
+        assert not at.exception, at.exception
+        real = at.dataframe[0].value.set_index("Linia")
+        assert real.loc["Skarpeta", "Wynik (zł)"] < 0
+    finally:
+        with closing(sqlite3.connect(data_dir.db_path)) as conn:
+            conn.execute("DELETE FROM prices WHERE ticker IN ('^SP500TR', 'ETFBW20TR.WA', 'XAU.NBP')")
+            conn.execute("DELETE FROM ticker_info WHERE ticker IN ('^SP500TR', 'ETFBW20TR.WA', 'XAU.NBP')")
+            conn.commit()

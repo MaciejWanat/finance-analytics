@@ -73,8 +73,9 @@ report, never from memory.
 - `src/finance_analytics/`: all logic. No Streamlit imports outside `app/` (a test enforces it).
   - `cli.py`: the `fa` command.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
-  - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0010_*.sql`, version in `PRAGMA user_version`.
+  - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
+    `period`, the goal of "Co by było, gdyby…").
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0011_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
@@ -91,7 +92,7 @@ report, never from memory.
   - `market/`: **the only package allowed to use the network**; a test enforces this. Contents:
     - `network.py`: the online/offline gate. Every network entry point calls `require_online` first;
     - `update.py`: works out what the portfolio needs (tickers, currencies of accounts, bank balances and prices) and runs the incremental update;
-    - `yahoo.py` for prices, splits and dividends; `nbp.py` for FX rates; `gus.py` for the CPI (D-025);
+    - `yahoo.py` for prices, splits and dividends; `nbp.py` for FX rates and the gold price (D-104); `gus.py` for the CPI (D-025);
     - `cache.py` for the covered ranges (`fetch_log`);
     - `live.py`: live quotes in online mode (polling client, `live_quotes`); `auto.py`: the daily auto-update schedule.
     - `feed.py`: the background live price feed: polling or Yahoo's stream, in its own thread (D-069).
@@ -109,10 +110,13 @@ report, never from memory.
     - `dividends.py`: dividends in PLN at NBP D-1 and the PIT-38 estimate (D-024).
     - `inflation.py`: price level from CPI, real returns, value in today's złoty (D-025).
     - `bonds.py`: treasury bonds: interest periods, rates, daily value, coupons, early redemption (D-026).
+    - `scenarios.py`: "Co by było, gdyby…" section A: the same flows in other investments, per account (D-099, D-105).
+    - `insights.py`: its sections B to D: sales, purchases, timing, costs, IKE/IKZE savings, curiosities (D-101).
+    - `tax.py`: PIT-38 estimates: gains of each lot at NBP D-1, yearly netting, selling everything today (D-100).
 - `src/finance_analytics/app/`: thin Streamlit UI, in Polish. Shipped inside the package as data files (every file must
   match `[tool.setuptools.package-data]`, a test checks it); `fa ui` runs Streamlit from this folder so its
   `.streamlit/config.toml` (theme, privacy settings, D-011) applies. Its modules import each other as `ui.*`.
-  - `main.py`: navigation (Analiza: Portfel, Zwroty, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
+  - `main.py`: navigation (Analiza: Portfel, Zwroty, Porównanie, Co by było, gdyby…, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
     Aplikacja: Ustawienia; Deweloper with `--dev`) and the sidebar fragment (inbox check, online refresh, mode badge).
   - `views/`: one page per file.
   - `ui/`: the design layer. Pages build everything through it:

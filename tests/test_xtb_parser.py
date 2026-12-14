@@ -224,3 +224,24 @@ def test_open_positions_header_follows_a_variable_length_summary_table(export, t
     path = _modified_copy(export, tmp_path, add_summary_rows)
     parsed = parse_file(path)
     assert parsed.open_positions
+
+
+def test_commissions_are_read_as_a_positive_cost(export, tmp_path):
+    """D-101, D-105: "Commission" of Closed Positions and "Open Commission" of Open Positions, in the account currency;
+    the sign in the export is unconfirmed, so it is stored as a positive amount. Empty stays unknown."""
+    closed_column = schema.CLOSED_POSITIONS.columns.index("Commission") + 1
+    open_column = schema.OPEN_POSITIONS.columns.index("Open Commission") + 1
+
+    def commissions(wb):
+        wb[schema.CLOSED_POSITIONS.name].cell(row=schema.CLOSED_POSITIONS.header_row + 1,
+                                              column=closed_column).value = -1.5
+        ws = wb[schema.OPEN_POSITIONS.name]
+        for row in range(schema.OPEN_POSITIONS.header_row + 1, ws.max_row + 1):
+            if ws.cell(row=row, column=5).value == "BUY":
+                ws.cell(row=row, column=open_column).value = 2.25
+                break
+
+    parsed = parse_file(_modified_copy(export, tmp_path, commissions))
+    assert parsed.closed_positions[0].commission == 1.5
+    assert parsed.open_positions[0].commission == 2.25
+    assert all(p.commission is None for p in parsed.open_positions[1:])  # left empty in the mock

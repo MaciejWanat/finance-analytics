@@ -18,7 +18,7 @@ from openpyxl import load_workbook
 
 from finance_analytics.sources.xtb import schema
 
-PARSER_VERSION = 18  # bump when parsing or projection changes; `fa sync` then rebuilds everything
+PARSER_VERSION = 19  # bump when parsing or projection changes; `fa sync` then rebuilds everything
 
 FILE_NAME_RE = re.compile(
     r"^(?P<prefix>IKZE|IKE|PLN|EUR|USD)_(?P<number>\d+)_(?P<start>\d{4}-\d{2}-\d{2})_(?P<end>\d{4}-\d{2}-\d{2})"
@@ -90,6 +90,7 @@ class Position:
     close_price: float | None = None
     purchase_value: float | None = None
     sale_value: float | None = None
+    commission: float | None = None  # account currency, positive; None when the export leaves it empty (D-101)
 
 
 @dataclass
@@ -147,6 +148,13 @@ def _number(value: object, what: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise XtbFormatError(f"{what}: expected a number, got {value!r}")
     return float(value)
+
+
+def _commission(value: object, what: str) -> float | None:
+    """A commission cell: empty means unknown. Stored as a positive cost: the export's sign is unconfirmed (D-105)."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    return abs(_number(value, what))
 
 
 def _moment(value: object, what: str) -> datetime:
@@ -310,6 +318,7 @@ def _parse_open(parsed: ParsedFile, rows: list[tuple]) -> None:
             volume=_number(r["Volume"], f"{where} Volume"),
             open_time=_moment(r["Open time (UTC)"], f"{where} Open time"),
             open_price=_number(r["Open price"], f"{where} Open price"),
+            commission=_commission(r["Open Commission"], f"{where} Open Commission"),
         )
         if not position.position_id:
             raise XtbFormatError(f"{where}: missing position ID")
@@ -351,6 +360,7 @@ def _parse_closed(parsed: ParsedFile, rows: list[tuple]) -> None:
                 close_price=_number(r["Close Price"], f"{where} Close Price"),
                 purchase_value=_number(r["Purchase Value"], f"{where} Purchase Value"),
                 sale_value=_number(r["Sale Value"], f"{where} Sale Value"),
+                commission=_commission(r["Commission"], f"{where} Commission"),
             )
         )
     if parsed.closed_positions:

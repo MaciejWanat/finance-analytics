@@ -24,6 +24,20 @@ All notable changes to this project are listed here. The format follows
   actually held (or, with "Wartość w zł", its value). A line breaks while nothing is held and continues after a
   repurchase. Every period, 1D included; a table under the chart gives each line's TWR, result in zł, largest fall
   and end value.
+- **"Co by było, gdyby…" page:** answers to questions about your investments (the XTB accounts and bonds, without
+  bank accounts), for a chosen period, before or after tax ("Na rękę") and optionally after inflation:
+  - **the same money elsewhere:** your deposits and withdrawals put into the S&P 500, MSCI World, WIG20TR, gold,
+    treasury bonds of a chosen type, or kept in a sock, on one chart with a ranking (value, result, difference,
+    XIRR, the currency part);
+  - **your decisions:** what selling cost or gave compared with holding on, the best and worst purchase, and whether
+    your timing beat equal monthly deposits;
+  - **costs and taxes:** taxes, fees and commissions paid plus a PIT-38 estimate, and what IKE and IKZE saved;
+  - **curiosities:** the average per day and month, what the first 1 000 zł is worth, the best and worst day and
+    month, what inflation ate, and when you reach a target (saved in `settings.yaml`).
+- **Gold price from NBP** and the MSCI World (IWDA) and WIG20TR (Beta ETF) series are fetched with the market data.
+  When a line starts later only because older quotes are not downloaded yet, the page says so and points to
+  "Dane rynkowe".
+- **Commissions from the XTB export** are now read (open and closed positions) and counted as a cost.
 
 ### Changed
 
@@ -55,6 +69,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- **Tables with a label for missing values** ("unknown", "–") no longer make Streamlit log an Arrow
+  conversion traceback on every redraw; the labelled cells are sent as text.
 - **No more stream tracebacks in the console:** with live prices from Yahoo's stream, every dropped connection
   or moment without network printed a long error from yfinance. The feed already reconnects on its own and shows
   the problem in its status, so these messages are no longer printed.

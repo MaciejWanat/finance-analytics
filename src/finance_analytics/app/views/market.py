@@ -70,7 +70,8 @@ with st.container(border=True):
     )
     if updating:
         bar = st.progress(0.0, text="Łączę się z Yahoo…")
-        sources = {"yahoo": "Ceny z Yahoo", "nbp": "Kursy walut z NBP", "gus": "Inflacja z GUS"}
+        sources = {"yahoo": "Ceny z Yahoo", "nbp": "Kursy walut z NBP", "nbp_gold": "Cena złota z NBP",
+                   "gus": "Inflacja z GUS"}
 
         def _progress(source: str, item: str, done: int, total: int) -> None:
             label = f"{sources[source]}: {item}" if item else sources[source]
@@ -87,6 +88,8 @@ with st.container(border=True):
     if report is not None:
         prices, fx = sum(report.prices.fetched.values()), sum(report.fx.fetched.values())
         cpi_note = f" oraz {report.cpi.fetched} miesięcy inflacji (GUS)" if report.cpi.fetched else ""
+        if report.gold.fetched:
+            cpi_note = f", {report.gold.fetched} cen złota (NBP)" + cpi_note
         st.success(
             f"Zapisano {prices} notowań dla {len(report.prices.fetched)} instrumentów "
             f"i {fx} kursów dla {len(report.fx.fetched)} walut{cpi_note}.",

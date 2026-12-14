@@ -262,17 +262,22 @@ def test_update_market_on_imported_mock_export(tmp_path):
             return super().history(ticker, start, end)
 
     steps = []
+    gold_calls = []
     report = update_market(
         settings, today=TODAY, price_client=Client(),
         fx_fetch=lambda c, s, e: nbp.fetch_rates(c, s, e, get=fake_nbp_get([])),
         cpi_fetch=lambda: [(2026, 1, 100.0, 103.0)],
+        gold_fetch=lambda s, e: gold_calls.append((s, e)) or [(s, 300.0), (e, 310.0)],
         progress=lambda *args: steps.append(args),
     )
     assert not report.errors and not report.unresolved
-    assert [s[2] for s in steps] == list(range(16)) and {s[3] for s in steps} == {16}  # 13 tickers, S&P 500, NBP, GUS
-    assert [s[0] for s in steps[-2:]] == ["nbp", "gus"]
+    # 13 tickers, the S&P 500 and WIG20TR (IWDA.L is held), then NBP rates, NBP gold and GUS.
+    assert [s[2] for s in steps] == list(range(18)) and {s[3] for s in steps} == {18}
+    assert [s[0] for s in steps[-3:]] == ["nbp", "nbp_gold", "gus"]
     assert set(report.prices.fetched) == {"NVDA", "TSLA", "AMD", "MSFT", "AAPL", "GOOGL", "AMZN", "META",
-                                          "VUAA.L", "IWDA.L", "VWRA.L", "EIMI.L", "SGLN.L", BENCHMARK_TICKER}
+                                          "VUAA.L", "IWDA.L", "VWRA.L", "EIMI.L", "SGLN.L", BENCHMARK_TICKER,
+                                          "ETFBW20TR.WA"}
+    assert report.gold.fetched == 2 and gold_calls[0][0] <= date(2024, 11, 1)  # from the portfolio's first day
     assert set(report.fx.fetched) == {"USD", "EUR"}  # account + price currencies, never PLN
     with closing(sqlite3.connect(settings.db_path)) as c:
         first_fx = c.execute("SELECT MIN(date) FROM fx_rates WHERE currency = 'USD'").fetchone()[0]
@@ -311,3 +316,34 @@ def test_symbol_without_history_for_the_period_is_reported_in_polish_and_not_ask
     assert "z cen Twoich transakcji" in report.errors["OLD"]
     again = yahoo.update_prices(conn, needed, TODAY, client=client, until={"OLD": sold})
     assert len(client.calls) == 1 and again.errors["OLD"] == report.errors["OLD"]
+
+
+def test_fetch_gold_splits_long_ranges_and_handles_404():
+    """D-104: at most 367 days per request, nothing before 2013-01-02 (404 for an empty range)."""
+    calls = []
+
+    def get(url, headers, timeout):
+        assert headers["User-Agent"] == "finance-analytics" and "/cenyzlota/" in url
+        calls.append(url)
+        start, end = (date.fromisoformat(part) for part in url.split("/")[-3:-1])
+        if end < date(2014, 1, 1):
+            return FakeResponse(404)
+        return FakeResponse(200, [{"data": start.isoformat(), "cena": 165.83}])
+
+    prices = nbp.fetch_gold(date(2010, 1, 1), date(2014, 6, 30), get=get)
+    assert len(calls) == 2 and "/2013-01-02/2014-01-03/" in calls[0]
+    assert prices == [(date(2013, 1, 2), 165.83), (date(2014, 1, 4), 165.83)]
+
+
+def test_gold_is_stored_as_a_price_in_zloty_and_not_fetched_again(conn):
+    from finance_analytics.portfolio.scenarios import GOLD_TICKER
+
+    asked = []
+    report = nbp.update_gold(conn, date(2025, 3, 3), date(2025, 3, 10),
+                             fetch=lambda s, e: asked.append((s, e)) or [(date(2025, 3, 3), 400.0)])
+    assert report.fetched == 1 and asked == [(date(2025, 2, 24), date(2025, 3, 10))]
+    row = conn.execute("SELECT close, currency FROM prices WHERE ticker = ?", (GOLD_TICKER,)).fetchone()
+    assert tuple(row) == (400.0, "PLN")
+    nbp.update_gold(conn, date(2025, 3, 3), date(2025, 3, 10), fetch=lambda s, e: asked.append((s, e)) or [])
+    assert asked[-1] == (date(2025, 3, 10), date(2025, 3, 10))  # only today again: it may still change
+    assert nbp.update_gold(conn, None, date(2025, 3, 10)).fetched == 0  # no portfolio, nothing fetched

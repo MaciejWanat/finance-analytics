@@ -110,6 +110,7 @@ def mock_valuation(tmp_path_factory):
     go_online(settings)
     update_market(settings, today=TODAY, price_client=FakePriceClient(),
                   fx_fetch=lambda c, s, e: nbp.fetch_rates(c, s, e, get=fake_nbp_get([])),
+                  gold_fetch=lambda s, e: [],
                   cpi_fetch=lambda: [(2026, 1, 100.0, 103.0)])
     return value_portfolio(load_inputs(settings.db_path), TODAY)
 

@@ -1,4 +1,4 @@
-"""NBP exchange rates, table A (average/mid rates), D-008.
+"""NBP exchange rates, table A (average/mid rates), D-008; and the NBP gold price (D-104).
 
 API: https://api.nbp.pl/api/exchangerates/rates/a/{code}/{from}/{to}/?format=json
 - at most 93 days per request;
@@ -16,6 +16,7 @@ from datetime import date, timedelta
 import requests
 
 from finance_analytics.market import cache
+from finance_analytics.portfolio.scenarios import GOLD_TICKER
 
 URL = "https://api.nbp.pl/api/exchangerates/rates/a/{code}/{start}/{end}/?format=json"
 MAX_DAYS = 93
@@ -95,4 +96,72 @@ def update_fx(
             conn.commit()
             report.errors[currency] = str(exc)
         report.fetched[currency] = written
+    return report
+
+
+# ------------------------------------------------------------------------------- gold (D-104)
+
+GOLD_URL = "https://api.nbp.pl/api/cenyzlota/{start}/{end}/?format=json"
+GOLD_MAX_DAYS = 367  # a longer range is refused with HTTP 400
+GOLD_FIRST_DAY = date(2013, 1, 2)
+# Stored in `prices` like a Yahoo close, as GOLD_TICKER: PLN per 1 g of gold, as NBP publishes it.
+GOLD_SOURCE, GOLD_KEY = "nbp_gold", "XAU"
+
+GoldPrice = tuple[date, float]  # (day, PLN per 1 g)
+GoldFetch = Callable[[date, date], list[GoldPrice]]
+
+
+def fetch_gold(start: date, end: date, *, get=requests.get) -> list[GoldPrice]:
+    """NBP gold prices in [start, end], split into <=367-day requests; 404 means no prices in a range."""
+    prices: list[GoldPrice] = []
+    chunk_start = max(start, GOLD_FIRST_DAY)
+    while chunk_start <= end:
+        chunk_end = min(end, chunk_start + timedelta(days=GOLD_MAX_DAYS - 1))
+        url = GOLD_URL.format(start=chunk_start.isoformat(), end=chunk_end.isoformat())
+        try:
+            response = get(url, headers=HEADERS, timeout=20)
+        except requests.RequestException as exc:
+            raise NbpError(f"NBP złoto: {exc}") from exc
+        if response.status_code == 404:
+            pass
+        elif response.status_code != 200:
+            raise NbpError(f"NBP złoto {chunk_start}..{chunk_end}: HTTP {response.status_code}")
+        else:
+            prices += [(date.fromisoformat(item["data"]), float(item["cena"])) for item in response.json()]
+        chunk_start = chunk_end + timedelta(days=1)
+    return prices
+
+
+@dataclass
+class GoldReport:
+    fetched: int = 0
+    error: str | None = None
+
+
+def update_gold(conn: sqlite3.Connection, first_needed: date | None, today: date, *,
+                fetch: GoldFetch = fetch_gold) -> GoldReport:
+    """The gold price from the portfolio's first day to today, for "Co by było, gdyby…" (D-104). Today's price is
+    published during the day, so it is never marked as final."""
+    report = GoldReport()
+    if first_needed is None:
+        return report
+    start = max(GOLD_FIRST_DAY, first_needed - timedelta(days=7))
+    final_until = today - timedelta(days=1)
+    try:
+        for range_start, range_end in cache.missing_ranges(cache.coverage(conn, GOLD_SOURCE, GOLD_KEY), start, today):
+            rows = fetch(range_start, range_end)
+            conn.executemany("INSERT OR REPLACE INTO prices (ticker, date, close, currency) VALUES (?, ?, ?, 'PLN')",
+                             [(GOLD_TICKER, d.isoformat(), price) for d, price in rows])
+            report.fetched += len(rows)
+            if range_start <= final_until:
+                cache.record(conn, GOLD_SOURCE, GOLD_KEY, range_start, min(range_end, final_until))
+        if report.fetched:
+            conn.execute("INSERT OR REPLACE INTO ticker_info (ticker, currency, name, exchange, fetched_at) "
+                         "VALUES (?, 'PLN', 'Złoto (NBP, 1 g)', 'NBP', datetime('now'))", (GOLD_TICKER,))
+        conn.commit()
+    except NbpError as exc:
+        conn.commit()
+        cache.record_error(conn, GOLD_SOURCE, GOLD_KEY, str(exc))
+        conn.commit()
+        report.error = str(exc)
     return report

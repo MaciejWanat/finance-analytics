@@ -11,10 +11,20 @@ from datetime import date
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
 from finance_analytics.market.gus import CpiFetch, CpiReport, fetch_cpi, update_cpi
-from finance_analytics.market.nbp import Fetch, FxReport, fetch_rates, update_fx
+from finance_analytics.market.nbp import (
+    Fetch,
+    FxReport,
+    GoldFetch,
+    GoldReport,
+    fetch_gold,
+    fetch_rates,
+    update_fx,
+    update_gold,
+)
 from finance_analytics.market.network import require_online
 from finance_analytics.market.yahoo import PriceClient, PriceReport, update_prices
 from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER
+from finance_analytics.portfolio.scenarios import REFERENCE_TICKERS
 
 Progress = Callable[[str, str, int, int], None]  # (source: yahoo/nbp/gus, item, steps done, total steps)
 
@@ -25,10 +35,13 @@ class MarketReport:
     fx: FxReport
     unresolved: list[str] = field(default_factory=list)  # broker symbols without a Yahoo ticker
     cpi: CpiReport = field(default_factory=CpiReport)
+    gold: GoldReport = field(default_factory=GoldReport)
 
     @property
     def errors(self) -> dict[str, str]:
         errors = {**self.prices.errors, **self.fx.errors}
+        if self.gold.error:
+            errors["NBP złoto"] = self.gold.error
         if self.cpi.error:
             errors["GUS CPI"] = self.cpi.error
         return errors
@@ -90,12 +103,13 @@ def portfolio_start(conn: sqlite3.Connection, tickers: dict[str, date]) -> date 
 
 
 def with_benchmark(conn: sqlite3.Connection, tickers: dict[str, date]) -> dict[str, date]:
-    """The portfolio's tickers plus the S&P 500 index from the portfolio's first day (D-080), for the
-    "Czy pobiłeś giełdę?" tile. Nothing to compare before there is a portfolio."""
+    """The portfolio's tickers plus, from the portfolio's first day, the S&P 500 index (D-080) for the "Czy pobiłeś
+    giełdę?" tile and the series of "Co by było, gdyby…" (MSCI World and WIG20TR, D-104). Nothing to compare before
+    there is a portfolio."""
     first = portfolio_start(conn, tickers)
     if first is None:
         return tickers
-    return {**tickers, BENCHMARK_TICKER: min(first, tickers.get(BENCHMARK_TICKER, first))}
+    return {**tickers, **{t: min(first, tickers.get(t, first)) for t in (BENCHMARK_TICKER, *REFERENCE_TICKERS)}}
 
 
 def needed_currencies(conn: sqlite3.Connection, tickers: dict[str, date]) -> dict[str, date]:
@@ -127,6 +141,7 @@ def update_market(
     price_client: PriceClient | None = None,
     fx_fetch: Fetch = fetch_rates,
     cpi_fetch: CpiFetch = fetch_cpi,
+    gold_fetch: GoldFetch = fetch_gold,
     manual: bool = False,
     progress: Progress | None = None,
 ) -> MarketReport:
@@ -135,8 +150,8 @@ def update_market(
     `manual=True` marks an explicit request by the user (the button on "Dane rynkowe",
     `fa update-market`); it is allowed in offline mode too, because offline means "never
     on its own" (D-031). Automatic callers leave it False and are refused offline.
-    `progress` is called before each step: every Yahoo ticker (the S&P 500 index among them, D-080), then NBP,
-    then GUS.
+    `progress` is called before each step: every Yahoo ticker (the S&P 500 index and the series of D-104 among
+    them), then the NBP rates, the NBP gold price (D-104) and GUS.
     """
     if not manual:
         require_online(settings)
@@ -144,8 +159,9 @@ def update_market(
     with closing(connect(settings.db_path)) as conn:
         migrate(conn)
         tickers, unresolved = needed_tickers(conn)
+        first = portfolio_start(conn, tickers)
         tickers = with_benchmark(conn, tickers)
-        total = len(tickers) + 2
+        total = len(tickers) + 3
 
         def step(source: str, item: str, done: int) -> None:
             if progress:
@@ -158,6 +174,8 @@ def update_market(
         # Price currencies are known only after the first price download.
         step("nbp", "", len(tickers))
         fx = update_fx(conn, needed_currencies(conn, tickers), today, fetch=fx_fetch)
-        step("gus", "", len(tickers) + 1)
+        step("nbp_gold", "", len(tickers) + 1)
+        gold = update_gold(conn, first, today, fetch=gold_fetch)
+        step("gus", "", len(tickers) + 2)
         cpi = update_cpi(conn, today, fetch=cpi_fetch)  # monthly data, fetched at most once a day (D-025)
-    return MarketReport(prices=prices, fx=fx, unresolved=unresolved, cpi=cpi)
+    return MarketReport(prices=prices, fx=fx, unresolved=unresolved, cpi=cpi, gold=gold)

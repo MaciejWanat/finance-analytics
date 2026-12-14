@@ -31,6 +31,10 @@ HEADER = """\
 #             midnight; us_session - from one US session to the next: it starts at the open and keeps
 #             the result after the close. us_session applies only to a portfolio with US instruments.
 # period: the period Portfel opens on, the last one chosen there (D-093), e.g. 1D, 1M or Maks.
+# goal_target, goal_monthly, goal_rate: the card "Kiedy dojdę do X zł?" on "Co by było, gdyby…" (D-101):
+#             the target value of the investments (zł), the monthly deposit (zł) and the annual return
+#             (0.07 = 7 %). Empty = worked out from the data (the next 100 000 zł, the average deposit of
+#             the last 12 months, the annual rate since the first deposit).
 """
 
 
@@ -49,6 +53,10 @@ class Preferences(BaseModel):
     inbox_dir: str | None = None
     today_tile: Literal["calendar_day", "us_session"] = "calendar_day"
     period: str | None = None  # Portfel's last period (D-093); the page checks it against its ranges
+    # "Kiedy dojdę do X zł?" (D-101): None = worked out from the data.
+    goal_target: float | None = Field(default=None, gt=0)
+    goal_monthly: float | None = None
+    goal_rate: float | None = Field(default=None, gt=-1, lt=10)
 
     @model_validator(mode="before")
     @classmethod

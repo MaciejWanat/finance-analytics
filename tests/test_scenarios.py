@@ -1,0 +1,249 @@
+"""Section A of "Co by było, gdyby…" (D-099, D-100, D-104) and the tax estimates: hand-computed cases."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from finance_analytics.portfolio import bonds as B
+from finance_analytics.portfolio import scenarios as S
+from finance_analytics.portfolio import tax as T
+from finance_analytics.sources import bonds as files
+
+DAYS = pd.date_range("2025-01-01", "2025-01-10", freq="D")
+
+
+def frame(start_values: dict[str, float], calendar=DAYS) -> pd.DataFrame:
+    """calendar x account: the investments' value; only the first day matters to a shadow."""
+    values = pd.DataFrame(0.0, index=calendar, columns=sorted(start_values))
+    for account, value in start_values.items():
+        values.loc[calendar[0], account] = value
+    return values
+
+
+def flows(*rows: tuple[str, str, float]) -> pd.DataFrame:
+    return pd.DataFrame([(pd.Timestamp(d), a, x) for d, a, x in rows], columns=["date", "account_id", "amount_pln"])
+
+
+NO_FLOWS = flows()
+
+
+# --------------------------------------------------------------------------------- shadows
+
+
+def test_a_shadow_runs_into_debt_and_repays_it_first():
+    """1000 zł buys 100 units at 10. At 20 the shadow is worth 2000, so a 4000 withdrawal leaves 2000 owed; 500 repays
+    part of it, 2500 repays the rest and buys 40 units at 25, worth 1200 at 30 (D-099)."""
+    price = pd.Series([10, 10, 10, 20, 20, 20, 20, 25, 25, 30], index=DAYS, dtype=float)
+    shadow = S.priced_shadow(price, frame({"A": 1000.0}), flows(("2025-01-04", "A", -4000.0),
+                                                              ("2025-01-06", "A", 500.0),
+                                                              ("2025-01-08", "A", 2500.0)), {}, DAYS[0])
+    assert shadow.value.round(6).tolist() == [1000, 1000, 1000, -2000, -2000, -1500, -1500, 1000, 1000, 1200]
+    assert shadow.max_debt == pytest.approx(2000) and shadow.note is None
+    assert shadow.end_value == pytest.approx(1200)  # "Rzeczywistość": no tax
+
+
+def test_a_line_whose_prices_start_later_starts_with_the_value_on_its_first_day():
+    price = pd.Series([np.nan, np.nan, 10, 10, 20, 20, 20, 20, 20, 20], index=DAYS, dtype=float)
+    values = frame({"A": 1000.0})
+    values.loc[DAYS[2], "A"] = 1500.0  # the investments' value when the series starts
+    shadow = S.priced_shadow(price, values, flows(("2025-01-02", "A", 500.0), ("2025-01-06", "A", 100.0)), {},
+                             DAYS[0])
+    assert shadow.start == DAYS[2] and shadow.note == "od 03.01.2025, pierwszego notowania"
+    assert shadow.value.iloc[0] == 1500 and shadow.value.iloc[-1] == pytest.approx(3100)  # 150 u x 20 + 100
+    assert not shadow.history_missing
+
+
+def test_a_series_older_than_its_local_prices_lacks_history_rather_than_starts_later():
+    """D-106: a fund listed in 2009 whose prices here begin on 13.01 misses its older quotes; one listed on that day
+    simply starts then; a week of weekends and holidays before the first quote is no gap."""
+    days = pd.date_range("2025-01-01", "2025-01-30", freq="D")
+    price = pd.Series([np.nan] * 12 + [20.0] * 18, index=days)
+    values, money = frame({"A": 1000.0}, days), flows()
+    gap = S.priced_shadow(price, values, money, {}, days[0], listed=date(2009, 9, 25))
+    assert gap.history_missing and gap.note == "od 13.01.2025, brak starszych notowań w danych"
+    later = S.priced_shadow(price, values, money, {}, days[0], listed=date(2025, 1, 13))
+    assert not later.history_missing and later.note == "od 13.01.2025, pierwszego notowania"
+    week = pd.Series([np.nan] * 7 + [20.0] * 23, index=days)
+    assert not S.priced_shadow(week, values, money, {}, days[0], listed=date(2009, 9, 25)).history_missing
+
+
+def test_sock_is_the_start_value_plus_the_net_flows():
+    shadow = S.sock(frame({"A": 1000.0, "B": 200.0}), flows(("2025-01-03", "A", 500.0), ("2025-01-05", "B", -2000.0)),
+                    DAYS[0])
+    assert shadow.value.tolist() == [1200, 1200, 1700, 1700, -300, -300, -300, -300, -300, -300]
+    assert shadow.max_debt == 300
+
+
+def test_a_shadow_in_dollars_reports_the_currency_part():
+    """10 units of a 100 USD asset; on one day the dollar goes from 4.00 to 4.20 and the asset to 110: 620 zł more,
+    of which 10 x 110 x 0.20 = 220 zł came from the rate (D-099)."""
+    usd = pd.Series([4.0] * 5 + [4.2] * 5, index=DAYS)
+    local = pd.Series([100.0] * 5 + [110.0] * 5, index=DAYS)
+    shadow = S.priced_shadow(local * usd, frame({"A": 4000.0}), NO_FLOWS, {}, DAYS[0], fx=usd)
+    assert shadow.value.iloc[-1] == pytest.approx(10 * 110 * 4.2)
+    assert shadow.fx_daily.sum() == pytest.approx(10 * 110 * 0.2)  # the move of the day valued at the new price
+
+
+# ------------------------------------------------------------------------------------ taxes
+
+
+def test_after_tax_nets_gains_and_losses_across_regular_accounts_and_spares_ike():
+    """10 -> 30 -> 15 zł. A's 100 units bought at 10 gain 500; B's 20 units bought at 30 lose 300: 19 % of the net
+    200. IKE's gain pays nothing (D-100)."""
+    price = pd.Series([10.0] * 3 + [30.0] * 3 + [15.0] * 4, index=DAYS)
+    values = frame({"A": 1000.0, "IKE": 5000.0})
+    shadow = S.priced_shadow(price, values, flows(("2025-01-04", "B", 600.0)), {"IKE": "IKE"}, DAYS[0],
+                             taxes=S.AFTER_TAX)
+    assert shadow.value.iloc[-1] == pytest.approx(1500 + 300 + 7500)
+    assert shadow.tax == pytest.approx(0.19 * 200)
+    real = S.priced_shadow(price, values, flows(("2025-01-04", "B", 600.0)), {"IKE": "IKE"}, DAYS[0])
+    assert real.tax == 0 and real.end_value == pytest.approx(9300)
+
+
+def test_a_sale_takes_the_oldest_units_first():
+    """100 units at 10, 100 at 20; selling 100 at 20 leaves the ones bought at 20: no gain at 20."""
+    price = pd.Series([10.0] * 5 + [20.0] * 5, index=DAYS)
+    moves = flows(("2025-01-06", "A", 2000.0), ("2025-01-08", "A", -2000.0))
+    shadow = S.priced_shadow(price, frame({"A": 1000.0}), moves, {}, DAYS[0], taxes=S.AFTER_TAX)
+    assert shadow.value.iloc[-1] == pytest.approx(2000) and shadow.tax == pytest.approx(0)
+
+
+def test_ikze_worth_50000_pays_out_45000():
+    price = pd.Series(10.0, index=DAYS)
+    shadow = S.priced_shadow(price, frame({"Z": 50000.0}), NO_FLOWS, {"Z": "IKZE"}, DAYS[0], taxes=S.AFTER_TAX)
+    assert shadow.end_value == pytest.approx(45000)
+
+
+def test_gold_is_free_of_tax_6_months_after_the_end_of_the_month_of_purchase():
+    assert not T.gold_tax_free(pd.Timestamp("2025-01-15"), pd.Timestamp("2025-07-31"))
+    assert T.gold_tax_free(pd.Timestamp("2025-01-15"), pd.Timestamp("2025-08-01"))
+    days = pd.date_range("2025-01-15", "2025-07-31", freq="D")
+    price = pd.Series(np.linspace(300, 400, len(days)), index=days)
+    young = S.priced_shadow(price, frame({"A": 3000.0}, days), NO_FLOWS, {}, days[0], taxes=S.AFTER_TAX, gold=True)
+    assert young.tax == pytest.approx(T.SCALE_RATE * 1000)  # 10 g from 300 to 400 zł
+    days = pd.date_range("2025-01-15", "2025-08-01", freq="D")
+    price = pd.Series(np.linspace(300, 400, len(days)), index=days)
+    old = S.priced_shadow(price, frame({"A": 3000.0}, days), NO_FLOWS, {}, days[0], taxes=S.AFTER_TAX, gold=True)
+    assert old.tax == 0
+
+
+def test_a_usd_lot_is_taxed_at_the_d_minus_1_rates_with_the_commission_in_the_cost():
+    """Bought Monday 10.03 for 100 USD + 1 USD commission at Friday's 4.00; sold Monday 02.06 for 150 USD at Friday's
+    3.80: cost 404, revenue 570, gain 166 zł."""
+    calendar = pd.date_range("2025-03-01", "2025-06-30", freq="D")
+    fx = pd.DataFrame({"USD": 4.0}, index=calendar)
+    fx.loc["2025-03-10":, "USD"] = 4.5  # the trade day's own rate is not used
+    fx.loc["2025-05-30":, "USD"] = 3.8
+    fx.loc["2025-06-02":, "USD"] = 3.0
+    lots = pd.DataFrame([{
+        "account_id": "A", "symbol": "X.US", "name": "X", "open_date": pd.Timestamp("2025-03-10"),
+        "close_date": pd.Timestamp("2025-06-02"), "volume": 1.0, "volume_adj": 1.0, "open_price": 100.0,
+        "close_price": 150.0, "purchase_value": 100.0, "sale_value": 150.0, "commission": -1.0, "cost_pln": 450.0,
+        "account_currency": "USD",
+    }])
+    daily = pd.DataFrame(columns=["date", "account_id", "kind", "symbol", "price", "currency"])
+    gains = T.lot_gains(lots, daily, fx, {}, pd.Timestamp("2025-06-30"))
+    row = gains.iloc[0]
+    assert row["cost_pln"] == pytest.approx(404) and row["revenue_pln"] == pytest.approx(570)
+    assert row["gain_pln"] == pytest.approx(166) and row["realised"]
+    years = T.realised_by_year(gains)
+    assert years.to_dict("records") == [{"year": 2025, "gain_pln": pytest.approx(166),
+                                         "tax_pln": pytest.approx(0.19 * 166)}]
+
+
+def test_pit38_nets_a_gain_and_a_loss_of_one_year():
+    gains = pd.DataFrame({
+        "close_date": pd.to_datetime(["2025-02-01", "2025-09-01", "2026-01-05"]),
+        "gain_pln": [1000.0, -1500.0, 300.0], "realised": True, "wrapper": [None, None, "IKE"],
+    })
+    years = T.realised_by_year(gains)
+    assert years["year"].tolist() == [2025] and years["tax_pln"].tolist() == [0.0]  # a net loss pays nothing
+
+
+def test_a_period_that_cuts_a_tax_year_takes_its_share_of_that_year_s_tax():
+    """2025 nets to +1000 (tax 190); a period from 01.06 holds +1500 of it: all of the year's tax, not 0.19 × 1500.
+    A December gain in a year that ended at a loss pays nothing."""
+    gains = pd.DataFrame({
+        "close_date": pd.to_datetime(["2025-02-01", "2025-07-01", "2025-10-01", "2026-01-10", "2026-12-10"]),
+        "gain_pln": [-500.0, 1500.0, 0.0, -800.0, 300.0], "realised": True, "wrapper": None,
+    })
+    part = T.realised_by_year(gains, start=pd.Timestamp("2025-06-01"))
+    assert part["tax_pln"].tolist() == [pytest.approx(190.0), 0.0]
+    half = pd.DataFrame({"close_date": pd.to_datetime(["2025-03-01", "2025-11-01"]), "gain_pln": [600.0, 400.0],
+                         "realised": True, "wrapper": None})
+    assert T.realised_by_year(half, start=pd.Timestamp("2025-06-01"))["tax_pln"].tolist() == [pytest.approx(76.0)]
+
+
+# ------------------------------------------------------------------------------------ bonds
+
+
+@pytest.fixture(scope="module")
+def shipped():
+    table = files.load_series(config_dir=Path("does-not-exist"))
+    series = {
+        code: B.SeriesParams(code, e["type"], e["first_rate"], e["margin"], e["early_fee"], e["maturity_interest"])
+        for code, e in table.series.items()
+    }
+    official = {key: rate for key, (rate, _) in table.rates.items()}
+    reference = tuple(sorted((date.fromisoformat(day), rate) for day, rate in table.reference))
+    return series, B.MarketData(official=official, reference=reference)
+
+
+def test_series_on_sale_in_a_month():
+    assert S.series_code("EDO", date(2026, 7, 15)) == "EDO0736"
+    assert S.series_code("OTS", date(2019, 1, 1)) == "OTS0419"
+    assert S.sale_month("EDO0129") == date(2019, 1, 1)
+
+
+def test_one_bond_deposit_follows_the_official_interest_table(shipped):
+    """EDO0129 bought 01.01.2019 (D-099): 100 zł is one bond, worth 166,84 on 02.01.2026 by the PKO table."""
+    params, data = shipped
+    days = pd.date_range("2019-01-01", "2026-01-02", freq="D")
+    shadow = S.bond_shadow("EDO", params, data, frame({"A": 100.0}, days), NO_FLOWS, {}, days[0])
+    assert shadow.value.iloc[-1] == pytest.approx(166.84, abs=0.01)
+    assert shadow.value.iloc[0] == 100
+
+
+def test_a_withdrawal_redeems_bonds_early_with_the_fee_and_the_tax(shipped):
+    params, data = shipped
+    days = pd.date_range("2019-01-01", "2021-06-30", freq="D")
+    purchase, day = date(2019, 1, 1), date(2021, 6, 30)
+    periods = B.schedule(params["EDO0129"], purchase, data, until=day)
+    early = float(B.early_redemption(params["EDO0129"], periods, day))
+    net = early - 0.19 * (early - 100)
+    # Withdraw what 10 bonds pay out on the last day: nothing is left and nothing is owed.
+    shadow = S.bond_shadow("EDO", params, data, frame({"A": 1000.0}, days), flows(("2021-06-30", "A", -10 * net)),
+                           {}, days[0])
+    assert shadow.value.iloc[-1] == pytest.approx(0, abs=1e-6) and shadow.max_debt == pytest.approx(0, abs=1e-6)
+    # On IKE the same withdrawal leaves the tax's worth of bonds in the account.
+    ike = S.bond_shadow("EDO", params, data, frame({"A": 1000.0}, days), flows(("2021-06-30", "A", -10 * net)),
+                        {"A": "IKE"}, days[0])
+    assert ike.value.iloc[-1] > 0
+
+
+def test_a_coupon_buys_the_current_series_at_once(shipped):
+    """COI bought 01.03.2024: on 01.03.2025 the first coupon, less 19 %, buys COI0329 at 100 zł; the old bond is back
+    at 100 zł, so the line is worth 100 + the net coupon that day."""
+    params, data = shipped
+    days = pd.date_range("2024-03-01", "2025-03-01", freq="D")
+    shadow = S.bond_shadow("COI", params, data, frame({"A": 100.0}, days), NO_FLOWS, {}, days[0])
+    first = params["COI0328"].first_rate
+    coupon = round(float(first), 2)  # 100 x rate % x 12/12
+    assert shadow.value.iloc[-1] == pytest.approx(100 + coupon * 0.81, abs=0.01)
+    after = S.bond_shadow("COI", params, data, frame({"A": 100.0}, days), NO_FLOWS, {}, days[0], taxes=S.AFTER_TAX)
+    assert after.tax >= 0
+
+
+def test_a_bond_line_before_the_first_series_starts_with_it(shipped):
+    params, data = shipped
+    days = pd.date_range("2018-06-01", "2019-03-01", freq="D")
+    values = frame({"A": 100.0}, days)
+    values.loc["2019-01-01", "A"] = 250.0
+    shadow = S.bond_shadow("EDO", params, data, values, NO_FLOWS, {}, days[0])
+    assert shadow.start == pd.Timestamp("2019-01-01") and shadow.value.iloc[0] == 250
+    assert shadow.note == "od 01.01.2019, pierwszej serii EDO w danych"

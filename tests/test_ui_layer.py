@@ -148,17 +148,32 @@ def test_table_renders_numeric_columns_that_are_all_empty():
     assert not at.exception
 
 
-def test_table_can_label_an_unknown_numeric_value():
+def test_table_can_label_an_unknown_numeric_value(monkeypatch):
+    """The labelled cells reach the browser as text, so Arrow takes the table as it is: no automatic fix-up, which
+    Streamlit logs with a traceback on every run."""
+    import streamlit.dataframe_util as util
     from streamlit.testing.v1 import AppTest
+
+    fixed = []
+    original = util.fix_arrow_incompatible_column_types
+    monkeypatch.setattr(util, "fix_arrow_incompatible_column_types",
+                        lambda df, *a, **k: fixed.append(list(df.columns)) or original(df, *a, **k))
 
     def page():
         import pandas as pd
         from ui.components import table
 
-        table(pd.DataFrame({"cost": [None, 123.0]}), numbers={"cost": 2}, missing_labels={"cost": "unknown"})
+        table(pd.DataFrame({"cost": [None, 123.0], "rate": [0.05, None], "gap": [-2.5, None]}), numbers={"cost": 2,
+              "gap": 0}, percents=["rate"], signed=["rate", "gap"],
+              missing_labels={"cost": "unknown", "rate": "okres krótszy niż rok", "gap": "–"})
 
     at = AppTest.from_function(page, default_timeout=30).run()
     assert not at.exception
+    assert not fixed
+    shown = at.dataframe[0].value
+    assert shown["cost"].tolist() == ["unknown", "123,00"]
+    assert shown["rate"].tolist() == ["+5,0%", "okres krótszy niż rok"]
+    assert shown["gap"].tolist() == ["\u22122", "–"]  # a typographic minus, as everywhere
 
 
 def test_detail_chart_opens_on_the_period_and_formats_the_hover():
@@ -434,3 +449,37 @@ def test_hourly_charts_hide_weekends_and_drop_their_points():
     assert line.customdata.tolist() == (result[hours.day_of_week < 5] / 100).tolist()
     daily = result_chart(pd.Series([0.0, 1.0, 2.0], index=pd.date_range("2026-12-10", periods=3)), mode="light")
     assert not daily.layout.xaxis.rangebreaks
+
+
+def test_answer_card_colours_the_answer_by_its_tone_and_escapes_it():
+    """D-098: the answer of a card in large type, green for a gain, red for a loss, plain otherwise."""
+    from ui.components import answer_html
+
+    for mode in ("light", "dark"):
+        tokens = TOKENS[mode]
+        assert f"color:{tokens.good}" in answer_html("+1 234 zł", "good", mode)
+        assert f"color:{tokens.bad}" in answer_html("−5 zł", "bad", mode)
+        plain = answer_html("październik 2027", "neutral", mode, sub="za 10 miesięcy")
+        assert f"color:{tokens.ink_primary}" in plain and "za 10 miesięcy" in plain
+    assert "&lt;b&gt;" in answer_html("<b>", "neutral", "light")
+
+
+def test_answer_cards_draw_a_question_an_answer_and_details():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        import streamlit as st
+        from ui.components import Answer, answer_cards
+
+        answer_cards([
+            Answer("Ile?", "+10 zł", "Tyle.", "Metoda.", tone="good", details=lambda: st.write("tabela")),
+            Answer("Kiedy?", "maj 2030", "Wtedy.", "Metoda."),
+            Answer("Co jeszcze?", "–", "Nic.", "Metoda."),
+            Answer("Czwarte?", "1", "Jedno.", "Metoda."),
+        ])
+
+    at = AppTest.from_function(page).run()
+    assert not at.exception
+    assert [m.value for m in at.markdown if m.value.startswith("**")] == ["**Ile?**", "**Kiedy?**", "**Co jeszcze?**",
+                                                                         "**Czwarte?**"]
+    assert len(at.expander) == 1 and at.caption[0].value == "Tyle."

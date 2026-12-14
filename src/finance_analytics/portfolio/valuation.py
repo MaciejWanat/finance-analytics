@@ -28,7 +28,7 @@ import pandas as pd
 
 from finance_analytics.portfolio import bonds as bond_math
 
-MODEL_VERSION = 9  # bump when Valuation's fields or rules change, so UI caches are not reused
+MODEL_VERSION = 10  # bump when Valuation's fields or rules change, so UI caches are not reused
 SPLIT_TOLERANCE = 0.25  # how close open price / adjusted close must be to the split ratio
 CASH_SYMBOL = "Gotówka"  # the symbol of cash rows, broker and bank alike
 INCOME_COLUMNS = ["date", "account_id", "symbol", "amount_pln"]
@@ -135,7 +135,8 @@ def load_inputs(db_path: Path) -> Inputs:
             """
             SELECT p.account_id, p.instrument_id, i.xtb_symbol AS symbol, i.name, i.asset_class,
                    i.yahoo_ticker AS ticker, p.volume, substr(p.open_time, 1, 10) AS open_date,
-                   substr(p.close_time, 1, 10) AS close_date, p.open_price, p.close_price, p.purchase_value
+                   substr(p.close_time, 1, 10) AS close_date, p.open_price, p.close_price, p.purchase_value,
+                   p.sale_value, p.commission, p.position_id
             FROM positions p JOIN instruments i ON i.id = p.instrument_id
             """
         )
@@ -155,6 +156,12 @@ def load_inputs(db_path: Path) -> Inputs:
         for column in columns:
             frame[column] = pd.to_datetime(frame[column])
     return Inputs(lots, ledger, accounts, prices, currencies, fx, splits, bonds, cash_snapshots)
+
+
+def load_bond_inputs(db_path: Path) -> BondInputs:
+    """Every known bond series with its rates and the CPI, for the bond scenario of "Co by było, gdyby…" (D-099)."""
+    with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as conn:
+        return _load_bonds(lambda sql: pd.read_sql_query(sql, conn))
 
 
 def _load_bonds(q) -> BondInputs:

@@ -276,17 +276,19 @@ def _sliced(db_path: str, version: tuple, today: date, live: tuple, model: int, 
 
 
 def load_valuation(
-    settings: Settings, *, stop_if_empty: bool = True, live_run: bool = False, part: Slice | None = None
+    settings: Settings, *, stop_if_empty: bool = True, live_run: bool = False, part: Slice | None = None,
+    live: bool = True,
 ) -> tuple[Valuation, datetime | None]:
     """The daily valuation (cached per data version), with live quotes in online mode (D-021).
 
     An empty valuation stops the page with a note, unless the page handles it (`stop_if_empty=False`).
     `live_run`: called from a live fragment's timer run (D-069), so no spinner flashes every few seconds.
     `part`: the valuation of that part of the portfolio only (the filter of Portfel, D-085, D-087); a filter that
-    keeps nothing stops the page with a note.
+    keeps nothing stops the page with a note. `live=False`: the daily valuation without live quotes, for a page that
+    is cached per data version ("Co by było, gdyby…", D-098).
     """
     live_prices, live_fx, live_at = {}, {}, None
-    if load_preferences(settings).online:
+    if live and load_preferences(settings).online:
         live_prices, live_fx, live_at = read_live(settings.db_path)
     live_key = (tuple(sorted(live_prices.items())), tuple(sorted(live_fx.items())))
     part = part or Slice()

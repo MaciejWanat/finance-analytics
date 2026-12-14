@@ -201,7 +201,8 @@ def update_market_command() -> None:
     report = update_market(settings, manual=True)
     click.echo(
         f"Prices: {sum(report.prices.fetched.values())} rows for {len(report.prices.fetched)} ticker(s); "
-        f"FX: {sum(report.fx.fetched.values())} rows for {len(report.fx.fetched)} currency(ies)."
+        f"FX: {sum(report.fx.fetched.values())} rows for {len(report.fx.fetched)} currency(ies); "
+        f"gold (NBP): {report.gold.fetched} rows."
     )
     if report.cpi.skipped:
         click.echo("CPI (GUS): already fetched today.")

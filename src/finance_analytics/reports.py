@@ -264,3 +264,32 @@ def cash_issues(db_path: Path) -> pd.DataFrame:
         WHERE f.kind = 'manual_cash' ORDER BY i.id
         """,
     )
+
+
+def tax_wrappers(db_path: Path) -> dict[str, str | None]:
+    """Account id -> IKE, IKZE or None (D-100)."""
+    df = _query(db_path, "SELECT id, tax_wrapper FROM accounts")
+    return {a: (w if isinstance(w, str) and w else None) for a, w in zip(df["id"], df["tax_wrapper"], strict=True)}
+
+
+def charges(db_path: Path) -> pd.DataFrame:
+    """Taxes and fees withheld by the broker (D-101): withholding tax on dividends, the tax on free-funds interest
+    and fees such as the SEC fee, in the account's currency (negative amounts)."""
+    df = _query(
+        db_path,
+        """
+        SELECT c.account_id, a.currency, substr(c.ts, 1, 10) AS date, c.type, c.broker_type, c.amount
+        FROM cash_ledger c JOIN accounts a ON a.id = c.account_id
+        WHERE c.type IN ('WHT', 'INTEREST_TAX', 'FEE')
+        """,
+    )
+    df["date"] = pd.to_datetime(df["date"])
+    return df
+
+
+def dividend_actions(db_path: Path) -> pd.DataFrame:
+    """Dividends per share from Yahoo (ticker, date, value in the price currency), for "Gdybym niczego nie
+    sprzedawał" (D-101). Empty before the first market update."""
+    df = _query(db_path, "SELECT ticker, date, value FROM corporate_actions WHERE kind = 'DIVIDEND'")
+    df["date"] = pd.to_datetime(df["date"])
+    return df

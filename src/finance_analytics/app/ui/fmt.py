@@ -73,7 +73,7 @@ def plural(count: int, one: str, few: str, many: str) -> str:
         word = few
     else:
         word = many
-    return f"{count}{NBSP}{word}"
+    return f"{fmt_number(count)}{NBSP}{word}"  # 1 064 dni
 
 
 WEEKDAYS = ("pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz.")

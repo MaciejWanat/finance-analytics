@@ -312,6 +312,47 @@ def kpi_row(kpis: Sequence[Kpi], columns: int | None = None) -> None:
                     _open_detail(kpi, kpi.series_today() if kpi.series_today else None)
 
 
+@dataclass(frozen=True)
+class Answer:
+    """One answer card of "Co by było, gdyby…" (D-098): a question, its answer in large type and one sentence."""
+
+    question: str  # sentence case, ends with "?"
+    answer: str  # already formatted, e.g. fmt_money(...)
+    sentence: str  # one sentence of explanation
+    method: str  # how it is computed, in the "?" next to the question (ui/glossary.py)
+    tone: Literal["good", "bad", "neutral"] = "neutral"  # the answer's colour: a gain, a loss, or plain
+    sub: str | None = None  # a second, smaller figure under the answer, e.g. the worst next to the best
+    details: Callable[[], None] | None = None  # drawn in a full-width expander under the row (a table, a list)
+    details_label: str = "Szczegóły"  # names its card, as it sits under the whole row
+
+
+def answer_html(answer: str, tone: str, mode: str, sub: str | None = None) -> str:
+    """The answer in large type, green for a gain and red for a loss, with an optional smaller line under it."""
+    tokens = TOKENS[mode]
+    color = {"good": tokens.good, "bad": tokens.bad}.get(tone, tokens.ink_primary)
+    under = (f'<div style="font-size:0.875rem;color:{tokens.ink_secondary};font-variant-numeric:tabular-nums">'
+             f"{html.escape(sub)}</div>") if sub else ""
+    return (f'<div style="font-size:1.6rem;font-weight:600;line-height:1.3;color:{color};'
+            f'font-variant-numeric:tabular-nums">{html.escape(answer)}</div>{under}')
+
+
+def answer_cards(cards: Sequence[Answer], columns: int = 3) -> None:
+    """A grid of answer cards (D-098): rows of `columns` bordered cards of equal height. A shorter last row keeps the
+    card width of the others. The details of a row's cards follow the row in full-width expanders, in card order:
+    a table in a third of the page would be too narrow to read."""
+    for first in range(0, len(cards), columns):
+        row = cards[first: first + columns]
+        for column, card in zip(st.columns(columns)[: len(row)], row, strict=True):
+            with column.container(border=True, height="stretch", gap="small"):
+                st.markdown(f"**{card.question}**", help=card.method)
+                st.html(answer_html(card.answer, card.tone, current_mode(), card.sub))
+                st.caption(card.sentence)
+        for card in row:
+            if card.details is not None:
+                with st.expander(card.details_label):
+                    card.details()
+
+
 RUN_END_KEY = "fa_run_end"  # the marker drawn last in every full run (main.py); the pill CSS keys on it
 DIALOG_OPEN = "dialog_open"  # main.py does not rerun the whole app while a dialog is open (it would close it)
 DIALOG_KPI = "dialog_kpi"  # the label of the tile whose dialog is open
@@ -406,21 +447,26 @@ def table(
     percents = [labels.get(col, col) for col in percents]
     trends = [labels.get(col, col) for col in trends]
     missing_labels = {labels.get(col, col): text for col, text in (missing_labels or {}).items()}
+    # One format() call: each call with a dict resets every column it does not name.
+    formatters: dict[str, object] = {
+        col: (lambda v, d=d: v if isinstance(v, str) else fmt_number(v, d)) for col, d in numbers.items()
+    }
+    formatters |= {col: (lambda v: v if isinstance(v, str) else v.strftime("%Y-%m-%d %H:%M")) for col in datetimes}
+    formatters |= {col: (lambda v, sg=col in signed: v if isinstance(v, str) else fmt_pct(v, 1, signed=sg))
+                   for col in percents}
+    formatters |= {col: (lambda v: str(v)) for col in df.columns if col not in formatters and col not in trends}
+    source = df.copy()  # the values as given: the sign colours come from them
+    # Streamlit paints an empty cell as a grey "None" whatever the Styler shows, so a labelled column with gaps
+    # becomes text, formatted here. Mixing the label into the numbers instead makes Arrow refuse the column and
+    # Streamlit log a traceback on every run while it converts it.
     for column, text in missing_labels.items():
-        if column in df:
-            df[column] = df[column].astype(object).where(df[column].notna(), text)
+        if column in df and df[column].isna().any():
+            df[column] = [text if pd.isna(v) else formatters[column](v) for v in df[column]]
     # Streamlit paints empty text cells as a grey "None"; show a dash instead. Numeric columns
     # keep their gaps (na_rep below): a column of only None is object-typed but is not text.
     formatted = {*numbers, *datetimes, *percents, *trends}
     text_columns = [col for col in df.select_dtypes(include=["object", "string"]).columns if col not in formatted]
     df[text_columns] = df[text_columns].astype(object).where(df[text_columns].notna(), "–")
-    # One format() call: each call with a dict resets every column it does not name.
-    formatters: dict[str, object] = {
-        col: (lambda v, d=d: v if isinstance(v, str) else fmt_number(v, d)) for col, d in numbers.items()
-    }
-    formatters |= {col: (lambda v: v.strftime("%Y-%m-%d %H:%M")) for col in datetimes}
-    formatters |= {col: (lambda v, sg=col in signed: fmt_pct(v, 1, signed=sg)) for col in percents}
-    formatters |= {col: (lambda v: str(v)) for col in df.columns if col not in formatters and col not in trends}
     styler = df.style.format(formatters, na_rep="–")
 
     def sign_color(value: object) -> str:
@@ -429,7 +475,7 @@ def table(
         return ""
 
     if signed:
-        styler = styler.map(sign_color, subset=list(signed))
+        styler = styler.apply(lambda column: [sign_color(v) for v in source[column.name]], subset=list(signed))
     if marks is not None:
         styler = styler.apply(lambda column: [f"color: {color}" for color in marks], subset=[MARK_COLUMN])
     # Header tooltips: a help-only Column keeps the Styler's formatted values.

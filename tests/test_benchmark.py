@@ -130,15 +130,17 @@ def test_index_in_pln_carries_closes_and_rates_but_not_past_the_last_close():
     assert level.iloc[1:4].tolist() == [40.0, 35.0, 42.0]
 
 
-def test_benchmark_is_fetched_from_the_portfolio_first_day():
+def test_benchmark_and_the_what_if_series_are_fetched_from_the_portfolio_first_day():
     conn = sqlite3.connect(":memory:")
     migrate(conn)
     assert with_benchmark(conn, {}) == {}  # no portfolio, nothing to compare
     conn.execute("INSERT INTO accounts (id, alias, institution, kind, currency) "
                  "VALUES ('bank', 'Konto', 'bank', 'bank', 'PLN')")
     conn.execute("INSERT INTO cash_snapshots (account_id, date, balance, row_no) VALUES ('bank', '2025-03-01', 1, 1)")
-    needed = with_benchmark(conn, {"AAPL": date(2025, 5, 1)})
-    assert needed == {"AAPL": date(2025, 5, 1), BENCHMARK_TICKER: date(2025, 3, 1)}
+    needed = with_benchmark(conn, {"AAPL": date(2025, 5, 1), "IWDA.L": date(2025, 6, 1)})
+    # The S&P 500 (D-080), MSCI World and WIG20TR (D-104) from the first day, even when one is also held later.
+    assert needed == {"AAPL": date(2025, 5, 1), BENCHMARK_TICKER: date(2025, 3, 1), "IWDA.L": date(2025, 3, 1),
+                      "ETFBW20TR.WA": date(2025, 3, 1)}
 
 
 def test_shadow_growth_is_its_return_without_deposits():

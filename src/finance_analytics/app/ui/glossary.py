@@ -494,4 +494,105 @@ G: dict[str, str] = {
         "Wartość na koniec okresu minus wartość na początku i minus wpłaty do tej części (zakupy), plus wypłaty z "
         "niej (sprzedaże, dywidendy). Czyli ile ta część zarobiła w złotych."
     ),
+    # --- "Co by było, gdyby…" (R-018, D-098 to D-101, D-104) ---------------------------------------------------
+    "whatif_scope": (
+        "Wszystkie odpowiedzi na tej stronie dotyczą Twoich inwestycji: rachunków XTB z ich gotówką i obligacji, bez "
+        "kont bankowych. Zmiana salda w banku to dla aplikacji wpłata albo wypłata, więc nie da się z niej policzyć "
+        "zysku."
+    ),
+    "whatif_periods": (
+        "1M: ostatni miesiąc. 3M: trzy miesiące. YTD: od początku roku. 1R: ostatni rok. 3L: trzy lata. Maks.: od "
+        "pierwszej wpłaty. W krótszym okresie każda alternatywa zaczyna od wartości Twoich inwestycji z pierwszego "
+        "dnia okresu, a okres wybiera też sprzedaże i zakupy w sekcji „Moje decyzje”."
+    ),
+    "whatif_taxes": (
+        "Rzeczywistość: tak jak wycenia cała aplikacja, czyli po podatku pobranym u źródła (odsetki, dywidendy, "
+        "obligacje), bez podatku od zysków. Na rękę: ile zostałoby po sprzedaży wszystkiego dziś: 19% od zysku "
+        "zwykłych rachunków (zyski i straty razem, jak w jednym PIT-38), IKE bez podatku, IKZE 10% od całości, "
+        "obligacje z opłatą i podatkiem za wcześniejszy wykup, złoto bez podatku po pół roku od końca miesiąca "
+        "zakupu. Dotyczy sekcji „Gdybym zrobił inaczej” i karty IKE/IKZE. To szacunek, nie porada podatkowa."
+    ),
+    "whatif_shadow": (
+        "Każda linia to te same pieniądze w innej inwestycji: pierwszego dnia okresu ma tyle, ile były warte Twoje "
+        "inwestycje, każda wpłata kupuje ją tego samego dnia, każda wypłata sprzedaje. Wszystko w złotych po kursie "
+        "średnim NBP, ze zmianą kursu walut. Liczone osobno dla każdego rachunku, więc pieniądze wpłacone na IKE są "
+        "na IKE także w alternatywie. Gdy wypłata jest większa niż wartość alternatywy, brakująca kwota jest długiem "
+        "bez odsetek, spłacanym z kolejnych wpłat."
+    ),
+    "whatif_lines": (
+        "S&P 500: indeks z dywidendami (^SP500TR). MSCI World: fundusz iShares Core MSCI World (IWDA, "
+        "akumulujący). WIG20TR: certyfikaty Beta ETF WIG20TR, od 7.01.2019. Złoto: cena 1 g złota z NBP, od "
+        "2.01.2013. Obligacje skarbowe: seria wybranego typu z miesiąca każdej wpłaty. Skarpeta: pieniądze bez "
+        "oprocentowania. S&P 500 to indeks bez kosztów, a fundusze są po swoich kosztach, więc ma drobną przewagę."
+    ),
+    "whatif_unit": (
+        "Wynik: wartość minus wartość z początku okresu i minus wpłaty netto. Wpłaty są dla każdej linii te same, "
+        "więc Skarpeta to linia zera (z „Po inflacji” pod zerem: tyle zjadła inflacja). Wartość: ile byłoby warte."
+    ),
+    "whatif_bond_type": (
+        "Typ obligacji dla linii „Obligacje skarbowe”: każda wpłata kupuje serię tego typu z miesiąca wpłaty "
+        "(w ułamkach obligacji), odsetki i wykupy od razu kupują bieżącą serię, a wypłata wykupuje najstarsze "
+        "obligacje przed terminem, z opłatą i podatkiem."
+    ),
+    "whatif_end_value": "Wartość na koniec okresu; z „Na rękę” po podatku od sprzedaży wszystkiego dziś.",
+    "whatif_tax": (
+        "Podatek, gdyby sprzedać dziś wszystko w tej linii: 19% od zysku zwykłych rachunków (zyski i straty razem), "
+        "10% od całego IKZE, przy obligacjach opłata i podatek za wcześniejszy wykup. Już odjęty od wartości na koniec."
+    ),
+    "whatif_result": "Wartość na koniec minus wartość z początku okresu i minus wpłaty netto w okresie.",
+    "whatif_gap": "O ile więcej (plus) albo mniej (minus) niż Twój portfel miałbyś dziś w tej inwestycji.",
+    "whatif_xirr": (
+        "Roczna stopa zwrotu z uwzględnieniem dat i kwot wpłat i wypłat (XIRR), w wybranym okresie. Pokazywana dla "
+        "okresów od roku."
+    ),
+    "whatif_fx": (
+        "Ile z wyniku dał sam kurs walut: co dzień to, co było w obcej walucie, razy zmiana kursu NBP. Dla linii w "
+        "złotych pusto."
+    ),
+    "whatif_unsold": (
+        "Każda sprzedaż z okresu (także częściowa, bez technicznego zamknięcia przy splicie): ile byłyby dziś warte "
+        "sprzedane akcje po dzisiejszej cenie i kursie NBP, plus dywidendy, które by przyniosły (z Yahoo, po "
+        "podatku pobieranym od tej spółki). Porównane z pieniędzmi ze sprzedaży, które od dnia sprzedaży zarabiały "
+        "tyle co Twoje inwestycje (TWR), więc sprzedaż nie jest winna temu, że rósł cały rynek."
+    ),
+    "whatif_purchases": (
+        "Jeden zakup to jedna pozycja XTB kupiona w okresie (zlecenie zrealizowane w częściach to jeden zakup). Wynik "
+        "do dziś albo do sprzedaży: wartość albo pieniądze ze sprzedaży minus koszt, w złotych z kursem walut. Bez "
+        "dywidend, których nie da się pewnie przypisać do jednego zakupu."
+    ),
+    "whatif_timing": (
+        "Te same inwestycje i te same dzienne stopy zwrotu (TWR), ale wpłaty z okresu rozłożone na równe kwoty "
+        "pierwszego dnia każdego miesiąca. Wypłaty zostają w swoich dniach. Plus: Twoje terminy wpłat dały więcej niż "
+        "równe raty."
+    ),
+    "whatif_costs": (
+        "To, co pobrano i jest w danych: podatek od dywidend pobrany za granicą, podatek od odsetek od wolnych "
+        "środków XTB, podatek od odsetek z obligacji, opłaty (np. SEC fee) i prowizje, w złotych po kursie NBP z dnia "
+        "przed operacją. Do tego szacunek PIT-38 od sprzedaży w każdym roku (19% od zysku netto zwykłych rachunków). "
+        "Nie liczy dopłaty podatku od dywidend w Polsce ani kosztu przewalutowania."
+    ),
+    "whatif_wrappers": (
+        "Podatek, którego nie zapłaciłeś, bo pieniądze były na IKE lub IKZE: 19% od zysku ze sprzedaży w każdym roku "
+        "i dopłata podatku od dywidend (19% minus podatek pobrany za granicą). Z „Na rękę” także 19% od zysku, który "
+        "wciąż masz, minus 10% podatku od całego IKZE przy wypłacie. Bez ulgi w PIT za wpłaty na IKZE."
+    ),
+    "whatif_average": "Wynik inwestycji w okresie podzielony przez liczbę dni kalendarzowych i miesięcy okresu.",
+    "whatif_first_1000": (
+        "1000 zł razy (1 + TWR okresu): tyle byłoby dziś warte 1000 zł wpłacone pierwszego dnia okresu i niczego "
+        "nie wypłacane, przy stopie zwrotu Twoich inwestycji."
+    ),
+    "whatif_extremes": (
+        "Dzień: wynik w złotych (zmiana wartości bez wpłat i wypłat) i jego TWR. Miesiąc: TWR z kalendarza zwrotów. "
+        "Seria: najdłuższy ciąg dni handlowych z dodatnim wynikiem."
+    ),
+    "whatif_inflation": (
+        "Wynik nominalny minus wynik realny, czyli w dzisiejszych złotych: o tyle mniej są dziś warte pieniądze, "
+        "które wpłacałeś, niż w dniu wpłaty. Niezależnie od przełącznika „Po inflacji”."
+    ),
+    "whatif_goal": (
+        "Rachunek na założeniach, nie prognoza ani porada: co miesiąc wartość rośnie o roczną stopę (procent "
+        "składany co miesiąc) i dochodzi wpłata. Domyślnie cel to następne pełne 100 000 zł, wpłata to średnia "
+        "wpłata netto z ostatnich 12 miesięcy, a stopa to „Rocznie od początku” Twoich inwestycji (z „Po inflacji” "
+        "realna). Cel i założenia zmienisz pod kartą; zapisują się lokalnie w ustawieniach."
+    ),
 }

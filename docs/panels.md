@@ -128,6 +128,24 @@ Profiled times are about 1.5–2× the real ones.
   the S&P 500 line; 1D: `load_intraday` once for the whole portfolio, then the 5-minute values grouped per series.
 - **Sent to the browser:** the whole page on each run: period control, series picker, one line chart, one table.
 
+## Co by było, gdyby… (`views/what_if.py`)
+
+- **Refresh:** full run on load and on any change of Okres, Podatki, Po inflacji, Pokaż, Typ obligacji or the goal
+  fields. Not live: not in `main.LIVE_PAGES` and no fragments; the sidebar reruns it only when the daily market update
+  brought data (D-098).
+- **Inputs:** `load_valuation(live=False)` (the daily valuation without live quotes) narrowed to the investments
+  (`slicing.without_accounts`, D-102); `reports.bank_accounts`, `tax_wrappers`, `charges`, `dividend_actions`,
+  `cpi_monthly`; `valuation.load_bond_inputs` (bond lots, series and rates); `dividends.load_events`;
+  `config/settings.yaml` (the goal).
+- **Computed once per data version:** keyed by (database, data version, today, `MODEL_VERSION`) with `st.cache_data`:
+  section A per period, bond type and tax mode (`scenarios.lines`: seven shadows, under 0.1 s on the demo for Maks.);
+  sections B and C per period (`insights.unsold`, `purchases`, `timing`, `costs`, `tax.lot_gains`, the dividends paid).
+- **Computed on every redraw:** the CPI factor, the curves of the chart (`Wynik` or `Wartość`), the ranking table
+  with XIRR (`period_xirr`, two points and the flows), the cards' sentences, "Po inflacji" scaling of the costs and
+  purchases, section D (daily results, the longest run, monthly TWR, the real profit, the goal projection).
+- **Sent to the browser:** the whole page on each run: one line chart of up to seven lines (one point per day), one
+  table of seven rows, 10 answer cards and their expanders (the sales table, at most 10 purchases, the costs by year).
+
 ## Dywidendy (`views/dividends.py`)
 
 - **Refresh:** full run on load and on filter changes; like Zwroty, at most once a minute in online mode when

@@ -540,10 +540,10 @@ def _write(conn, settings: Settings, accounts, parsed, result: SyncResult) -> No
             purchase = _rest_cost(positions, buy_for, (account_id, position_id.removesuffix("/rest")), p)
         conn.execute(
             "INSERT INTO positions (account_id, position_id, instrument_id, side, volume, open_time, open_price, "
-            "close_time, close_price, purchase_value, sale_value, source_file_id) "
-            "VALUES (?, ?, ?, 'BUY', ?, ?, ?, ?, ?, ?, ?, ?)",
+            "close_time, close_price, purchase_value, sale_value, commission, source_file_id) "
+            "VALUES (?, ?, ?, 'BUY', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (account_id, position_id, instrument_ids[p.symbol], p.volume, _iso(p.open_time), p.open_price,
-             _iso(p.close_time), p.close_price, purchase, sale, file_id),
+             _iso(p.close_time), p.close_price, purchase, sale, p.commission, file_id),
         )
         if p.close_time is None and purchase is None:
             issue(

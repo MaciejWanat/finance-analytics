@@ -1081,7 +1081,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** one more Yahoo request per ticker every 6 hours online; still only tickers (R-009). 3M and longer stay daily. Porównanie keeps daily points in 1T and 1M.
 
 ### D-098 "Co by było, gdyby…" page: answers to questions in four sections (R-018)
-- **Date:** 2026-12-14 · **Status:** Accepted; the data sources of D-099 still to be checked (Q-009)
+- **Date:** 2026-12-14 · **Status:** Accepted; the data sources of D-099 settled by D-104; built as described in D-105
 - **Context:** the user wants a page that answers interesting questions about the portfolio, e.g. how much they would have gained or lost by investing only in the S&P 500, only in treasury bonds, or only in deposits and savings accounts. Agreed in an interview (`/grill-me`). All four groups of questions are built in one step, at the user's choice.
 - **Decision:**
   - **Where:** a new page "Co by było, gdyby…" in the Analiza group, after Porównanie.
@@ -1215,6 +1215,40 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - **"Lokaty" later:** NBP publishes the MIR statistics (xlsx from 01.2005) only on nbp.pl, which gives automated clients an empty page or an access error (curl, the in-app browser and a fetch from another network); api.nbp.pl does not carry them. The page is built without the line. It returns when the user downloads the file by hand and its layout is checked. The NBP reference rate less a margin was not taken: an assumed margin, not a market average.
   - Section A has seven lines: Twój portfel, S&P 500, MSCI World, WIG20TR, Złoto, Obligacje skarbowe, Skarpeta.
 - **Consequences:** `^SP500TR` is a gross index, while `IWDA.L` and `ETFBW20TR.WA` are funds after their costs, so the S&P 500 line is favoured by a few tenths of a percent a year; each line's tooltip names its series. In "Na rękę" MSCI World and WIG20TR are taxed like any ETF (D-100).
+
+### D-105 "Co by było, gdyby…" as built: the details D-098 to D-104 left open
+- **Date:** 2026-12-14 · **Status:** Accepted (implements R-018 with D-098 to D-104)
+- **Context:** building the page raised questions the interview did not settle. Decided while implementing; each is an estimate the page explains in its tooltips.
+- **Decision:**
+  - **Data:**
+    - The page works on the daily valuation without live quotes (`load_valuation(live=False)`), cached per data version; nothing on it moves with live prices.
+    - Commissions: the parser reads `Commission` (closed positions) and `Open Commission` (open positions) into `positions.commission` (migration 0011, `PARSER_VERSION` 19, `MODEL_VERSION` 10). Stored as a positive amount (`abs`), as the sign in the export is unconfirmed; an empty cell stays NULL (unknown).
+    - Gold is stored as the price series `XAU.NBP` in `prices` (PLN per gram), fetched by `market/nbp.py` (`update_gold`, its own `fetch_log` source) from the portfolio's first day; MSCI World and WIG20TR are fetched with the S&P 500.
+  - **Section A:**
+    - A line whose series starts after the period's start begins on its first quote with the investments' value that day; its "Wynik" uses the same start value and flows as every other line, so it leaves the portfolio's curve there. The ranking notes "od dd.mm.yyyy" and a caption says why.
+    - A shadow's cost for tax is the złoty put in, not a D-1 conversion: it bought the alternative with złoty.
+    - The bond line buys the series of the deposit's month. After the last series in the shipped data it buys that last series; before the first, the line starts with it.
+    - "Na rękę": the chart stays before tax; the table's end values are after selling everything today, with the tax in its own column. Sales made during the period to pay withdrawals are not taxed in the shadows (an estimate of what is left today, not a replay of past tax returns).
+    - Gold sold within 6 months of the end of its purchase month is taxed at 12 %, the first rate of the scale, as an estimate (the scale depends on the user's other income).
+    - XIRR is shown only for periods of at least a year ("okres krótszy niż rok"). The currency part is shown for the portfolio (`attribution.fx_pnl`) and the two dollar lines; for the lines in złoty it is empty.
+  - **Sections B to D:**
+    - A sale is any closed position in the period except the technical close of a split (close price equals open price and the sale value equals the purchase value or is missing). Its shares' dividends since the sale come from Yahoo, after the withholding rate the user's own dividends from that company carried.
+    - One purchase is one XTB position (the part before "/" in the position ID), so an order filled in parts and a partly sold position count once.
+    - PIT-38 estimate: netted over the whole tax year on the regular accounts; a period that cuts a year in two takes that year's tax in proportion to its own gain (none for a loss, at most the whole year's tax).
+    - With "Po inflacji", costs and purchase costs are each moved to today's złoty from their own day.
+    - "Kiedy dojdę do X zł?": `goal_target`, `goal_monthly` and `goal_rate` in `config/settings.yaml`; empty means worked out from the data: the next full 100 000 zł, the average net deposit of the last 12 months, and the XIRR since the first deposit (real with "Po inflacji"). Monthly compounding; "nie w tym stuleciu" past 100 years.
+  - **Layout:** the details of the answer cards (tables, the goal fields) open in full-width expanders under each row of cards, named after their card; a table in a third of the page was too narrow to read.
+- **Testing:** hand-computed cases in `tests/test_scenarios.py` (debt and repayment, late start, the currency part, netting, FIFO, IKZE, gold, D-1 rates with the commission, bond coupons and early redemption, a tax year cut by the period) and `tests/test_insights.py`; the page renders every period and tax mode, its "Twój portfel" result equals the investments' result and the sock's is zero (below zero after inflation).
+- **Consequences:** the 12 % gold rate and the untaxed past sales make "Na rękę" an estimate, said so in its tooltip. A user whose IWDA, WIG20TR or gold series is missing sees "brak notowań" until the market data is updated.
+
+### D-106 A section A line that starts late because of missing quotes says so
+- **Date:** 2026-12-14 · **Status:** Accepted (amends D-099 and D-105)
+- **Context:** the MSCI World line can start long after the portfolio with the note "pierwszego notowania", though IWDA is listed since 2009. That happens when the local cache holds IWDA.L only from about its first purchase: the market update fetched a held ticker from its first trade, and the earlier history (D-104) comes only with the next update, which offline is on request (D-031). The demo showed it (prices from 28.10.2024, a week before its first IWDA purchase, while the portfolio starts in January 2024).
+- **Decision:**
+  - `scenarios.LISTED` holds each series' first day at its source: `^SP500TR` 04.01.1988, `IWDA.L` 25.09.2009, `ETFBW20TR.WA` 07.01.2019, NBP gold 02.01.2013.
+  - A line whose first local quote is more than 7 days after the later of the period's start and that day lacks older quotes (`Shadow.history_missing`). The ranking notes "od dd.mm.yyyy (brak starszych)" and a caption sends the user to "Dane rynkowe". A line that starts late because its series does starts with the note of D-099.
+  - The line still starts on its first local quote, as before.
+- **Testing:** a fund listed in 2009 whose prices begin twelve days into the period lacks history; the same prices with the listing on that day start later; a first quote within a week of the start is no gap.
 
 ---
 
