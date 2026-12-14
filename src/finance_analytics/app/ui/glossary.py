@@ -19,11 +19,11 @@ G: dict[str, str] = {
         "Pokazywany dla okresów od roku."
     ),
     "xirr_inception": (
-        "Ile średnio rocznie zarabia Twój portfel od pierwszej wpłaty do dziś, z uwzględnieniem dat i kwot wpłat i "
-        "wypłat (XIRR): oprocentowanie lokaty, która z tych samych wpłat dałaby Ci dziś tę samą kwotę. Łatwo "
-        "porównać z inflacją albo lokatą. Zawsze od początku, więc nie zależy od wybranego okresu; stopę samego "
-        "okresu znajdziesz na Zwrotach. Pod spodem ta sama stopa realnie (po inflacji) albo, z włączonym "
-        "„Po inflacji”, nominalnie."
+        "Ile średnio rocznie zarabiają Twoje inwestycje (rachunki XTB i obligacje, bez kont bankowych) od pierwszej "
+        "wpłaty do dziś, z uwzględnieniem dat i kwot wpłat i wypłat (XIRR): oprocentowanie lokaty, która z tych samych "
+        "wpłat dałaby Ci dziś tę samą kwotę. Łatwo porównać z inflacją albo lokatą. Zawsze od początku, więc nie zależy"
+        " od wybranego okresu; stopę samego okresu znajdziesz na Zwrotach. Pod spodem ta sama stopa realnie (po "
+        "inflacji) albo, z włączonym „Po inflacji”, nominalnie."
     ),
     "xirr_inception_none": "Na razie nie da się jej policzyć, np. przy historii krótszej niż dwa dni.",
     "drawdown": (
@@ -41,16 +41,17 @@ G: dict[str, str] = {
         "cash_balances.csv; wycena i wpłaty przeliczają się od nowa. Kwoty wpisuj z kropką (12345.67)."
     ),
     "fx_result": (
-        "Ile zarobiłeś (+) albo straciłeś (−) na samych kursach walut w wybranym okresie: akcje, ETF-y i gotówka "
-        "w USD, EUR i innych walutach. Każdego dnia wartość w walucie razy zmiana kursu NBP; od zakupu do dziś to "
-        "dokładnie różnica między dzisiejszym kursem a kursem z dnia zakupu. Po sprzedaży zostaje część zrealizowana. "
-        "Ruchy samych cen akcji tu nie wchodzą."
+        "Ile zarobiłeś (+) albo straciłeś (−) na samych kursach walut w wybranym okresie: akcje, ETF-y i gotówka w USD,"
+        " EUR i innych walutach na rachunkach inwestycyjnych, bez kont bankowych. Każdego dnia wartość w walucie razy "
+        "zmiana kursu NBP; od zakupu do dziś to dokładnie różnica między dzisiejszym kursem a kursem z dnia zakupu. Po "
+        "sprzedaży zostaje część zrealizowana. Ruchy samych cen akcji tu nie wchodzą."
     ),
     "fx_result_day": (
         "Ile zarobiłeś (+) albo straciłeś (−) dziś na samych kursach walut: akcje, ETF-y i gotówka w USD, EUR i innych "
-        "walutach, wycenione po rynkowym kursie od początku dnia (od północy albo od zamknięcia sesji w USA) do teraz, "
-        "tak jak wykres. Inne okresy liczą to z dziennych kursów NBP, które ustala się około południa, więc w 1D "
-        "dawałyby wynik od wczorajszego południa. Ruchy samych cen akcji tu nie wchodzą."
+        "walutach na rachunkach inwestycyjnych, bez kont bankowych, wycenione po rynkowym kursie od początku dnia (od "
+        "północy albo od zamknięcia sesji w USA) do teraz, tak jak wykres. Inne okresy liczą to z dziennych kursów NBP,"
+        " które ustala się około południa, więc w 1D dawałyby wynik od wczorajszego południa. Ruchy samych cen akcji tu"
+        " nie wchodzą."
     ),
     "real_view": (
         "Pokazuje całą stronę w dzisiejszych złotych: każdą wartość, wpłatę i koszt przeliczone wskaźnikiem cen GUS "
@@ -65,8 +66,8 @@ G: dict[str, str] = {
     "drawdown_current": "O ile procent portfel jest dziś poniżej swojego najwyższego poziomu w wybranym okresie.",
     "monthly_returns": "TWR całego portfela w każdym miesiącu kalendarzowym i w każdym roku.",
     "result_period": (
-        "Zmiana wartości portfela w okresie po odjęciu wpłat i dodaniu wypłat, czyli to, co faktycznie zarobiłeś "
-        "w złotych. Procent obok to TWR."
+        "Zmiana wartości inwestycji w okresie po odjęciu wpłat i dodaniu wypłat, czyli to, co faktycznie zarobiłeś "
+        "w złotych. Procent obok to TWR. Inwestycje to rachunki XTB i obligacje, bez kont bankowych."
     ),
     "beat_market": (
         "Czy w wybranym okresie Twoje inwestycje zyskały więcej, niż gdybyś po prostu kupował indeks S&P 500 (500 "
@@ -101,7 +102,8 @@ G: dict[str, str] = {
     ),
     "total_gain": "Wartość portfela minus wpłacony kapitał: łączny zysk od początku historii.",
     "today": (
-        "Dzisiejszy zysk lub strata: zmiana wartości portfela od zamknięcia poprzedniej sesji, bez wpłat i wypłat. "
+        "Dzisiejszy zysk lub strata inwestycji (bez kont bankowych): zmiana ich wartości od zamknięcia poprzedniej "
+        "sesji, bez wpłat i wypłat. "
         "Duża liczba to procent (TWR dnia), plakietka to kwota w złotych. Rozbicie wyżej: „Bez walut” to wynik bez "
         "zmiany kursów walut; akcje, ETF i metale liczone w walucie instrumentu po wczorajszym kursie NBP, waluty "
         "to sama zmiana kursu na pozycjach i gotówce w walutach. W weekend, w święto i zanim pobierzesz "
@@ -169,9 +171,9 @@ G: dict[str, str] = {
     "breakdown": "Według czego podzielić portfel: klasy aktywów, rachunki, instrumenty albo waluty.",
     "period_remembered": "Portfel otwiera się na ostatnio wybranym okresie, także po ponownym uruchomieniu aplikacji.",
     "main_measure": (
-        "Wynik: zysk lub strata od początku okresu, bez wpłat i wypłat, czyli jak pracowały Twoje pieniądze. "
-        "Wartość: ile portfel był wart, razem z wpłatami, czyli jak rósł Twój majątek. Po najechaniu na wykres "
-        "obok kwoty widać zwrot w procentach (TWR) od początku okresu."
+        "Wynik: zysk lub strata inwestycji od początku okresu, bez wpłat i wypłat, czyli jak pracowały Twoje pieniądze."
+        " Wartość: ile portfel był wart, razem z wpłatami i kontami bankowymi, czyli jak rósł Twój majątek. Po "
+        "najechaniu na wykres obok kwoty widać zwrot w procentach (TWR) od początku okresu."
     ),
     "intraday": (
         "Wartość portfela w ciągu dnia z kafelka „Dzisiaj”, co 5 minut, razem z pre-market i post-market w USA. "

@@ -20,6 +20,8 @@ from finance_analytics.config import APP_DIR, DATA_DIR_ENV, Settings
 from finance_analytics.db import connect, migrate
 from finance_analytics.market.intraday import store_bars
 from finance_analytics.mock.xtb_export import write_mock_export
+from finance_analytics.portfolio.returns import period_xirr
+from finance_analytics.portfolio.slicing import without_accounts
 from finance_analytics.portfolio.valuation import load_inputs, value_portfolio
 from finance_analytics.sources.accounts import add_bank_account
 from finance_analytics.sources.cash import append_snapshot, cash_file
@@ -37,10 +39,11 @@ def data_dir(tmp_path_factory):
     settings = Settings(data_dir=root / "data")
     write_mock_export(root / "export")
     import_xtb(root / "export", settings)
-    # A bank account whose balance fell this week (spending): in the value, not in the deposits (D-102).
+    # A bank account whose balance fell this week (spending): in the value, not in the deposits (D-102). Large, so
+    # the annual rate with it, earning nothing, differs visibly from the investments' (D-103).
     bank = add_bank_account(settings.accounts_file, "Bank PLN", "PLN")
-    append_snapshot(cash_file(settings.manual_dir), bank.id, date.today() - timedelta(days=100), Decimal("5000"))
-    append_snapshot(cash_file(settings.manual_dir), bank.id, date.today() - timedelta(days=3), Decimal("4500"))
+    append_snapshot(cash_file(settings.manual_dir), bank.id, date.today() - timedelta(days=100), Decimal("500000"))
+    append_snapshot(cash_file(settings.manual_dir), bank.id, date.today() - timedelta(days=3), Decimal("499500"))
     sync(settings)
     now = datetime.now(UTC)
     days = pd.date_range("2024-10-01", date.today(), freq="D")
@@ -174,7 +177,7 @@ def test_portfel_annual_rate_is_from_the_first_day_in_every_period(data_dir, mon
 @pytest.mark.parametrize("period", ["1D", "1T", "Maks."])
 def test_portfel_deposits_leave_out_the_bank_accounts(data_dir, monkeypatch, period):
     """D-102: a bank balance that fell (spending) is not money taken out of the investments."""
-    from ui.fmt import fmt_money_compact
+    from ui.fmt import fmt_money_compact, fmt_pct
 
     monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
     at = AppTest.from_file(PAGES["portfolio"], default_timeout=90)
@@ -189,6 +192,18 @@ def test_portfel_deposits_leave_out_the_bank_accounts(data_dir, monkeypatch, per
     week = v.flows[~bank & (v.flows["date"] > pd.Timestamp(date.today() - timedelta(days=7)))]
     if week.empty:  # no deposit into XTB this week: no "w okresie", the bank's −500 zł is not one
         assert period == "Maks." or not tile.delta
+    # D-103: the value keeps the bank cash; the annual rate is the investments' alone.
+    value = next(m for m in at.metric if m.label == "Wartość portfela")
+    assert value.value == fmt_money_compact(v.total.iloc[-1])
+    invested = without_accounts(v, set(v.flows.loc[bank, "account_id"]))
+    total = invested.total.reindex(v.total.index, fill_value=0.0)
+    rate = period_xirr(total, invested.flows.set_index("date")["amount_pln"].sort_index(), total.index[0],
+                       total.index[-1])
+    annual = next(m for m in at.metric if m.label == "Rocznie od początku")
+    assert annual.value == fmt_pct(rate)
+    whole = period_xirr(v.total, v.flows.set_index("date")["amount_pln"].sort_index(), total.index[0],
+                        total.index[-1])
+    assert fmt_pct(whole) != fmt_pct(rate)  # the bank's balance, earning nothing, would pull it down
 
 
 def test_portfel_opens_on_the_last_period_chosen(data_dir, monkeypatch):
