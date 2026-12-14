@@ -34,6 +34,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | R-015 | **Privacy-first is the product's main promise.** The app must be able to run 100% locally: no server-side processing, no telemetry, no outbound calls at all when the user chooses so. Any network use is limited to public market data, is visible to the user and can be switched off. | 2026-11-16 |
 | R-016 | Online/offline mode, switchable in the app settings. **Online:** live prices, FX rates and all other external data kept up to date automatically. **Offline:** the app works only on already fetched data and makes no network calls. | 2026-11-16 |
 | R-017 | Compare the portfolio's allocation with model portfolios published by a Polish personal-finance author (e.g. conservative, balanced, aggressive): which one it matches or is closest to, and how much is missing to reach each. Details open in Q-008. | 2026-12-14 |
+| R-018 | Answer interesting questions about the portfolio on one page: what the same money would have made elsewhere (S&P 500, MSCI World, WIG, gold, treasury bonds, bank deposits, cash under the mattress); the user's own decisions (sales, best and worst purchases, timing of deposits); costs and taxes (what was paid, what IKE/IKZE saved); curiosities (average earnings, the first 1 000 zł, best and worst days and months, inflation, when a target is reached). Details in D-098 to D-101. | 2026-12-14 |
 
 ---
 
@@ -1011,7 +1012,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** one more symbol polled and streamed while something is followed; `intraday_quotes` holds the S&P 500 too.
 
 ### D-092 Portfel is the daily check: three questions, one chart, today's allocation
-- **Date:** 2026-12-14 · **Status:** Accepted (supersedes the tile layout of D-081, the Portfel XIRR tile of D-083 and D-084, the two charts of D-090 and the S&P 500 switch above the value chart of D-085); the tile list amended by D-095, the form of "Alokacja dziś" by D-096
+- **Date:** 2026-12-14 · **Status:** Accepted (supersedes the tile layout of D-081, the Portfel XIRR tile of D-083 and D-084, the two charts of D-090 and the S&P 500 switch above the value chart of D-085); the tile list amended by D-095, the form of "Alokacja dziś" by D-096; the result tiles and the chart's "Wynik" on the investments by D-103
 - **Context:** the user mainly looks at Portfel over a day, a week or a month to see how the portfolio performs, whether it does better or worse than the S&P 500, and what share of the money is in what. The page felt chaotic: with no deposits in the period, "Wartość portfela" and "Wynik w okresie" are the same curve shifted, shown up to four times (two charts and two sparklines); the XIRR tile turned a day into an annual rate of thousands of percent (D-084); analysis (deposits, XIRR, composition history) sat next to the daily figures. Agreed in an interview (`/grill-me`).
 - **Decision:**
   - **Role:** Portfel answers three questions only: how am I doing in the period, am I beating the S&P 500, what is my money in today. Analysis lives on Zwroty and Porównanie.
@@ -1079,6 +1080,107 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Testing:** a hand-computed span over a holding and its cash: continuous over midnight, the last point equal to the daily valuation, the rate scaled to NBP's at the end; deposits alone give no return; an hourly bar never replaces a 5-minute one.
 - **Consequences:** one more Yahoo request per ticker every 6 hours online; still only tickers (R-009). 3M and longer stay daily. Porównanie keeps daily points in 1T and 1M.
 
+### D-098 "Co by było, gdyby…" page: answers to questions in four sections (R-018)
+- **Date:** 2026-12-14 · **Status:** Accepted; the data sources of D-099 still to be checked (Q-009)
+- **Context:** the user wants a page that answers interesting questions about the portfolio, e.g. how much they would have gained or lost by investing only in the S&P 500, only in treasury bonds, or only in deposits and savings accounts. Agreed in an interview (`/grill-me`). All four groups of questions are built in one step, at the user's choice.
+- **Decision:**
+  - **Where:** a new page "Co by było, gdyby…" in the Analiza group, after Porównanie.
+  - **The investments only:** every answer on the page is about the investments of D-102 (the portfolio without the accounts of kind `bank`), like the result tiles of Portfel (D-103). Bank cash is in no section; why is in D-099.
+  - **Controls for the whole page, in one row:**
+    - "Okres": 1M, 3M, YTD, 1R, 3L, Maks.; "Maks." by default, because the questions read "since I started". No 1D or 1T: deposits and bonds move monthly. In a shorter period every alternative starts with the value on the period's first day (as D-080), and the period picks the sales and purchases of section B.
+    - "Podatki": "Rzeczywistość" (default) or "Na rękę" (D-100). It applies to section A and the IKE/IKZE card; sections B and D are before capital-gains tax, like the rest of the app.
+    - "Po inflacji": every amount in today's złoty, as on Portfel (D-058, D-025); disabled with an explanation without CPI.
+  - **Layout:** sections one below the other.
+    - A "Gdybym zrobił inaczej": the main chart and a ranking table (D-099).
+    - B "Moje decyzje", C "Koszty i podatki", D "Ciekawostki": grids of answer cards (D-101). A card holds the question, the answer in large type, one sentence of explanation and the method in its tooltip. Details (a table, a short list) open under the card.
+    - The answer card is a new building block in `ui/components.py`, with a test in `tests/test_ui_layer.py` (ui-guidelines §3).
+  - **Not live:** the page is computed on the last daily valuation, cached per data version; it is not redrawn by live quotes. `docs/panels.md` gets its section.
+- **Not in scope:** bank cash in the scenarios (D-099), scenarios in dollars or euro, "everything on the first day", an estimate of the 0,5 % XTB currency conversion cost, the PIT relief for IKZE deposits.
+- **Consequences:** a large step: a new page, a tax module (D-100), new market data (D-099) and the commission columns of the XTB export (D-101).
+
+### D-099 Section A: the same money in other investments
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009)
+- **Context:** the questions "how much would I have if I had invested only in X". The model of "Czy pobiłeś giełdę?" (D-080) already answers this for the S&P 500.
+- **Decision:**
+  - **Model:** one shadow portfolio per alternative, as in D-080. On the period's first day it holds the alternative worth the portfolio's value; every later deposit buys it on its day, every withdrawal sells it. The answer is its value today and the difference to the portfolio.
+  - **Which money: the investments of D-102** (`slicing.without_accounts`): the XTB accounts, their cash included, and the treasury bonds. Bank accounts are left out of the flows and of the "Twój portfel" line, and unlike the S&P 500 line on Portfel (D-102) no shadow holds the bank balances.
+    - Why, for this page: the user first wanted the bank account as the most conservative alternative. But every change of a bank balance is a flow (D-027), so interest on a savings account counts as a deposit and the bank's own return would be 0 %: "Lokaty" would beat a savings account paying the same rate. Telling interest from a salary would need the user to enter it, which they do not want.
+  - **Currency:** in PLN at NBP mid rates, the currency move included: what the user would really have had. This differs from "Czy pobiłeś giełdę?" (D-090, on the investments since D-102), which takes the currency out and answers another question. The tooltip gives the part of the result that came from the exchange rate.
+  - **Eight lines** (the palette's size). Each keeps its colour; "Twój portfel" is series colour 1 and the S&P 500 colour 2, as on Portfel and Porównanie (D-086).
+    - **Twój portfel:** the portfolio without bank accounts.
+    - **S&P 500:** `^SP500TR` (D-080), dividends reinvested gross.
+    - **MSCI World:** a total-return series from Yahoo (an accumulating ETF or a total-return index); the ticker is chosen after checking (Q-009).
+    - **WIG:** the Polish market with dividends, from Yahoo. If no reliable series exists on Yahoo or at NBP, the line is dropped rather than a new data provider added (Q-009).
+    - **Złoto:** the NBP gold price in PLN (the source of the FX rates), from 2013 (Q-009).
+    - **Obligacje skarbowe:** the type is picked in a control above the chart, EDO by default; any type with shipped series.
+    - **Lokaty:** the average NBP (MIR) rate on new household deposits, month by month (Q-009). Shipped in `resources/` like the bond rates, refreshed with each release, overridable in YAML. Interest capitalised monthly, 19 % tax on every interest payment, withdrawals without a penalty (as from a savings account).
+    - **Skarpeta:** 0 %: the net deposits.
+  - **Bond rules** (valued as D-026):
+    - each deposit buys the series on sale in its month, in fractions of a bond (a real purchase is in whole 100 zł bonds; the difference is the interest on less than 100 zł);
+    - a withdrawal redeems the oldest lots early (FIFO), with the fee and tax of D-026;
+    - coupons and redemptions at maturity, net of tax, buy the current series of the same type at 100 zł at once (the swap price of 99,90 zł is ignored, as in D-026);
+    - before the first series in the data (01.2019; ROR and DOR from 06.2022, TOS from 08.2022) the line starts in the first month with data, with the portfolio's value that day, and a note says from when;
+    - rates of future periods as D-026: official, otherwise "wyliczona" or "tylko marża".
+  - **Below zero:** a withdrawal larger than the shadow's value sells all of it and leaves the rest as a debt at 0 %; later deposits repay the debt first. The line may go below zero; a note under the chart explains it ("brakowałoby Ci X zł do tej wypłaty"). The difference to the portfolio stays exact.
+  - **Chart:** "Wynik" by default: value less the start and the net flows. The flows are the same for every line, so "Skarpeta" is the zero line (below it with "Po inflacji": the inflation loss). A "Wynik | Wartość" control as on Portfel (D-092). All eight lines are shown; a click on the legend hides one.
+  - **Ranking table:** one row per line with a dot in its colour: value at the end of the period, result, difference to the portfolio, annual rate (XIRR) of the period. A line without data stays with "–" and the reason.
+  - **Taxes:** "Rzeczywistość" and "Na rękę" as D-100.
+  - **Network:** the new tickers and the gold price are fetched in `market.update` from the portfolio's first day, like `^SP500TR`: automatically only online, on an explicit request offline (D-031). Only tickers and dates leave the machine (R-009).
+- **Testing:** hand-computed cases:
+  - a shadow that goes into debt and repays it;
+  - one bond deposit equal to an official interest table;
+  - a deposit month with the 19 % tax;
+  - "Skarpeta" equal to the net deposits;
+  - the result of "Twój portfel" equal to Portfel's "Wynik w okresie" for the same period (both on the investments, D-103).
+- **Consequences:** more Yahoo tickers per update, one more NBP endpoint (gold), one more shipped resource (deposit rates).
+
+### D-100 Taxes "Na rękę": an estimate of PIT-38 and the IKE/IKZE rules
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018)
+- **Context:** the app values everything before the capital-gains tax the investor pays in PIT-38, but after the tax withheld at source (dividends D-024, bond coupons and redemptions D-026). The user wants the comparisons of D-099 both ways, behind a switch.
+- **Decision:**
+  - **"Rzeczywistość"** (default): as the app values today. Tax withheld at source counts: 19 % on deposit interest, the fee and tax of an early bond redemption. No tax on realised or unrealised capital gains, on any line.
+  - **"Na rękę":** every line, the portfolio included, as if everything were sold today.
+    - Regular accounts: 19 % of the net gain, gains and losses netted as in one PIT-38; losses from earlier years are not deducted.
+    - Cost and revenue in PLN at the NBP mid rate of the last business day before the trade day (D-1); commissions are part of the cost.
+    - IKE: no tax. IKZE: 10 % of the whole value (a withdrawal after age 65); an earlier return, taxed at the scale, is not modelled.
+    - Gold: no tax 6 months after the end of the month of purchase, as a sale of physical gold.
+    - Bonds: the early-redemption payout, after the fee and tax. Deposits and "Skarpeta": nothing more.
+  - **Tax wrapper in the alternatives:** shadows are computed per account and summed, so money paid into an IKE is untaxed in every alternative too.
+  - **Module** `portfolio/tax.py`, pure functions: the cost of each XTB lot (one position, D-016, D-048, D-079), realised gains per tax year, the tax of a sale today. Used by "Na rękę", the costs card and the IKE/IKZE card (D-101).
+  - Labelled as an estimate, not tax advice (as D-024): the trade day, not the settlement day, sets the D-1 rate.
+- **Testing:** hand-computed cases: a USD purchase and sale with D-1 rates; a gain and a loss netted on one account and across two; an IKZE worth 50 000 zł giving 45 000 zł; gold sold before and after the 6 months.
+- **Consequences:** the commissions are read from the export (D-101).
+
+### D-101 Sections B, C and D: decisions, costs and curiosities
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018)
+- **Decision:**
+  - **B "Moje decyzje":**
+    - **"Gdybym niczego nie sprzedawał"**: every sale in the period, full or partial (D-079); a technical close for a split is not a sale (D-051). The quantity sold is valued today at price and NBP rate, plus the dividends it would have received: Yahoo dividends from the market cache × quantity, at the withholding rate seen on that instrument's own dividends (gross when there are none). That is set against the sale proceeds in PLN grown by the portfolio's TWR from the sale day, so a sale is not blamed for a rising market. The card gives the sum; a table of sales opens under it.
+    - **"Najlepszy i najgorszy zakup"**: one purchase is one XTB position (orders filled in parts are one, D-048), bought in the period. Its result runs to today or to its sale: value or proceeds less cost, in PLN with the currency. Ranked in zł, the percentage beside. Without dividends, which cannot be reliably assigned to a lot; the card says so. The best and worst few open under the card.
+    - **"Czy wyczucie czasu wpłat Ci pomogło?"**: the same investments (the TWR of the investments, D-102) with the period's deposits spread into equal amounts on the 1st of each of its months; withdrawals stay on their days; below zero as in D-099. The answer is the difference to the real result.
+  - **C "Koszty i podatki":**
+    - **"Ile oddałem w podatkach i opłatach?"**: what was withheld and is in the data:
+      - withholding tax on dividends;
+      - the tax on XTB free-funds interest (`Free funds interest tax`);
+      - bond tax and early-redemption fees;
+      - the SEC fee;
+      - commissions, from the `Commission` and `Open Commission` columns, which the schema lists but the parser does not read yet.
+
+      Plus the PIT-38 estimate on realised gains per tax year (D-100), marked as an estimate. Split by kind and by year. Not counted: the Polish top-up on dividends (19 % − withholding), the 0,5 % currency conversion.
+    - **"Ile zaoszczędziłem dzięki IKE/IKZE?"**: the tax not paid because the money was on IKE/IKZE: 19 % of realised gains and the dividend top-up on those accounts; with "Na rękę" also of unrealised gains, less the 10 % IKZE tax at withdrawal. Without the PIT relief for IKZE deposits, which is outside the portfolio and would need the user's income. This card counts the avoided dividend top-up, although the costs card does not count the one paid: they answer different questions.
+  - **D "Ciekawostki":**
+    - **"Ile średnio zarabiam?"**: the result of the period per calendar day and per month.
+    - **"Ile jest dziś warte moje pierwsze 1 000 zł?"**: 1 000 zł × (1 + TWR of the period).
+    - **"Najlepszy i najgorszy dzień i miesiąc"**: the day's result in zł and its TWR; months from the monthly grid (D-022); the longest run of days with a positive result.
+    - **"Ile zjadła inflacja?"**: the nominal result less the result in today's złoty (D-025), whatever the switch.
+    - **"Kiedy dojdę do X zł?"**: a projection, the only card about the future.
+      - Target: a value of the investments, the next round amount (the next 100 000 zł) by default.
+      - Assumptions: the monthly deposit is the average net deposit into the investments over the last 12 months ("Wpłacony kapitał", D-102); the annual return is XIRR from their first deposit ("Rocznie od początku", D-095, on the investments by D-103), the real one with "Po inflacji".
+      - The target and both assumptions can be changed under the card and are saved locally in `config/settings.yaml`.
+      - The answer is a month and how far away it is, described as arithmetic on assumptions, not advice.
+- **Testing:** hand-computed cases: a sale against the TWR-grown proceeds; a partial sale; equal monthly installments against two real deposits; the PIT-38 year total; the projection's month for a fixed rate and deposit.
+- **Consequences:** `PARSER_VERSION` goes up for the commission columns; new preference keys for the target.
+
 ### D-102 The money put in means the investments: bank accounts out of "Wpłacony kapitał", "Zysk do wpłat" and the S&P 500 comparison
 - **Date:** 2026-12-14 · **Status:** Accepted (amends D-095 and D-090; the flows of D-027 stay as they are); the other result tiles follow by D-103
 - **Context:** in 1T "Wpłacony kapitał" showed "−500 zł w okresie" with nothing taken out of XTB: a bank balance had fallen (spending), and every change of a bank balance is an external flow (D-027). The user: buying something is not a change of the investments; the money put in should mean stocks, ETFs and bonds, not the bank. Chosen in a short interview: deposits into the investments (XTB accounts with their cash, bond purchases less coupons and redemptions), and the S&P 500 comparison without bank accounts too.
@@ -1117,6 +1219,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-007 | Online mode: how to keep prices live, where the setting lives, how offline is enforced. | Resolved 2026-11-16 by D-021 |
 | Q-006 | XTB export details not yet confirmed: ~~(a) the text-only row in an empty *Closed Positions* sheet~~ resolved 2026-11-16: a `Profit/loss` total row; ~~(b) summary row before positions~~ resolved 2026-11-16: yes; (c) ~~cash operation types for sales and withdrawals~~ resolved 2026-11-17 by D-043 (`Stock sell`, `Withdrawal`, `Subaccount transfer`); still open: their comment formats, types for fees and FX conversion, and the *Closed Positions* value types, none of which appear in the sample; (d) on PLN/EUR accounts holding USD instruments, which currency `Amount`, `Value` and the profits are in. The mock assumes the account currency. | Open: needs a larger export or the user's answer |
 | Q-008 | Model portfolios (R-017): which published portfolios and their exact shares (categories, ranges or fixed weights, where published, how current); how the app's classes map onto them (treasury bonds, bank cash, an emergency fund, precious metals, broker cash); whether "how much is missing" is an amount to buy or a shift between classes; whether the source author may be named in the UI and the docs. | Open (2026-12-14): a separate `/grill-me` with research, after D-092 |
+| Q-009 | Data sources for "Co by było, gdyby…" (D-099, D-101), to check before building: (a) NBP MIR statistics: which series of new household deposits (term, PLN), file format, history from when; (b) a total-return MSCI World series on Yahoo (accumulating ETF or index, currency, history); (c) WIG with dividends on Yahoo, otherwise the line is dropped; (d) the NBP gold price API: still published, from 2013; (e) commissions: the columns are in the schema, but the sample shows only zeros; confirm on a masked inspector report with a non-zero commission. | Open (2026-12-14) |
 
 ---
 
