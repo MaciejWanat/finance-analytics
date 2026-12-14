@@ -1,5 +1,6 @@
 """Returns: TWR, XIRR, drawdowns, monthly returns (D-022) and the composition over time (moved from Portfel, D-092).
-"1D": the day of the "Dzisiaj" tile, its curves every 5 minutes (D-070)."""
+"1D": the day of the "Dzisiaj" tile, its curves every 5 minutes (D-070); "1T" and "1M": the curves every hour
+(D-097)."""
 
 from __future__ import annotations
 
@@ -10,10 +11,13 @@ from ui.components import Kpi, empty_state, kpi_row, page_header, section, table
 from ui.data import (
     BREAKDOWNS,
     DAILY_POINTS_DAYS,
+    HOURLY_RANGES,
+    HOURLY_TREND,
     ONE_DAY,
     RANGES,
     composition,
     load_intraday,
+    load_span,
     load_valuation,
     one_day,
     period_start,
@@ -29,6 +33,7 @@ from finance_analytics.market.intraday import coverage
 from finance_analytics.market.network import is_online
 from finance_analytics.portfolio import inflation
 from finance_analytics.portfolio.attribution import attribute
+from finance_analytics.portfolio.intraday import moment_index, pinned
 from finance_analytics.portfolio.returns import drawdown, monthly_returns, returns_for
 
 PORTFOLIO = "Cały portfel"
@@ -91,10 +96,38 @@ else:
     value_trend = total[total.index >= start].resample(STEP).last().round(0).tolist()
     dd = portfolio.drawdown
     when = None
+# 1T and 1M (D-097): the curves every hour, the market value pinned to the period's base close; the TWR pinned to
+# the period's daily TWR at its end, so the chart ends where the figures do. Daily points until the quotes reach
+# back to the period start.
+hours = None
+if period in HOURLY_RANGES:
+    span_quotes, span_intra = load_span(settings, v, start)
+    hours = span_intra if span_quotes.ready and len(span_intra.rows) else None
+if hours is not None:
+    base_value = float(total.asof(start))
+    hour_curve = pinned(hours.total, base_value)
+    hour_index = pinned(moment_index(hour_curve, flows), 1.0, 1 + portfolio.twr)
+
+    def growth(series: pd.Series) -> pd.Series:
+        points = series.resample(HOURLY_TREND[period]).last().dropna()
+        return points[points.index.day_of_week < 5]  # like the charts' axes: no weekends
+
+    twr_trend = (growth(hour_index) - 1).round(4).tolist()
+    value_trend = growth(hour_curve).round(0).tolist()
+    dd = drawdown(hour_index)
+    when = "%d.%m %H:%M"
 
 
 def moment(value) -> str:
-    return fmt_date(value) if when is None else f"{value:%H:%M}"
+    return fmt_date(value) if when is None else f"{value:{when}}"
+
+
+def low_points(series: pd.Series, how: str) -> list[float]:
+    """Sparkline points of the drawdown: every 15 minutes in 1D, a few a day in 1T and 1M, else daily or weekly."""
+    if hours is not None:
+        points = getattr(series.resample(HOURLY_TREND[period]), how)().dropna()
+        return points[points.index.day_of_week < 5].round(4).tolist()
+    return getattr(series.resample(INTRADAY_TREND if intra is not None else STEP), how)().round(4).tolist()
 
 
 # ------------------------------------------------------------------------------------------- KPIs
@@ -114,12 +147,10 @@ kpi_row(
             delta_color="off",
             help=G["drawdown"] + " "
                  + (f"Odrobiony {moment(dd.recovered)}." if dd.recovered is not None else "Jeszcze nieodrobiony."),
-            trend=dd.series.resample(INTRADAY_TREND if intra is not None else STEP).min().round(4).tolist(),
-            trend_kind="pct"),
+            trend=low_points(dd.series, "min"), trend_kind="pct"),
         Kpi("Obecnie od szczytu", fmt_pct(dd.current), delta_color="off",
             help=G["drawdown_current"],
-            trend=dd.series.resample(INTRADAY_TREND if intra is not None else STEP).last().round(4).tolist(),
-            trend_kind="pct"),
+            trend=low_points(dd.series, "last"), trend_kind="pct"),
     ]
 )
 
@@ -129,13 +160,17 @@ mode = current_mode()
 section(
     "Stopa zwrotu w czasie (TWR)",
     (f"Skumulowana, {fmt_date(DAY.day)} co 5 minut, od zamknięcia {fmt_date(DAY.base)}. 0% oznacza wynik zerowy."
-     if intra is not None else f"Skumulowana, od {fmt_date(start)} do {fmt_date(end)}. 0% oznacza wynik zerowy."),
-    help=G["twr"],
+     if intra is not None else f"Skumulowana, od {fmt_date(start)} do {fmt_date(end)}"
+     + (" co godzinę" if hours is not None else "") + ". 0% oznacza wynik zerowy."),
+    help=G["twr"] + (" " + G["hourly"] if hours is not None else ""),
 )
 colors = color_map([PORTFOLIO, *per_account], mode)
 if intra is not None and coverage(settings.db_path, DAY.start, DAY.end) is None:
     st.info("Brak notowań z tego dnia, więc linie są płaskie. W trybie online pobierają się same; offline pobierzesz "
             "je na stronie Portfel przy okresie 1D.", icon=":material/schedule:")
+if period in HOURLY_RANGES and hours is None:
+    st.info("Brak notowań godzinowych z tego okresu, więc wykresy mają punkty dzienne. W trybie online pobierają się "
+            "same; offline pobierzesz je na stronie Portfel przy okresie 1T lub 1M.", icon=":material/schedule:")
 if intra is not None:
     # Within one day there are no deposits to remove: each curve is its value over its own base close.
     by_account = intra.by("account")
@@ -146,6 +181,17 @@ if intra is not None:
             lines[account] = by_account[account] / account_base - 1
     show(line_chart(lines, mode=mode, colors=colors, height=360, hover="%{y:.2%}", y_tickformat=".1%",
                     until=DAY.until), key="twr")
+elif hours is not None:
+    # Each account from its own hourly values and flows, like the portfolio: pinned to its base close and its TWR.
+    by_account = hours.by("account")
+    lines = pd.DataFrame({PORTFOLIO: hour_index - 1})
+    for account, result in per_account.items():
+        if account not in by_account.columns:
+            continue
+        own = pinned(by_account[account], float(account_values[account].asof(start)))
+        own_flows = account_flows[account_flows["account"] == account].set_index("date")["amount_pln"].sort_index()
+        lines[account] = pinned(moment_index(own, own_flows), 1.0, 1 + result.twr) - 1
+    show(line_chart(lines, mode=mode, colors=colors, height=360, hover="%{y:.2%}", y_tickformat=".1%"), key="twr")
 else:
     lines = pd.DataFrame({PORTFOLIO: portfolio.index - 1})
     for account, result in per_account.items():
@@ -228,6 +274,13 @@ else:
         parts = intra.split().rename(columns=names)[list(names.values())]
         show(line_chart(parts, mode=mode, height=320, hover="%{y:.2%}", y_tickformat=".1%", until=DAY.until),
              key="attribution")
+    elif hours is not None:  # every hour at market rates, each part pinned to the figures above at its end (D-097)
+        st.caption("Wykres: co godzinę, z kursami rynkowymi, dopasowany na końcu do liczb wyżej (kursy NBP).")
+        growth_parts = hours.split(flows) + 1
+        pinned_parts = {name: pinned(growth_parts[name], 1.0, 1 + final[name]) for name in ("total", "price", "fx")}
+        pinned_parts["other"] = pinned_parts["total"] / (pinned_parts["price"] * pinned_parts["fx"])
+        parts = (pd.DataFrame(pinned_parts) - 1).rename(columns=names)[list(names.values())]
+        show(line_chart(parts, mode=mode, height=320, hover="%{y:.2%}", y_tickformat=".1%"), key="attribution")
     else:
         parts = attribution.cumulative.rename(columns=names)[list(names.values())]
         show(line_chart(parts, mode=mode, height=320, hover="%{y:.1%}", y_tickformat=".0%"), key="attribution")
@@ -260,7 +313,8 @@ else:
     )
 
 section("Spadki od szczytu", "Jak daleko cały portfel był pod swoim poprzednim maksimum (indeks TWR)"
-        + (", co 5 minut." if intra is not None else "."), help=G["drawdown"])
+        + (", co 5 minut." if intra is not None else ", co godzinę." if hours is not None else "."),
+        help=G["drawdown"])
 show(drawdown_chart(dd.series, mode=mode), key="drawdown")
 
 # ------------------------------------------------------------------------------- per account

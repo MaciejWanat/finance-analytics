@@ -80,6 +80,10 @@ G: dict[str, str] = {
         "W 1D indeks to S&P 500 bez dywidend (notowania co 5 minut są tylko dla niego; jednodniowe dywidendy są "
         "pomijalne), a kursy walut są rynkowe od początku dnia."
     ),
+    "beat_market_hours": (
+        "W 1T i 1M indeks to S&P 500 bez dywidend (notowania co godzinę są tylko dla niego; dywidendy z miesiąca to "
+        "około 0,1%), a kursy walut są rynkowe."
+    ),
     "beat_market_missing": (
         "Brak notowań indeksu S&P 500 za ten okres. Pobierz dane rynkowe na stronie Dane rynkowe: indeks "
         "pobiera się razem z cenami Twoich instrumentów."
@@ -164,6 +168,18 @@ G: dict[str, str] = {
         "Każda pozycja zmienia się z ceną instrumentu i kursem waluty, a ostatni punkt to dzisiejsza wycena. Przed "
         "otwarciem giełdy jej instrumenty stoją na poprzednim zamknięciu. Przerywana linia to wartość na "
         "zamknięciu, od którego liczy się dzisiejszy wynik. Skład portfela jest ten z końca dnia przez cały dzień."
+    ),
+    "hourly": (
+        "W 1T i 1M wartość portfela co godzinę, razem z pre-market i post-market w USA, bez weekendów. Każda pozycja "
+        "zmienia się z ceną instrumentu i rynkowym kursem waluty; skład portfela jest ten z końca każdego dnia. "
+        "Wycena dzienna liczy się z cen zamknięcia i kursów NBP, a godzinowa z rynkowych, więc na początku okresu "
+        "dzielą je dziesiąte części procenta: wykres rozkłada tę różnicę równo na cały okres, więc zaczyna się od "
+        "zamknięcia z początku okresu i kończy na dzisiejszej wycenie."
+    ),
+    "hourly_fetch": (
+        "Pobiera z Yahoo godzinowe notowania posiadanych instrumentów, kursów walut i S&P 500 z ostatnich 40 dni oraz "
+        "5-minutowe z ostatnich 5 dni. Wysyła tylko tickery. Jednorazowo: w trybie offline aplikacja sama nic nie "
+        "pobiera."
     ),
     "intraday_fetch": (
         "Pobiera z Yahoo 5-minutowe notowania posiadanych instrumentów i kursy walut z ostatnich 5 dni. Wysyła "

@@ -5,6 +5,8 @@ Form choices follow the data's job:
 - several series over time (comparison)   -> line_chart
 - composition over time (value per part)  -> stacked_bars (e.g. monthly)
 - one series during one day (the 1D range) -> intraday_chart: line, wash, dashed previous close (D-070)
+Series of moments every hour over several days (1T, 1M, D-097) go to the same builders: dates on the axis, hours in
+the hover, weekends left out.
 Part-to-whole today is no chart here: `components.allocation` (a thin segmented bar over the parts' figures),
 never a donut.
 """
@@ -51,9 +53,47 @@ def _time_axis(fig: go.Figure) -> None:
     fig.update_xaxes(tickformat="%H:%M", hoverformat="%H:%M")
 
 
-def is_intraday(index: pd.Index) -> bool:
-    """Moments within a day carry a time zone; daily dates do not."""
+# The hourly ranges leave out the weekend: from Saturday to Monday nothing but currencies moves (D-097).
+WEEKEND_BREAK = [{"bounds": ["sat", "mon"]}]
+
+
+def _hours_axis(fig: go.Figure) -> None:
+    """Dates on the axis and the hour in the hover, without weekends, for charts every hour (1T, 1M, D-097)."""
+    fig.update_xaxes(hoverformat="%d.%m %H:%M", rangebreaks=WEEKEND_BREAK)
+
+
+def _moments(index: pd.Index) -> bool:
     return isinstance(index, pd.DatetimeIndex) and index.tz is not None
+
+
+def is_hourly(index: pd.Index) -> bool:
+    """Moments every hour over several days (1T, 1M, D-097): aware, steps of half an hour or more."""
+    if not _moments(index) or len(index) < 3:
+        return False
+    return pd.Series(index).diff().median() >= pd.Timedelta(minutes=30)  # any unit (ns, us)
+
+
+def is_intraday(index: pd.Index) -> bool:
+    """Moments within a day (1D, every 5 minutes) carry a time zone; daily dates do not."""
+    return _moments(index) and not is_hourly(index)
+
+
+def _weekdays(data):
+    """Hourly data without Saturday and Sunday: their points would sit in the axis' weekend break and cut the line
+    there. Anything else as it is."""
+    if data is None or not is_hourly(data.index):
+        return data
+    return data[data.index.day_of_week < 5]
+
+
+def _axis_for(fig: go.Figure, index: pd.Index, until: datetime | None = None) -> None:
+    """Hours for a day's moments (up to `until`), dates with hours in the hover for hourly ones; dates stay."""
+    if is_intraday(index):
+        _time_axis(fig)
+        if until is not None and len(index):
+            fig.update_xaxes(range=[index[0], until])
+    elif is_hourly(index):
+        _hours_axis(fig)
 
 
 def current_mode() -> Mode:
@@ -94,8 +134,10 @@ def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, r
     The y-axis is fitted to the values (both lines), so a week's move is not a flat line on an axis from zero; the
     wash runs down to the bottom of the plot. Zero stays the floor when the padding would reach it (a history from
     the first deposit), the rule of the enlarged KPI chart (D-076, `live_chart.fitY`)."""
+    series, reference = _weekdays(series), _weekdays(reference)
     color = TOKENS[mode].series[0]
     fig = _base(mode, height)
+    _axis_for(fig, series.index)
     fig.add_trace(
         go.Scatter(
             x=series.index,
@@ -131,13 +173,11 @@ def result_chart(series: pd.Series, *, mode: Mode, height: int = 300, reference:
     `reference`: a second result to compare with (the S&P 500 shadow), dashed, with a legend. Moments within one day
     (1D) get hours on the axis, up to `until`. `pct`, `reference_pct`: each line's return since the start, added to
     its hover (D-092)."""
+    series, reference = _weekdays(series), _weekdays(reference)
     tokens = TOKENS[mode]
     color = tokens.series[0]
     fig = _base(mode, height)
-    if is_intraday(series.index):
-        _time_axis(fig)
-        if until is not None and len(series):
-            fig.update_xaxes(range=[series.index[0], until])
+    _axis_for(fig, series.index, until)
     values = series.astype(float)
     for part, fill in ((values.clip(upper=0.0), tokens.bad), (values.clip(lower=0.0), tokens.good)):
         if part.abs().sum() > 0:
@@ -187,11 +227,9 @@ def line_chart(
     """Several series over time. Index: dates, or moments within one day (hours on the axis, up to `until`);
     one column per series, in a stable order."""
     colors = colors or color_map(list(df.columns), mode)
+    df = _weekdays(df)
     fig = _base(mode, height)
-    if is_intraday(df.index):
-        _time_axis(fig)
-        if until is not None and len(df):
-            fig.update_xaxes(range=[df.index[0], until])
+    _axis_for(fig, df.index, until)
     for column in df.columns:
         fig.add_trace(
             go.Scatter(
@@ -293,9 +331,9 @@ def intraday_chart(
 def drawdown_chart(series: pd.Series, *, mode: Mode, height: int = 220) -> go.Figure:
     """Underwater chart: how far below its previous peak the series is (values <= 0)."""
     color = TOKENS[mode].bad
+    series = _weekdays(series)
     fig = _base(mode, height)
-    if is_intraday(series.index):
-        _time_axis(fig)
+    _axis_for(fig, series.index)
     fig.add_trace(
         go.Scatter(
             x=series.index, y=series.values, name="Spadek od szczytu", mode="lines",
@@ -447,10 +485,12 @@ def detail_chart(
     given. A series within one day (1D, D-070) gets hours on the axis and no slider or range buttons.
 
     `today`: the current day every 5 minutes (aware moments), drawn after the daily history in place of its last
-    day, so "1D" shows the day (D-076). The y-axis follows the visible range (`ui.live_chart`), so a day's move or
-    a week's is not a flat line on an axis made for years."""
+    day, so "1D" shows the day (D-076); in 1T and 1M the period every hour instead, without weekends (D-097). The
+    y-axis follows the visible range (`ui.live_chart`), so a day's move or a week's is not a flat line on an axis
+    made for years."""
     tokens = TOKENS[mode]
     color = tokens.series[0]
+    series, today = _weekdays(series), _weekdays(today)
     fig = _base(mode, height)
     line = {"mode": "lines", "line": {"color": color, "width": 2}, "fill": "tozeroy",
             "fillcolor": _rgba(color, 0.10), "showlegend": False}
@@ -465,6 +505,8 @@ def detail_chart(
         fig.add_trace(go.Scatter(x=x, y=y, name=name, **line,
                                  hovertemplate=f"%{{x|%d.%m %H:%M}}: {DETAIL_HOVER[kind]}<extra></extra>"))
         fig.update_layout(hovermode="closest")
+        if is_hourly(today.index):
+            fig.update_xaxes(rangebreaks=WEEKEND_BREAK)
         last = moments[-1]
     else:
         fig.add_trace(go.Scatter(x=series.index, y=series.values, name=name, **line,
@@ -485,7 +527,10 @@ def detail_chart(
             "bordercolor": tokens.gridline, "borderwidth": 1, "font": {"color": tokens.ink_secondary, "size": 12},
         },
     )
-    if start is not None and last is not None and len(series) and start > series.index[0]:
+    if is_hourly(series.index):  # a series every hour (1T, 1M): hours in the hover, no weekends (D-097)
+        _hours_axis(fig)
+    if start is not None and last is not None and len(series) and not _moments(series.index) \
+            and start > series.index[0]:
         fig.update_xaxes(range=[start, last])
     fig.update_yaxes(tickformat=",.0%" if kind == "pct" else ",.0f", fixedrange=False)
     fig.update_layout(meta={"fa_fit_y": True})  # ui.live_chart fits the y-axis to what is visible

@@ -1,4 +1,5 @@
-"""The portfolio within one day, for the "1D" range (D-070): synthetic quotes, no network."""
+"""The portfolio within one day, for the "1D" range (D-070), and every hour for "1T" and "1M" (D-097):
+synthetic quotes, no network."""
 
 from __future__ import annotations
 
@@ -15,7 +16,17 @@ from finance_analytics.db import connect, migrate
 from finance_analytics.market import intraday as market_intraday
 from finance_analytics.market.hours import NEW_YORK
 from finance_analytics.market.network import OfflineError
-from finance_analytics.portfolio.intraday import DayWindow, day_window, intraday_values
+from finance_analytics.portfolio.intraday import (
+    DayWindow,
+    Span,
+    day_window,
+    intraday_values,
+    moment_flows,
+    moment_index,
+    pinned,
+    span_values,
+    span_window,
+)
 from finance_analytics.portfolio.valuation import value_portfolio
 
 DAY = D("2026-01-07")
@@ -106,18 +117,128 @@ def test_intraday_bars_are_stored_read_and_pruned(tmp_path):
     now = datetime(2026, 11, 18, 15, 0, tzinfo=UTC)
 
     class Bars:
-        def bars(self, ticker):
+        def bars(self, ticker, interval="5m"):
             return [(now - timedelta(minutes=10), 10.0), (now - timedelta(minutes=5), 11.0)]
 
     with pytest.raises(OfflineError):  # an automatic call needs online mode
         market_intraday.update_intraday(settings, ["NVDA"], client=Bars(), now=now)
+    old = [("OLD", now - timedelta(days=41), 1.0),  # past 40 days: dropped
+           ("FINE", now - timedelta(days=11, minutes=5), 1.0),  # past 10 days, 14:55: thinned out
+           ("HALF", now - timedelta(days=11, minutes=30), 1.0)]  # past 10 days, 14:30: kept for 1T and 1M (D-097)
     with closing(connect(settings.db_path)) as conn:
         migrate(conn)
-        market_intraday.store_bars(conn, [("OLD", now - timedelta(days=11), 1.0)], now - timedelta(days=11))
+        market_intraday.store_bars(conn, old, now - timedelta(days=42))
     report = market_intraday.update_intraday(settings, ["NVDA"], manual=True, client=Bars(), now=now)
     assert report.tickers == 1 and report.rows == 2
     frame = market_intraday.read_intraday(settings.db_path, now - timedelta(hours=1), now)
     assert frame["NVDA"].dropna().tolist() == [10.0, 11.0]
     assert market_intraday.coverage(settings.db_path, now - timedelta(hours=1), now) is not None
     with closing(sqlite3.connect(settings.db_path)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM intraday_quotes WHERE ticker = 'OLD'").fetchone()[0] == 0
+        left = {ticker for (ticker,) in conn.execute("SELECT ticker FROM intraday_quotes")}
+    assert left == {"NVDA", "HALF"}
+
+
+# ---------------------------------------------------------------------------------------------- 1T and 1M (D-097)
+SPAN = Span(D("2026-01-05"), datetime(2026, 1, 6, tzinfo=UTC), datetime(2026, 1, 8, tzinfo=UTC))
+HOURS = quotes([
+    ("NVDA", "2026-01-06 14:00", 102.0),
+    ("NVDA", "2026-01-06 20:00", 104.0),
+    ("NVDA", "2026-01-07 15:00", 108.0),
+    ("NVDA", "2026-01-07 20:00", 110.0),
+    ("USDPLN=X", "2026-01-06 00:00", 4.05),
+    ("USDPLN=X", "2026-01-06 12:00", 4.1),
+    ("USDPLN=X", "2026-01-07 12:00", 4.2),
+])
+
+
+def test_span_ends_at_the_daily_valuation_and_is_continuous_over_midnight():
+    v = valuation()
+    total = span_values(v, SPAN, HOURS).total
+    assert len(total) == 49 and total.index[0] == pd.Timestamp("2026-01-06", tz="UTC")
+    assert total.iloc[-1] == pytest.approx(v.total[DAY])  # 10 × 110 × 4.1 + 1000 × 4.1
+    # Midnight closes the 6th, 1:00 is the 7th with its own holdings and prices: no quote moved in between.
+    assert at(total, "2026-01-07 00:00") == pytest.approx(at(total, "2026-01-07 01:00"))
+    # Market prices and rates, the rate scaled so it is the valuation's NBP rate (4.1) at the end (4.2 there).
+    assert at(total, "2026-01-07 00:00") == pytest.approx((10 * 104 + 1000) * 4.1 * 4.1 / 4.2)
+    assert at(total, "2026-01-06 00:00") == pytest.approx((10 * 102 + 1000) * 4.1 * 4.05 / 4.2)  # 102: first quote
+
+
+def test_span_moves_add_up_and_split_chains_them():
+    intra = span_values(valuation(), SPAN, HOURS)
+    sums = intra.rows.groupby("ts")[["value_pln", "px_move", "fx_move"]].sum()
+    steps = sums["value_pln"].diff().iloc[1:]
+    moves = (sums["px_move"] + sums["fx_move"]).iloc[1:]
+    together = steps - moves  # each move holds the other factor at the end's level; the rest is "other"
+    assert at(together, "2026-01-07 15:00") == pytest.approx(0.0)  # the rate is at its end level: price alone
+    assert at(together, "2026-01-07 12:00") == pytest.approx(-10 * (110 - 104) * 4.1 * 0.1 / 4.2)  # price below
+    assert intra.fx_part.iloc[-1] == pytest.approx(sums["fx_move"].sum())
+    split = intra.split(pd.Series(dtype=float))
+    last = split.iloc[-1]
+    assert (1 + last["total"]) == pytest.approx((1 + last["price"]) * (1 + last["fx"]) * (1 + last["other"]))
+    assert last["total"] == pytest.approx(intra.total.iloc[-1] / intra.total.iloc[0] - 1)  # no flows
+
+
+def test_span_without_quotes_keeps_the_daily_values():
+    v = valuation()
+    intra = span_values(v, SPAN, HOURS.drop(columns="NVDA"))
+    assert intra.missing == ["NVDA.US"]
+    position = intra.rows[intra.rows["kind"] == "position"].set_index("ts")["value_pln"]
+    assert at(position, "2026-01-08 00:00") == pytest.approx(10 * 110 * 4.1)
+    assert at(position, "2026-01-07 00:00") == pytest.approx(10 * 100 * 4.1 * 4.1 / 4.2)  # the 6th's, its rate moving
+    flat = span_values(v, SPAN, pd.DataFrame()).total
+    assert flat.iloc[0] == pytest.approx(v.total[D("2026-01-05")]) and flat.iloc[-1] == pytest.approx(v.total[DAY])
+
+
+def test_span_window_runs_from_the_day_after_the_base_to_now():
+    now = datetime(2026, 11, 18, 15, 0, tzinfo=UTC)
+    span = span_window(D("2026-11-11"), D("2026-11-18"), now)
+    assert span.start.date() == date(2026, 11, 12) and span.start.hour == 0
+    assert span.end == now.astimezone()
+    past = span_window(D("2026-11-01"), D("2026-11-08"), now)
+    assert past.end.date() == date(2026, 11, 9) and past.end.hour == 0  # a past period ends at its last midnight
+
+
+def test_pinned_fades_the_gaps_out_over_time():
+    moments = pd.date_range("2026-01-06", periods=3, freq="h", tz="UTC")
+    series = pd.Series([10.0, 12.0, 11.0], index=moments)
+    assert pinned(series, 9.0).tolist() == pytest.approx([9.0, 11.5, 11.0])
+    assert pinned(series, 9.0, 15.0).tolist() == pytest.approx([9.0, 13.5, 15.0])
+    assert pinned(series.iloc[:1], 5.0).tolist() == [10.0]  # one point: nothing to fade over
+
+
+def test_flows_enter_at_the_first_moment_of_their_day():
+    moments = pd.date_range("2026-01-06", "2026-01-08", freq="h", tz="UTC")
+    flows = pd.Series([999.0, 100.0, 50.0], index=[D("2026-01-05"), D("2026-01-06"), D("2026-01-07")])
+    placed = moment_flows(moments, flows)
+    assert placed[placed != 0].to_dict() == {pd.Timestamp("2026-01-06 01:00", tz="UTC"): 100.0,
+                                             pd.Timestamp("2026-01-07 01:00", tz="UTC"): 50.0}
+    values = pd.Series(1000.0, index=moments)
+    values[values.index >= pd.Timestamp("2026-01-06 01:00", tz="UTC")] += 100.0
+    values[values.index >= pd.Timestamp("2026-01-07 01:00", tz="UTC")] += 50.0
+    assert moment_index(values, flows).iloc[-1] == pytest.approx(1.0)  # the deposits alone are no return
+
+
+def test_hourly_bars_end_at_the_next_start_or_now():
+    starts = pd.DatetimeIndex(["2026-11-18 14:30", "2026-11-18 15:00", "2026-11-18 16:00", "2026-11-18 20:00"],
+                              tz="UTC")
+    ends = market_intraday.bar_ends(starts, timedelta(hours=1), datetime(2026, 11, 18, 20, 20, tzinfo=UTC))
+    assert [f"{e:%H:%M}" for e in ends] == ["15:00", "16:00", "17:00", "20:20"]
+
+
+def test_hourly_bars_never_replace_finer_ones_and_older_reads_are_coarse(tmp_path):
+    settings = Settings(data_dir=tmp_path / "data")
+    now = datetime(2026, 11, 18, 15, 10, tzinfo=UTC)
+    hour = now.replace(minute=0)
+
+    class Bars:
+        def bars(self, ticker, interval="5m"):
+            if interval == "1h":
+                return [(hour - timedelta(hours=1), 9.0), (hour, 99.0)]
+            return [(hour, 10.0), (hour + timedelta(minutes=5), 11.0)]
+
+    market_intraday.update_intraday(settings, ["NVDA"], manual=True, hourly=True, client=Bars(), now=now)
+    frame = market_intraday.read_intraday(settings.db_path, hour - timedelta(hours=2), now)
+    assert frame["NVDA"].dropna().tolist() == [9.0, 10.0, 11.0]  # 15:00 is the 5-minute bar's, not the hour's
+    coarse = market_intraday.read_intraday(settings.db_path, hour - timedelta(hours=2), now, coarse_before=now)
+    assert coarse["NVDA"].dropna().tolist() == [9.0, 10.0]  # 15:05 is not on the half hour
+    assert market_intraday.version(settings.db_path, hour) == (1, (hour - timedelta(hours=1)).isoformat())

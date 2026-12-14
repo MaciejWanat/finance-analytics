@@ -1,7 +1,8 @@
 """Smoke tests of Portfel, Zwroty and Dywidendy with every period, "1D" included (D-070).
 
 A synthetic data directory: the mock XTB export, made-up daily prices and NBP rates, and made-up 5-minute quotes
-for today. Offline (the default), so no page starts the live feed or touches the network.
+for today and hourly ones for the last five weeks. Offline (the default), so no page starts the live feed or
+touches the network.
 """
 
 from __future__ import annotations
@@ -58,6 +59,10 @@ def data_dir(tmp_path_factory):
         bars = [(t, now - timedelta(minutes=m), 60.0 + m / 100) for t in tickers for m in (5, 30, 90)]
         bars += [(f"{c}PLN=X", now - timedelta(minutes=m), mid) for c, mid in RATES.items() for m in (5, 90)]
         store_bars(conn, bars, now)
+        hour = now.replace(minute=0, second=0, microsecond=0)  # hourly bars for 1T and 1M (D-097)
+        hours = [(t, hour - timedelta(hours=h), 58.0 + h / 1000) for t in tickers for h in range(2, 24 * 35, 3)]
+        hours += [(f"{c}PLN=X", hour - timedelta(hours=h), mid) for c, mid in RATES.items() for h in range(2, 840, 6)]
+        store_bars(conn, hours, now, replace=False)
         conn.commit()
     return settings
 
@@ -80,6 +85,38 @@ def test_one_day_on_portfel_shows_hours_and_the_previous_close(data_dir, monkeyp
     at.run()
     captions = " ".join(c.value for c in at.caption)
     assert "co 5 minut" in captions and "względem zamknięcia" in captions
+
+
+@pytest.mark.parametrize("page", ["portfolio", "returns"])
+def test_a_week_is_drawn_every_hour(data_dir, monkeypatch, page):
+    """D-097: 1T from the hourly bars, the main chart and Zwroty's TWR every hour."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    at = AppTest.from_file(PAGES[page], default_timeout=90)
+    at.session_state[PERIOD_KEYS[page]] = "1T"
+    at.run()
+    assert not at.exception, at.exception
+    assert any("co godzinę" in c.value for c in at.caption)
+    assert not any(b.label == "Pobierz notowania godzinowe" for b in at.button)
+
+
+def test_a_week_without_hourly_bars_offers_to_fetch_them(data_dir, monkeypatch):
+    """Offline, the hourly bars come only on request (D-031): the days stay as they were, with a button."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    with closing(sqlite3.connect(data_dir.db_path)) as conn:
+        saved = conn.execute("SELECT ticker, ts, price FROM intraday_quotes").fetchall()
+        conn.execute("DELETE FROM intraday_quotes")
+        conn.commit()
+    try:
+        at = AppTest.from_file(PAGES["portfolio"], default_timeout=90)
+        at.session_state["period"] = "1T"
+        at.run()
+        assert not at.exception, at.exception
+        assert any(b.label == "Pobierz notowania godzinowe" for b in at.button)
+        assert not any("co godzinę" in c.value for c in at.caption if "Wynik" in c.value or "zysk" in c.value)
+    finally:
+        with closing(sqlite3.connect(data_dir.db_path)) as conn:
+            conn.executemany("INSERT INTO intraday_quotes (ticker, ts, price) VALUES (?, ?, ?)", saved)
+            conn.commit()
 
 
 def test_one_day_on_zwroty_shows_the_composition_every_hour(data_dir, monkeypatch):

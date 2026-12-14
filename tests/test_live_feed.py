@@ -68,10 +68,11 @@ class FakeBars:
     """5-minute bars: two per symbol, the last one a minute before the clock's now."""
 
     def __init__(self, clock):
-        self.clock, self.calls = clock, []
+        self.clock, self.calls, self.intervals = clock, [], []
 
-    def bars(self, ticker):
+    def bars(self, ticker, interval="5m"):
         self.calls.append(ticker)
+        self.intervals.append(interval)
         price = 4.0 if ticker.endswith("PLN=X") else 100.0
         now = self.clock.moment
         return [(now - timedelta(minutes=6), price * 0.99), (now - timedelta(minutes=1), price)]
@@ -273,20 +274,24 @@ def _wait_for(condition, timeout: float = 5.0) -> None:
 
 
 def test_feed_keeps_the_intraday_bars(imported):
-    """D-070: 5-minute bars when the feed starts, then every 15 minutes while something trades."""
+    """D-070: 5-minute bars when the feed starts, then every 15 minutes while something trades; the hourly bars of
+    1T and 1M with the first ones, then every 6 hours (D-097)."""
     go_online(imported)
     clock = Clock(MONDAY_US_OPEN)
     bars = FakeBars(clock)
     feed = make_feed(imported, clock, poll_client=FakeQuotes(), bar_client=bars)
     feed.step()
-    first = len(bars.calls)
-    assert first and "USDPLN=X" in bars.calls
+    symbols = bars.intervals.count("5m")
+    assert symbols and "USDPLN=X" in bars.calls and bars.intervals.count("1h") == symbols
     clock.advance(600)
     feed.step()
-    assert len(bars.calls) == first
+    assert len(bars.calls) == 2 * symbols
     clock.advance(301)
     feed.step()
-    assert len(bars.calls) == 2 * first
+    assert bars.intervals.count("5m") == 2 * symbols and bars.intervals.count("1h") == symbols
+    clock.advance(6 * 3600)
+    feed.step()
+    assert bars.intervals.count("1h") == 2 * symbols
     quotes = read_intraday(imported.db_path, clock.moment - timedelta(hours=1), clock.moment)
     assert "NVDA" in quotes.columns and len(quotes) >= 3  # bars plus the polled live quotes
 

@@ -27,6 +27,11 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- **"1T" and "1M" every hour:** the charts of a week or a month are no longer a few straight segments. The main
+  chart on Portfel, the tiles' small charts and their "Pełny wykres", and on Zwroty the TWR, the falls from the peak
+  and the split into prices and currencies are drawn every hour from Yahoo's hourly prices, with weekends left out
+  of the axis. Each line still starts at the period's starting value and ends at the figures above it. Online the
+  hourly prices are fetched on their own; offline a "Pobierz notowania godzinowe" button fetches them when you ask.
 - **Portfel is a daily check:** it answers how you are doing in the period, whether you beat the S&P 500 and what
   your money is in today. Eight tiles in two rows: "Wartość portfela", "Dzisiaj", "Wynik w okresie", "Czy pobiłeś
   giełdę?"; then "Wynik na walutach", "Wpłacony kapitał", "Zysk do wpłat" and "Rocznie od początku". One main chart, the result in the period in zł (green above zero, red

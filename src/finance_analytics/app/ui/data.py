@@ -15,6 +15,7 @@ from finance_analytics import reports
 from finance_analytics.config import Settings
 from finance_analytics.market.feed import fx_trading, markets_active
 from finance_analytics.market.intraday import read_intraday
+from finance_analytics.market.intraday import version as intraday_version
 from finance_analytics.market.live import read_live
 from finance_analytics.portfolio.benchmark import (
     BENCHMARK_CURRENCY,
@@ -23,7 +24,15 @@ from finance_analytics.portfolio.benchmark import (
     index_in_own_currency,
     index_in_pln,
 )
-from finance_analytics.portfolio.intraday import DayWindow, Intraday, day_window, intraday_values
+from finance_analytics.portfolio.intraday import (
+    DayWindow,
+    Intraday,
+    Span,
+    day_window,
+    intraday_values,
+    span_values,
+    span_window,
+)
 from finance_analytics.portfolio.slicing import Slice, slice_valuation
 from finance_analytics.portfolio.today import today_result
 from finance_analytics.portfolio.valuation import (
@@ -43,6 +52,9 @@ from ui.theme import ASSET_CLASS_LABELS, OTHER_LABEL, Mode, color_map
 
 RANGES = ["1D", "1T", "1M", "3M", "YTD", "1R", "3L", "Maks."]
 ONE_DAY = "1D"  # the day of the "Dzisiaj" tile, every 5 minutes (D-070)
+HOURLY_RANGES = ("1T", "1M")  # every hour, from the hourly bars (D-097)
+# Sparkline points of the hourly ranges: a few per day is all a tile's width shows.
+HOURLY_TREND = {"1T": "2h", "1M": "6h"}
 DAILY_POINTS_DAYS = 14  # a period this short (1T) gets daily points in sparklines and bars, not weekly (D-078)
 # The portfolio filter of Portfel (D-085, D-087): asset classes and instruments, kept in the session.
 FILTER_CLASSES = "filter_classes"
@@ -338,3 +350,50 @@ def load_intraday(settings: Settings, v: Valuation, window: DayWindow) -> Intrad
     """The portfolio every 5 minutes within `window`, from the saved intraday quotes (D-070)."""
     quotes = read_intraday(settings.db_path, window.start, window.end)
     return intraday_values(v, window, quotes)
+
+
+@dataclass(frozen=True)
+class SpanQuotes:
+    span: Span
+    quotes: pd.DataFrame  # UTC moments x tickers, as `read_intraday`
+    ready: bool  # the quotes reach back to the span's start (else the page keeps its daily points)
+
+    @property
+    def index(self) -> pd.Series:
+        """The S&P 500 (price index, D-091) at the saved moments; empty when it was never fetched."""
+        column = INTRADAY_TICKER
+        return self.quotes[column] if column in self.quotes.columns else pd.Series(dtype=float)
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _older_quotes(db_path: str, start: datetime, cut: datetime, version: tuple) -> pd.DataFrame:
+    return read_intraday(Path(db_path), start, cut, coarse_before=cut)
+
+
+# Tolerated gap between the span's start and its oldest quote: a weekend, or a weekend and a holiday.
+SPAN_SLACK = timedelta(days=3)
+
+
+def load_span_quotes(settings: Settings, v: Valuation, first: pd.Timestamp, now: datetime | None = None) -> SpanQuotes:
+    """The quotes of 1T or 1M (D-097): from the end of `first` to now. The older ones, on full and half hours, come
+    from the cache until a fetch adds some (`intraday.version`); the last hour's are read on every live redraw."""
+    now = now or datetime.now(UTC)
+    span = span_window(first, v.total.index[-1], now)
+    cut = pd.Timestamp(now).tz_convert("UTC").floor("h").to_pydatetime()
+    older = _older_quotes(str(settings.db_path), span.start, cut, intraday_version(settings.db_path, cut))
+    recent = read_intraday(settings.db_path, cut, span.end, lookback=timedelta(0)) if span.end >= cut else None
+    if recent is None or recent.empty:
+        quotes = older
+    elif older.empty:
+        quotes = recent
+    else:
+        quotes = pd.concat([older, recent]).groupby(level=0).last()
+    oldest = quotes.index.min() if len(quotes) else None
+    return SpanQuotes(span, quotes, oldest is not None and oldest <= pd.Timestamp(span.start) + SPAN_SLACK)
+
+
+def load_span(settings: Settings, v: Valuation, first: pd.Timestamp, now: datetime | None = None
+              ) -> tuple[SpanQuotes, Intraday]:
+    """The portfolio every hour from the end of `first` to now (1T, 1M, D-097)."""
+    sq = load_span_quotes(settings, v, first, now)
+    return sq, span_values(v, sq.span, sq.quotes)

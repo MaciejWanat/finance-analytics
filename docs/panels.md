@@ -52,7 +52,7 @@ Profiled times are about 1.5–2× the real ones.
   online mode, `headline()` and `positions()`, every `live_every(preferences)`. Offline: no timer. A fragment run
   that finds a new day, or a change of market pace, reruns the whole page.
 - **Inputs:** `ui.data.load_valuation` (positions, cash ledger, prices, NBP rates, bonds, bank balances,
-  `live_quotes`; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D), `config/settings.yaml` (also the period it opens on).
+  `live_quotes`; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D every 5 minutes; 1T and 1M every hour, D-097), `config/settings.yaml` (also the period it opens on).
 - **Computed once per data version:** the valuation of the whole history (`_history`); the CPI factor; the S&P 500
   in dollars for "Czy pobiłeś giełdę?" (`ui.data.load_benchmark(in_pln=False)`, D-090); "Alokacja dziś"
   (`ui.data.composition` of the last day, drawn by `components.allocation`: a thin bar and each part's figures,
@@ -74,7 +74,11 @@ Profiled times are about 1.5–2× the real ones.
     TWR index already computed for the tile, the shadow's `growth`). With the
     page's filter on, the part's valuation (`slicing.slice_valuation`: one pivot of quantities and unit values per
     position over the calendar) is cached per live key and filter (`_sliced`, 6 entries). With 1D also `one_day` and `load_intraday`
-    (`intraday_values`, every row × every 5 minutes, vectorised).
+    (`intraday_values`, every row × every 5 minutes, vectorised). With 1T and 1M (D-097) `load_span`: the quotes
+    before the current hour cached per `market.intraday.version` (one count query), the current hour read fresh,
+    then `span_values` (every daily row × its day's hours, vectorised; ~26 000 rows in 1M), the pin to the period's
+    figures, `moment_index`, and the hourly shadow S&P 500 (`benchmark.compare` once more on the hourly values).
+    Measured on the demo: ~35 ms (1T), ~50 ms (1M) on top of the daily work.
   - `positions()`: holdings on the last day, cost of open lots, 90-day result trends
     (`returns.position_result_trends`, one as-of join), "Wynik %" in the instrument's currency
     (`returns.position_local_results`, one rate lookup per open lot), "Dzisiaj %" per position (`today_result` for
@@ -96,12 +100,14 @@ Profiled times are about 1.5–2× the real ones.
   app at most once a minute when new live quotes arrived (`main.LIVE_PAGES`). Kept that way after measuring
   (D-071): ~170 ms per run (Maks.), ~220 ms (1D).
 - **Inputs:** `load_valuation` (the whole portfolio; the filter is on Portfel only, D-087), `cpi_monthly`,
-  `intraday_quotes` (1D).
+  `intraday_quotes` (1D; 1T and 1M every hour, D-097).
 - **Computed once per data version:** the valuation of the history (`_history`).
 - **Computed on every redraw:** live valuation (`apply_live`), TWR and XIRR for the portfolio and each account,
   drawdowns, monthly returns heatmap, attribution (prices × currencies × other), the composition over time
   ("Skład portfela w czasie", `ui.data.composition` of every day, then bars per day, week or month; moved from
-  Portfel, D-092); 1D: `load_intraday`, and the composition's hourly bars from its rows (`Composition.fold`).
+  Portfel, D-092); 1D: `load_intraday`, and the composition's hourly bars from its rows (`Composition.fold`);
+  1T and 1M: `load_span` as on Portfel (older quotes cached), then the hourly TWR per account, the drawdown and
+  the chained price / currency split (`Intraday.split(flows)`), each pinned to its daily figure.
 - **Sent to the browser:** the whole page on each run: KPI row, TWR line chart, drawdown chart, heatmap, tables,
   the composition bars.
 

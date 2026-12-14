@@ -413,3 +413,24 @@ def test_allocation_puts_each_parts_figures_under_a_thin_bar():
     assert "repeat(4, minmax(0, 1fr))" in out  # one row for up to six parts
     eight = pd.Series({f"P{i}": 10.0 - i for i in range(8)})
     assert "repeat(4, minmax(0, 1fr))" in allocation_html(eight, {}, "light")  # two rows of four
+
+
+def test_hourly_charts_hide_weekends_and_drop_their_points():
+    """D-097: 1T and 1M every hour; the axis jumps from Friday to Monday, with the hour in the hover."""
+    from ui.charts import is_hourly, result_chart
+
+    hours = pd.date_range("2026-12-10", "2026-12-15", freq="h", tz="Europe/Warsaw")  # Thursday to Tuesday
+    assert is_hourly(hours) and is_hourly(hours.as_unit("us"))  # whatever unit pandas picked
+    assert not is_hourly(pd.date_range("2026-12-10", periods=50, freq="5min", tz="Europe/Warsaw"))  # 1D
+    assert not is_hourly(pd.date_range("2026-12-10", periods=50, freq="D"))  # daily
+    result = pd.Series(range(len(hours)), index=hours, dtype=float)
+    fig = result_chart(result, mode="light", reference=result * 2, reference_name="S&P 500",
+                       pct=result / 100)
+    assert fig.layout.xaxis.rangebreaks[0].bounds == ("sat", "mon")
+    assert fig.layout.xaxis.hoverformat == "%d.%m %H:%M"
+    line = fig.data[-2]
+    shown = pd.DatetimeIndex(line.x)
+    assert (shown.day_of_week < 5).all() and len(shown) == (hours.day_of_week < 5).sum()
+    assert line.customdata.tolist() == (result[hours.day_of_week < 5] / 100).tolist()
+    daily = result_chart(pd.Series([0.0, 1.0, 2.0], index=pd.date_range("2026-12-10", periods=3)), mode="light")
+    assert not daily.layout.xaxis.rangebreaks

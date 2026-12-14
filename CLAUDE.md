@@ -95,14 +95,15 @@ report, never from memory.
     - `cache.py` for the covered ranges (`fetch_log`);
     - `live.py`: live quotes in online mode (polling client, `live_quotes`); `auto.py`: the daily auto-update schedule.
     - `feed.py`: the background live price feed: polling or Yahoo's stream, in its own thread (D-069).
-    - `intraday.py`: 5-minute bars and live points in `intraday_quotes` for the 1D range (D-070).
+    - `intraday.py`: 5-minute bars and live points in `intraday_quotes` for 1D (D-070), hourly bars for 1T and 1M (D-097).
     - `hours.py`: hours, holidays and pre/post-market of the US, London, Xetra and GPW, from rules only, no network
       (sidebar list D-068, session-based "Dzisiaj" D-067).
   - `portfolio/`: pandas maths, pure functions of their inputs.
     - `valuation.py`: daily holdings and PLN value of positions, broker cash, bonds and bank cash (D-019, D-026, D-027); `MODEL_VERSION` keys the UI cache.
     - `returns.py`: TWR, XIRR, drawdown, monthly returns (D-022).
     - `today.py`: the "Dzisiaj" tile: which day or US session it shows and its result (D-063, D-067).
-    - `intraday.py`: the portfolio within one day every 5 minutes, anchored to the daily valuation (D-070).
+    - `intraday.py`: the portfolio within one day every 5 minutes (D-070) and over 1T / 1M every hour (D-097),
+      anchored to the daily valuation.
     - `attribution.py`: the PLN return split into prices × currencies × other (D-023).
     - `slicing.py`: a filtered part of the portfolio (asset classes, instruments) with its own flows (D-085).
     - `dividends.py`: dividends in PLN at NBP D-1 and the PIT-38 estimate (D-024).

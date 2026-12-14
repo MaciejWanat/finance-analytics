@@ -11,7 +11,7 @@ from typing import Literal
 import pandas as pd
 import streamlit as st
 
-from ui.charts import current_mode, detail_chart, is_intraday, show_detail, show_spark, sparkline
+from ui.charts import current_mode, detail_chart, is_hourly, is_intraday, show_detail, show_spark, sparkline
 from ui.fmt import MINUS, fmt_money, fmt_number, fmt_pct
 from ui.live_search import live_search
 from ui.theme import TOKENS
@@ -331,8 +331,10 @@ def _open_detail(kpi: Kpi, today: pd.Series | None = None) -> None:
     def detail() -> None:
         if kpi.series_note:
             st.caption(kpi.series_note)
+        hourly = today is not None and is_hourly(today.index)
         st.caption("Przybliżaj kółkiem myszy albo zaznaczając obszar; dwuklik przywraca cały widok."
-                   + (" „1D” pokazuje dzisiejszy dzień co 5 minut." if today is not None else ""))
+                   + (" Wybrany okres jest co godzinę, bez weekendów." if hourly
+                      else " „1D” pokazuje dzisiejszy dzień co 5 minut." if today is not None else ""))
         show_detail(detail_chart(kpi.series, name=kpi.label, mode=current_mode(), kind=kpi.trend_kind,
                                  start=kpi.series_start, today=today), key=f"kpi_detail_{kpi.label}",
                     # Zoom survives live redraws; another period (its start, daily or within a day) starts afresh.

@@ -12,7 +12,8 @@ delays a page, and writes to `live_quotes`; pages only read the database. Two so
   the stream stays silent about while a market trades are polled every 5 minutes instead.
 
 It also keeps the 5-minute bars of the "1D" range (`market.intraday`, D-070): when it starts, then every
-15 minutes while some market or currencies trade.
+15 minutes while some market or currencies trade; and the hourly bars of 1T and 1M (D-097) along with them, when it
+first starts and then every 6 hours.
 
 The feed runs only in online mode (checked before every connection and on every tick) and only while someone
 looks at the app: pages call `touch()`; after 2 minutes without it the thread ends and the connection closes.
@@ -46,6 +47,7 @@ RESUBSCRIBE_EVERY = 300.0  # follow the holdings (a new purchase) in stream mode
 SILENT_AFTER = 300.0  # a subscribed ticker without a tick for this long is polled instead
 RECONNECT_DELAYS = (5.0, 10.0, 20.0, 40.0, 60.0)
 INTRADAY_EVERY = 900.0  # 5-minute bars for the 1D range (D-070)
+HOURLY_EVERY = 6 * 3600.0  # hourly bars for 1T and 1M (D-097): the 5-minute ones cover the last days meanwhile
 # A stream that sends nothing at all for this long while a market trades is treated as broken (D-075): Yahoo may
 # keep the connection open without pushing a single price.
 STREAM_MUTE_AFTER = 60.0
@@ -165,6 +167,7 @@ class LiveFeed:
         # intraday bars
         self._next_intraday = 0.0
         self._intraday_done = False
+        self._next_hourly = 0.0  # the feed object outlives its thread, so a restart within 6 hours skips them
 
     # ------------------------------------------------------------------------------------- public
 
@@ -238,15 +241,17 @@ class LiveFeed:
 
     def _intraday_step(self) -> None:
         """5-minute bars once at the start (the last session, also at the weekend), then every 15 minutes
-        while something trades."""
+        while something trades; the hourly bars with them at the start and every 6 hours (D-097)."""
         now, moment = self.now(), self.clock()
         if moment < self._next_intraday:
             return
         self._next_intraday = moment + INTRADAY_EVERY
         if self._intraday_done and not (markets_active(now) or fx_trading(now)):
             return
+        hourly = moment >= self._next_hourly
         try:
-            update_intraday(self.settings, live_symbols(self.settings), client=self.bar_client, now=now)
+            update_intraday(self.settings, live_symbols(self.settings), client=self.bar_client, now=now,
+                            hourly=hourly)
         except YahooRateLimitError:
             self._next_intraday = moment + RATE_LIMIT_PAUSE
             self._next_poll = max(self._next_poll, moment + RATE_LIMIT_PAUSE)
@@ -255,6 +260,8 @@ class LiveFeed:
             self._next_intraday = moment + QUIET_POLL
             return
         self._intraday_done = True
+        if hourly:
+            self._next_hourly = moment + HOURLY_EVERY
 
     # ------------------------------------------------------------------------------------------ poll
 

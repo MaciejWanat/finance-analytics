@@ -16,6 +16,8 @@ from ui.data import (
     BREAKDOWNS,
     DAILY_POINTS_DAYS,
     FULL_RUN,
+    HOURLY_RANGES,
+    HOURLY_TREND,
     ONE_DAY,
     RANGES,
     composition,
@@ -23,6 +25,7 @@ from ui.data import (
     load_benchmark,
     load_index_day,
     load_intraday,
+    load_span,
     load_valuation,
     one_day,
     period_start,
@@ -40,6 +43,7 @@ from finance_analytics.market.live import live_symbols
 from finance_analytics.portfolio import inflation
 from finance_analytics.portfolio.attribution import daily_sources, fx_pnl
 from finance_analytics.portfolio.benchmark import compare, compare_day
+from finance_analytics.portfolio.intraday import moment_days, moment_flows, moment_index, pinned
 from finance_analytics.portfolio.returns import (
     period_return,
     period_xirr,
@@ -130,6 +134,8 @@ UNIT = "w dzisiejszych złotych" if real_view else "w PLN"
 DAY = one_day(settings, v) if period == ONE_DAY else None
 start = period_start(period, total.index[0], end, day_base=DAY.base if DAY else None)
 INTRADAY_TREND = "15min"  # sparkline points within one day
+HOURLY = period in HOURLY_RANGES  # 1T and 1M: the curves every hour (D-097)
+MOVES = ["value_pln", "fx_pln", "px_pln", "rate_pln", "fx_move", "px_move"]  # what "Po inflacji" scales
 # What the value chart shows: a new period or unit resets its zoom; live redraws keep it (D-072).
 CHART_VIEW = f"{period}|{real_view}"
 
@@ -139,8 +145,44 @@ def day_values(v, window):
     intra = load_intraday(settings, v, window)
     if factor is not None and len(intra.rows):
         scale = float(factor.get(window.day, 1.0))
-        intra.rows[["value_pln", "fx_pln"]] *= scale
+        intra.rows[MOVES] *= scale
     return intra
+
+
+def hour_values(v):
+    """The 1T or 1M rows of a valuation every hour (D-097), in today's złoty with "Po inflacji" (each moment by the
+    factor of its day). None until the saved quotes reach back to the period start."""
+    quotes, intra = load_span(settings, v, start)
+    if not quotes.ready or len(intra.rows) == 0:
+        return quotes, None
+    if factor is not None:
+        days = moment_days(pd.DatetimeIndex(intra.rows["ts"]))
+        intra.rows[MOVES] = intra.rows[MOVES].mul(factor.reindex(days).fillna(1.0).to_numpy(), axis=0)
+    return quotes, intra
+
+
+def weekdays(series: pd.Series) -> pd.Series:
+    """Without Saturday and Sunday, like the hourly charts' axes (D-097)."""
+    return series[series.index.day_of_week < 5]
+
+
+def fetch_hours_button() -> None:
+    """Offline the hourly quotes of 1T and 1M come only on request (D-031, D-097), like the 1D button."""
+    busy = st.session_state.get("hourly_fetching", False)
+    if st.button("Pobierz notowania godzinowe", icon="spinner" if busy else ":material/download:", disabled=busy,
+                 help=G["hourly_fetch"], key="hourly_fetch"):
+        st.session_state["hourly_fetching"] = True
+        st.rerun(scope="fragment")
+    if busy:
+        try:
+            update_intraday(settings, live_symbols(settings), manual=True, hourly=True)
+        except Exception as exc:  # the network or Yahoo refused: say so, keep the page
+            st.session_state["hourly_error"] = str(exc)
+        finally:
+            st.session_state["hourly_fetching"] = False
+        st.rerun(scope="fragment")
+    if error := st.session_state.pop("hourly_error", None):
+        st.warning(f"Nie udało się pobrać notowań: {error}", icon=":material/sync_problem:")
 
 
 def fetch_today_button() -> None:
@@ -221,6 +263,10 @@ def headline() -> None:
     day = one_day(settings, v) if DAY is not None else None  # its end moves with the clock
     intra = day_values(v, day) if day is not None else None
     curve = intra.total if intra is not None else None
+    # 1T and 1M (D-097): every hour, the market value pinned to the period's base close; None until the quotes
+    # reach back to the start (the daily points meanwhile).
+    hour_quotes, hours = hour_values(v) if HOURLY else (None, None)
+    hcurve = pinned(hours.total, float(window.iloc[0])) if hours is not None else None
     # ------------------------------------------------------------------------------------------- KPIs
     value_now = total.iloc[-1]
     in_window = flows[(flows.index > start) & (flows.index <= end)].sum()
@@ -235,14 +281,17 @@ def headline() -> None:
     step = "D" if span <= DAILY_POINTS_DAYS else "W-FRI" if span <= 180 else "ME"
 
     def trend(series: pd.Series, decimals: int = 0) -> list[float]:
+        if series.index.tz is not None and HOURLY:  # every hour (1T, 1M): a few points a day, no weekends
+            return weekdays(series.resample(HOURLY_TREND[period]).last().dropna()).round(decimals).tolist()
         if series.index.tz is not None:  # within one day (1D)
             return series.resample(INTRADAY_TREND).last().dropna().round(decimals).tolist()
         return series[series.index >= start].resample(step).last().dropna().round(decimals).tolist()
 
-    period_result = total - window.iloc[0] - (cumulative_flows - cumulative_flows.asof(start))
+    daily_result = total - window.iloc[0] - (cumulative_flows - cumulative_flows.asof(start))
+    period_result = daily_result
     # How far below the money put in the portfolio has been (D-049): (value - deposits) / deposits.
     uw = underwater(total, cumulative_flows, start)
-    in_window_ratio = uw.series[uw.series.index >= start].dropna()
+    in_window_ratio = daily_ratio = uw.series[uw.series.index >= start].dropna()
     lowest = (f"min. {fmt_pct(uw.worst)} ({uw.day:%m.%Y})" if uw.worst is not None and uw.worst < 0
               else "nigdy poniżej wpłat" if uw.worst is not None else None)
     ratio_help = (G["profit_ratio"]
@@ -273,6 +322,17 @@ def headline() -> None:
         deposits = cumulative_flows.iloc[-1]
         contributed_ratio = (curve - deposits) / deposits if deposits > 0 else None
         in_window_ratio = contributed_ratio if contributed_ratio is not None else in_window_ratio
+    deposits_hours = None
+    if hcurve is not None:
+        # Every hour (D-097): the curves from the hourly values; the deposits of a day enter at its first hour. The
+        # tile numbers stay the daily ones: the value curve ends at today's valuation, and the currency curve (rates
+        # at market, every hour) is pinned like it, from zero to the tile's amount at NBP rates, so it is measured
+        # from the same base as "Wynik w okresie".
+        paid = moment_flows(hcurve.index, flows).cumsum()
+        period_result = hcurve - window.iloc[0] - paid
+        fx_cumulative = pinned(hours.fx_part, 0.0, fx_total)
+        deposits_hours = float(cumulative_flows.asof(start)) + paid
+        in_window_ratio = ((hcurve - deposits_hours) / deposits_hours).where(deposits_hours > 0).dropna()
 
     # The tile shows the two currencies that mattered most as coloured badges; the help lists all of them.
     fx_badges = [(f"{currency} {_short(amount)}", float(amount)) for currency, amount in fx_by_currency.head(2).items()]
@@ -324,9 +384,11 @@ def headline() -> None:
         intra_today = today_parts["intra"]
         return intra_today if intra_today is not None and len(intra_today.rows) else None
 
-    def from_today(make):
+    def from_today(make, hourly: pd.Series | None = None):
         if curve is not None:  # the 1D period: the series are within the day already
             return None
+        if hcurve is not None:  # 1T and 1M: the period every hour after the daily history (D-097)
+            return lambda: hourly
 
         def build():
             curves = today_curves()
@@ -341,10 +403,43 @@ def headline() -> None:
     vs = compare(v.total, nominal_flows, index_usd, start, fx_daily=nominal_sources["fx"])
     # 1D (D-091): the same shadow every 5 minutes, from the S&P 500's own moves since the start of the day and the
     # portfolio's currency moves at market rates, so the tile and both charts follow the day as it goes.
-    vs_day = None
+    vs_day = vs_hours = None
     if curve is not None:
         vs_day = compare_day(curve, load_index_day(settings, day), intra.fx_part)
-    if vs_day is not None:
+    if hcurve is not None:
+        # 1T and 1M (D-097): the same shadow every hour, from the S&P 500's hourly bars and the portfolio's currency
+        # moves at market rates; deposits buy it at the first hour of their day.
+        level = hour_quotes.index.dropna()
+        level = level[level > 0]
+        if len(level):
+            level = level.reindex(level.index.union(hcurve.index.tz_convert("UTC"))).ffill()
+            level = pd.Series(level.reindex(hcurve.index.tz_convert("UTC")).to_numpy(), index=hcurve.index)
+            # Like 1D's: the market values from the market value at the start, so the gap leaves out the start's
+            # NBP-vs-market difference; the shadow is then drawn with the same pin as the portfolio.
+            fx_steps = hours.rows.groupby("ts")["fx_move"].sum().reindex(hcurve.index).fillna(0.0)
+            market = hours.total
+            vs_hours = compare(market, moment_flows(market.index, flows), level, market.index[0], fx_daily=fx_steps)
+    if vs_hours is not None and len(vs_hours.gap) > 1:
+        gap = vs_hours.gap
+        gap_now = float(gap.iloc[-1])
+        daily_gap = None
+        if vs is not None and len(vs.gap) > 1:
+            daily_gap = vs.gap * factor.reindex(vs.gap.index).fillna(1.0) if factor is not None else vs.gap
+        market_tile = Kpi(
+            "Czy pobiłeś giełdę?", "Tak" if vs_hours.beaten else "Nie",
+            delta=("+" if gap_now > 0 else "") + fmt_money_compact(gap_now),
+            help=G["beat_market"]
+            + f" Różnica: {fmt_money(gap_now, decimals=0, signed=True)}"
+            + (" w dzisiejszych złotych" if real_view else "")
+            + f". W tym okresie Twój portfel bez wpływu walut zarobił {fmt_pct(vs_hours.own_return, 2)}, a S&P 500 "
+              f"{fmt_pct(vs_hours.index_return, 2)} w dolarach. " + G["beat_market_hours"],
+            trend=trend(gap), trend_water=True,
+            series=daily_gap if daily_gap is not None else gap, series_start=start,
+            series_today=(lambda: gap) if daily_gap is not None else None,
+            series_note="Twój portfel minus portfel-cień, który za te same wpłaty, w te same dni, kupował indeks "
+                        "S&P 500 w tych samych walutach co Ty; w wybranym okresie co godzinę. Powyżej zera wygrywasz "
+                        "z indeksem, poniżej przegrywasz.")
+    elif vs_day is not None:
         gap = vs_day.gap(curve)
         gap_now = float(gap.iloc[-1])
         first = float(curve.iloc[0])
@@ -411,7 +506,10 @@ def headline() -> None:
                         + {"D": "dnia", "W-FRI": "tygodnia"}.get(freq, "miesiąca")
                         + ". Nie zależy od wybranego okresu: zmienia się tylko z wynikiem i wpłatami.")
     deposits_now = float(cumulative_flows.iloc[-1])
-    fx_before_today = float(fx_cumulative.iloc[-2]) if curve is None and len(fx_cumulative) > 1 else 0.0
+    moments = curve is not None or hcurve is not None  # the curves are moments, not days
+    fx_before_today = float(fx_cumulative.iloc[-2]) if not moments and len(fx_cumulative) > 1 else 0.0
+    every = ("co 5 minut." if curve is not None else "dzień po dniu, w wybranym okresie co godzinę."
+             if hcurve is not None else "dzień po dniu.")
     # The daily check (D-092): value, today, the period's result and the S&P 500; then currencies, the money put in,
     # profit vs deposits and the annual rate from the first day (D-095). Two rows of four, so every label stays
     # readable; "Dzisiaj (model USA)" (D-094) will go after "Dzisiaj".
@@ -419,11 +517,11 @@ def headline() -> None:
         Kpi("Wartość portfela", fmt_money_compact(value_now),
             delta=fmt_money_compact(value_now - window.iloc[0]).replace("−", "-"),
             help="Przyrost wartości w wybranym okresie, razem z wpłatami (procent byłby mylący przy "
-                 "małej wartości startowej).", trend=trend(curve if curve is not None else total),
+                 "małej wartości startowej).",
+            trend=trend(curve if curve is not None else hcurve if hcurve is not None else total),
             series=curve if curve is not None else total, series_start=start,
-            series_today=from_today(lambda c: c.total),
-            series_note=f"Wartość wszystkich rachunków {UNIT}, "
-                        + ("co 5 minut." if curve is not None else "dzień po dniu.")),
+            series_today=from_today(lambda c: c.total, hcurve),
+            series_note=f"Wartość wszystkich rachunków {UNIT}, {every}"),
         Kpi("Dzisiaj", fmt_pct(today[1], 2) if today else "–",
             delta=None if today else "brak poprzedniej sesji", delta_color="off", badges=today_badges,
             help=today_help,
@@ -433,31 +531,35 @@ def headline() -> None:
             delta=f"{fmt_pct(twr_period)} TWR" + (" realnie" if real_view else ""),
             help=G["result_period"],
             trend=trend(period_result), trend_water=True,
-            series=period_result if curve is not None else period_result[period_result.index >= start],
-            series_today=from_today(lambda c: c.total - window.iloc[0] - in_window),
+            series=period_result if curve is not None else daily_result[daily_result.index >= start],
+            series_today=from_today(lambda c: c.total - window.iloc[0] - in_window, period_result),
             series_note="Zysk lub strata od początku wybranego okresu, bez wpłat i wypłat. Inny okres wybierzesz "
                         "nad kafelkami."),
         market_tile,
         Kpi("Wynik na walutach", fmt_money(fx_total, decimals=0, signed=True) if len(fx_by_currency) else "–",
             delta=None if fx_badges else "brak walut obcych", delta_color="off", badges=fx_badges, help=fx_help,
-            trend=trend(fx_cumulative) if curve is not None
+            trend=trend(fx_cumulative) if moments
             else fx_cumulative.resample(step).last().dropna().round(0).tolist(), trend_water=True,
-            series=fx_cumulative, series_today=from_today(lambda c: fx_before_today + c.fx_part),
+            series=fx_cumulative,
+            series_today=None if hcurve is not None else from_today(lambda c: fx_before_today + c.fx_part),
             series_note="Zysk (+) lub strata (−) na samych kursach walut, narastająco od początku okresu: wartość "
                         + ("w walucie razy zmiana kursu rynkowego, co 5 minut." if curve is not None
+                           else "w walucie razy zmiana kursu rynkowego, co godzinę; koniec to kwota z kafelka, z "
+                                "kursów NBP." if hcurve is not None
                            else "w walucie razy zmiana kursu NBP, dzień po dniu.")),
         Kpi("Wpłacony kapitał", fmt_money_compact(contributed), delta_color="off",
             delta=fmt_money_compact(in_window) + " w okresie" if in_window else None,
             help=G["contributed"] + (" Każda wpłata przeliczona na dzisiejsze złote." if real_view else ""),
-            trend=trend(pd.Series(contributed, index=curve.index) if curve is not None else cumulative_flows),
+            trend=trend(pd.Series(contributed, index=curve.index) if curve is not None
+                        else deposits_hours if deposits_hours is not None else cumulative_flows),
             series=cumulative_flows, series_start=start, series_note="Suma wpłat minus wypłaty, narastająco.",
-            series_today=from_today(lambda c: pd.Series(deposits_now, index=c.total.index))),
+            series_today=from_today(lambda c: pd.Series(deposits_now, index=c.total.index), deposits_hours)),
         Kpi("Zysk do wpłat", fmt_pct(uw.current) if uw.current is not None else "–",
             delta=lowest, delta_color="off", help=ratio_help,
-            trend=trend(in_window_ratio, 4) if curve is not None
+            trend=trend(in_window_ratio, 4) if moments
             else in_window_ratio.resample(step).last().dropna().round(4).tolist(),
-            trend_kind="pct", trend_water=True, series=in_window_ratio,
-            series_today=(from_today(lambda c: (c.total - deposits_now) / deposits_now)
+            trend_kind="pct", trend_water=True, series=in_window_ratio if curve is not None else daily_ratio,
+            series_today=(from_today(lambda c: (c.total - deposits_now) / deposits_now, in_window_ratio)
                           if deposits_now > 0 else None),
             series_note="(Wartość portfela − wpłaty) / wpłaty, dzień po dniu. Poniżej zera portfel był wart mniej "
                         "niż wpłacone pieniądze."),
@@ -474,12 +576,14 @@ def headline() -> None:
     live_note = (" Dzisiejsza wartość na żywo." if live_at and STREAMING
                  else f" Dzisiejsza wartość na żywo: ceny z {live_at.astimezone():%H:%M}." if live_at else "")
     if day is None:
-        span = f"od {window.index[0]:%d.%m.%Y} do {end:%d.%m.%Y}"
+        span = f"od {window.index[0]:%d.%m.%Y} do {end:%d.%m.%Y}" + (" co godzinę" if hcurve is not None else "")
+        hourly_help = " " + G["hourly"] if hcurve is not None else ""
         if measure == VALUE:
-            section("Wartość portfela", f"{unit}, {span}, razem z wpłatami.{live_note}", help=G["portfolio_value"])
+            section("Wartość portfela", f"{unit}, {span}, razem z wpłatami.{live_note}",
+                    help=G["portfolio_value"] + hourly_help)
         else:
             section("Wynik w okresie", f"{unit}: zysk lub strata {span}, bez wpłat i wypłat.{live_note}",
-                    help=G["result_period"])
+                    help=G["result_period"] + hourly_help)
     else:
         flat = f" Bez notowań w ciągu dnia (linia płaska): {', '.join(intra.missing)}." if intra.missing else ""
         span = f"{fmt_date(day.day)} co 5 minut, względem zamknięcia {fmt_date(day.base)}"
@@ -493,7 +597,15 @@ def headline() -> None:
     # result over the base close.
     base = float(window.iloc[0])
     shadow = shadow_result = shadow_pct = None
-    if day is None:
+    if hcurve is not None:
+        # Every hour (D-097): the TWR over the hours, its end pinned to the period's daily TWR of the tile.
+        result_series = period_result
+        result_pct = pinned(moment_index(hcurve, flows), 1.0, 1 + twr_period) - 1
+        if vs_hours is not None:
+            shadow = vs_hours.shadow + (hcurve - hours.total).reindex(vs_hours.shadow.index)
+            shadow_result = shadow - base - paid.reindex(shadow.index)
+            shadow_pct = vs_hours.growth - 1
+    elif day is None:
         result_series = period_result[period_result.index >= start]
         result_pct = (index / float(index.asof(start)) - 1).reindex(result_series.index)
         if vs is not None:
@@ -532,8 +644,9 @@ def headline() -> None:
             fetch_today_button()
         return
     if measure == VALUE and day is None:
-        show(area_total(window, name="Portfel", mode=mode, height=340, reference=shadow if with_index else None,
-                        reference_name=INDEX_NAME, pct=result_pct, reference_pct=shadow_pct),
+        show(area_total(hcurve if hcurve is not None else window, name="Portfel", mode=mode, height=340,
+                        reference=shadow if with_index else None, reference_name=INDEX_NAME, pct=result_pct,
+                        reference_pct=shadow_pct),
              key="main", live=True, view=view)
     elif measure == VALUE:
         show(intraday_chart(curve, baseline=base, until=day.until, mode=mode, height=340,
@@ -545,6 +658,14 @@ def headline() -> None:
                           reference_name=INDEX_NAME, until=day.until if day else None, pct=result_pct,
                           reference_pct=shadow_pct),
              key="main", live=True, view=view)
+    if HOURLY and hcurve is None:
+        # Under the chart, so the controls above it never move (D-060).
+        if preferences.online:
+            st.caption("Notowania godzinowe pobierają się w tle; do tego czasu wykresy mają punkty dzienne.")
+        else:
+            st.caption("Wykresy mają punkty dzienne: brak notowań godzinowych z tego okresu. W trybie offline "
+                       "aplikacja sama ich nie pobiera; możesz pobrać je jednorazowo przyciskiem.")
+            fetch_hours_button()
 
 
 headline()
