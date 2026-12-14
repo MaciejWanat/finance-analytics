@@ -1099,7 +1099,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a large step: a new page, a tax module (D-100), new market data (D-099) and the commission columns of the XTB export (D-101).
 
 ### D-099 Section A: the same money in other investments
-- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009)
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009); the series of MSCI World, the Polish market and gold, and the deposits line, amended by D-104
 - **Context:** the questions "how much would I have if I had invested only in X". The model of "Czy pobiłeś giełdę?" (D-080) already answers this for the S&P 500.
 - **Decision:**
   - **Model:** one shadow portfolio per alternative, as in D-080. On the period's first day it holds the alternative worth the portfolio's value; every later deposit buys it on its day, every withdrawal sells it. The answer is its value today and the difference to the portfolio.
@@ -1205,6 +1205,17 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Testing:** with a bank balance that fell by 500 zł, Portfel shows the value with the bank, the deposits without it and the annual rate of the investments, which differs from the rate with the bank.
 - **Consequences:** the page computes the valuation of the investments once per redraw instead of the whole portfolio's for the result tiles, so the cost is about the same as after D-102. On a portfolio with a foreign-currency bank account, "Wartość portfela" moves with that currency while "Wynik na walutach" no longer shows it.
 
+### D-104 Section A's series after checking the sources: IWDA for MSCI World, WIG20TR for the Polish market, deposits later
+- **Date:** 2026-12-14 · **Status:** Accepted (amends the lines of D-099; resolves Q-009 (b) to (d))
+- **Context:** D-099 left the MSCI World, WIG, gold and deposit series to be checked (Q-009). Checked on 2026-12-14; the findings are under *Integrations research*.
+- **Decision:**
+  - **MSCI World:** `IWDA.L`, the accumulating iShares Core MSCI World UCITS ETF, in USD on London, from 2009-09-25, converted at NBP USD rates like `^SP500TR`. Yahoo's MSCI indices are price indices (`^990100-USD-STRD`, no dividends), and its net and gross return variants have one day of history.
+  - **Polish market:** "WIG20TR" instead of "WIG": `ETFBW20TR.WA`, the Beta ETF WIG20TR certificates in PLN, dividends reinvested, from 2019-01-07. Yahoo has no history of WIG (`WIG.WA` has two rows). Before the first quote the line starts at it, with the portfolio's value that day and a note, as the bonds do (D-099).
+  - **Gold:** the NBP API `api.nbp.pl/api/cenyzlota/{start}/{end}/?format=json`, the price of 1 g of gold in PLN, from 2013-01-02, at most 367 days per request; fetched in `market/nbp.py` next to the FX rates.
+  - **"Lokaty" later:** NBP publishes the MIR statistics (xlsx from 01.2005) only on nbp.pl, which gives automated clients an empty page or an access error (curl, the in-app browser and a fetch from another network); api.nbp.pl does not carry them. The page is built without the line. It returns when the user downloads the file by hand and its layout is checked. The NBP reference rate less a margin was not taken: an assumed margin, not a market average.
+  - Section A has seven lines: Twój portfel, S&P 500, MSCI World, WIG20TR, Złoto, Obligacje skarbowe, Skarpeta.
+- **Consequences:** `^SP500TR` is a gross index, while `IWDA.L` and `ETFBW20TR.WA` are funds after their costs, so the S&P 500 line is favoured by a few tenths of a percent a year; each line's tooltip names its series. In "Na rękę" MSCI World and WIG20TR are taxed like any ETF (D-100).
+
 ---
 
 ## Open questions
@@ -1219,7 +1230,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-007 | Online mode: how to keep prices live, where the setting lives, how offline is enforced. | Resolved 2026-11-16 by D-021 |
 | Q-006 | XTB export details not yet confirmed: ~~(a) the text-only row in an empty *Closed Positions* sheet~~ resolved 2026-11-16: a `Profit/loss` total row; ~~(b) summary row before positions~~ resolved 2026-11-16: yes; (c) ~~cash operation types for sales and withdrawals~~ resolved 2026-11-17 by D-043 (`Stock sell`, `Withdrawal`, `Subaccount transfer`); still open: their comment formats, types for fees and FX conversion, and the *Closed Positions* value types, none of which appear in the sample; (d) on PLN/EUR accounts holding USD instruments, which currency `Amount`, `Value` and the profits are in. The mock assumes the account currency. | Open: needs a larger export or the user's answer |
 | Q-008 | Model portfolios (R-017): which published portfolios and their exact shares (categories, ranges or fixed weights, where published, how current); how the app's classes map onto them (treasury bonds, bank cash, an emergency fund, precious metals, broker cash); whether "how much is missing" is an amount to buy or a shift between classes; whether the source author may be named in the UI and the docs. | Open (2026-12-14): a separate `/grill-me` with research, after D-092 |
-| Q-009 | Data sources for "Co by było, gdyby…" (D-099, D-101), to check before building: (a) NBP MIR statistics: which series of new household deposits (term, PLN), file format, history from when; (b) a total-return MSCI World series on Yahoo (accumulating ETF or index, currency, history); (c) WIG with dividends on Yahoo, otherwise the line is dropped; (d) the NBP gold price API: still published, from 2013; (e) commissions: the columns are in the schema, but the sample shows only zeros; confirm on a masked inspector report with a non-zero commission. | Open (2026-12-14) |
+| Q-009 | Data sources for "Co by było, gdyby…" (D-099, D-101), to check before building: (a) NBP MIR statistics: which series of new household deposits (term, PLN), file format, history from when; (b) a total-return MSCI World series on Yahoo (accumulating ETF or index, currency, history); (c) WIG with dividends on Yahoo, otherwise the line is dropped; (d) the NBP gold price API: still published, from 2013; (e) commissions: the columns are in the schema, but the sample shows only zeros; confirm on a masked inspector report with a non-zero commission. | Partly resolved 2026-12-14 by D-104: (b) `IWDA.L`, (c) WIG20TR from `ETFBW20TR.WA` instead of WIG, (d) yes. Open: (a) nbp.pl refuses automated access, so the deposits line waits for a file downloaded by hand; (e) the user checks a masked inspector report. |
 
 ---
 
@@ -1266,3 +1277,11 @@ Public data sources:
   - NBP reference rate history: static.nbp.pl/dane/stopy/stopy_procentowe_archiwum.xml (`obowiazuje_od`, `id="ref"`).
   - GUS revises the January CPI in March; bond rates keep the figure first announced, so a rate computed from today's GUS file can be off for periods starting in March.
 - **Prices:** yfinance (unofficial; rate-limited by Yahoo). Cache everything, fetch incrementally, back off on `YFRateLimitError`. Ticker suffixes: `.WA` Warsaw, `.L` London, `.DE` Xetra, `.AS` Amsterdam.
+- **Sources for "Co by było, gdyby…", checked 2026-12-14 (Q-009, D-104):**
+  - NBP gold: `api.nbp.pl/api/cenyzlota/{from}/{to}/?format=json` gives `[{"data": "2013-01-02", "cena": 165.83}, …]`, PLN per 1 g, business days, current to today. Data from 2013-01-02 (404 for December 2012). A range over 367 days is refused with 400.
+  - MSCI World on Yahoo:
+    - `^990100-USD-STRD` ("MSCI WORLD", from 2005, no currency in the metadata) is a price index: +130 % from 2019-01-08 to 2025-12-30, the same as the distributing `URTH` without its dividends. `^990100-USD-NETR` and `-GRTR` have only the last day.
+    - Accumulating ETFs from 2009-09-25: `IWDA.L` (USD), `IWDA.AS` and `EUNL.DE` (EUR), `SWDA.L` (GBp); `XDWD.DE` (EUR) from 2014-08-15. `IWDA.L` gives +160 % over the same span, `^SP500TR` +200 %.
+  - Polish indices on Yahoo: no history of WIG (`WIG.WA`: two rows), WIG20 or WIG20TR (`WIG20.WA`, `WIG20TR.WA`: only the 1d/5d ranges or one row; `^WIG`, `^WIG20` nothing). Beta ETF certificates in PLN, accumulating: `ETFBW20TR.WA` (WIG20TR, from 2019-01-07, about 250 quotes a year), `ETFBM40TR.WA` (mWIG40TR, from 2019-09-05), `ETFBS80TR.WA` (sWIG80TR, from 2021-12-14). `ETFW20L.WA`: nothing.
+  - NBP MIR (average interest rates of banks): by the search listing of the page "Statystyka stóp procentowych", an xlsx from 01.2005 with rates on new and renegotiated zloty contracts and on new zloty contracts; the manual (`instrukcja_mir.pdf`) says the data come from a sample of banks and that households include sole traders and farmers. nbp.pl, its pages and its `wp-content/uploads` files alike, gives curl a 212-byte bot-check page, the in-app browser an access error ("Wystąpił problem z dostępem do strony z tego komputera lub sieci") and an external fetch an empty page. api.nbp.pl has no MIR. A manual download in a browser is the only way found.
+  - yfinance `period="max"` returns nothing for some indices (`^SP500TR`); explicit `start` and `end`, as `market/yahoo.py` uses, work.
