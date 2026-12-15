@@ -1263,6 +1263,16 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - Traffic on the home network is plain HTTP.
   - `fa demo` keeps listening on localhost only.
 
+### D-108 A headless `fa ui` becomes Streamlit
+- **Date:** 2026-12-15 · **Status:** Accepted
+- **Context:** `fa ui` applies the migrations and, after any, syncs the files, which loads pandas, openpyxl and the parsers. It then started Streamlit as a child process and waited for it, keeping everything it had loaded (about 130 MB) for as long as the UI ran, though it never used any of it again. On a small computer that runs the UI all the time (D-107), that is a large share of the memory. Its own lines also reached a log after Streamlit's, because Python buffers its output when it is not a console.
+- **Decision:**
+  - With `--no-open` on POSIX (Linux, macOS), `fa ui` replaces itself with Streamlit (`os.execve`): the same process ID, so a service manager keeps tracking it, and the app folder as the working directory, as before.
+  - Opening a browser needs fa's timer after Streamlit starts, and Windows has no real exec (its `os.exec*` starts a new process and ends the old one, so a console sees the command end). Both keep Streamlit as a child process, as before.
+  - `fa ui` flushes its output before Streamlit starts.
+- **Consequences:** a headless UI is one Python process, not two, and a stop signal reaches Streamlit directly. `fa demo --no-open` behaves the same.
+- **Testing:** with exec possible and `--no-open`, the command goes to `os.execve` with the app folder as the working directory, after the warning is printed; with a browser to open, Streamlit stays a child and the timer is set.
+
 ---
 
 ## Open questions

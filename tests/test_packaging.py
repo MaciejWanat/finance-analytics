@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import sys
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from click.testing import CliRunner
 from conftest import APP, ROOT
 
@@ -87,6 +89,7 @@ def test_an_installed_app_uses_a_per_user_folder(monkeypatch, tmp_path):
 def test_ui_runs_streamlit_from_the_app_folder(monkeypatch, tmp_path):
     """The working directory is the app folder, so its .streamlit/config.toml (theme, privacy) applies."""
     monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "data"))
+    monkeypatch.setattr(cli, "_CAN_BECOME_STREAMLIT", False)  # the same on every system: Streamlit as a child
     calls = []
     monkeypatch.setattr(cli.subprocess, "call", lambda cmd, cwd, env: calls.append((cmd, cwd, env)) or 0)
 
@@ -104,6 +107,7 @@ def test_ui_runs_streamlit_from_the_app_folder(monkeypatch, tmp_path):
 def test_ui_listens_on_another_address_only_on_request_and_warns(monkeypatch, tmp_path):
     """`--address` opens the UI to the network (D-107); the default stays localhost (D-011)."""
     monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "data"))
+    monkeypatch.setattr(cli, "_CAN_BECOME_STREAMLIT", False)
     calls = []
     monkeypatch.setattr(cli.subprocess, "call", lambda cmd, cwd, env: calls.append(cmd) or 0)
 
@@ -114,6 +118,47 @@ def test_ui_listens_on_another_address_only_on_request_and_warns(monkeypatch, tm
     assert cmd[cmd.index("--server.address") + 1] == "0.0.0.0"
     assert "http://localhost:8599" in result.output  # 0.0.0.0 includes localhost
     assert "Warning" in result.output and "without a password" in result.output
+
+
+def test_a_headless_ui_becomes_streamlit_where_the_system_allows(monkeypatch, tmp_path):
+    """With --no-open on POSIX, fa replaces itself with Streamlit instead of waiting beside it (D-108)."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "data"))
+    monkeypatch.setattr(cli, "_CAN_BECOME_STREAMLIT", True)
+    events = []
+    monkeypatch.setattr(cli.os, "chdir", lambda path: events.append(("chdir", Path(path))))
+
+    def execve(path, args, env):
+        events.append(("execve", path, args, env))
+        raise SystemExit(0)  # a real exec never returns
+
+    monkeypatch.setattr(cli.os, "execve", execve)
+    monkeypatch.setattr(cli.subprocess, "call", lambda *a, **k: pytest.fail("Streamlit started as a child"))
+
+    result = CliRunner().invoke(cli.main, ["ui", "--no-open", "--address", "0.0.0.0"])
+
+    assert result.exit_code == 0, result.output
+    (_, cwd), (_, path, args, env) = events
+    assert cwd == APP and path == sys.executable and args[0] == sys.executable
+    assert args[args.index("--server.address") + 1] == "0.0.0.0" and str(APP / "main.py") in args
+    assert env[DATA_DIR_ENV] == str(tmp_path / "data")
+    assert "Starting the UI" in result.output and "Warning" in result.output  # printed before the exec
+
+
+def test_a_ui_that_opens_the_browser_keeps_streamlit_as_a_child(monkeypatch, tmp_path):
+    """Opening the browser needs fa's timer after Streamlit starts, so fa stays (D-108)."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "data"))
+    monkeypatch.setattr(cli, "_CAN_BECOME_STREAMLIT", True)
+    monkeypatch.setattr(cli.os, "execve", lambda *a: pytest.fail("fa replaced itself"))
+    timers = []
+    timer = lambda delay, fn, args: SimpleNamespace(start=lambda: timers.append(args))  # noqa: E731
+    monkeypatch.setattr(cli.threading, "Timer", timer)
+    calls = []
+    monkeypatch.setattr(cli.subprocess, "call", lambda cmd, cwd, env: calls.append(cmd) or 0)
+
+    result = CliRunner().invoke(cli.main, ["ui", "--port", "8599"])
+
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1 and timers == [["http://localhost:8599"]]
 
 
 def test_init_of_an_installed_app_leaves_git_alone(monkeypatch):

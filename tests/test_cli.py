@@ -109,6 +109,7 @@ def test_ui_refills_projection_tables_after_a_migration(tmp_path, monkeypatch):
         from finance_analytics.db.migrate import available_migrations
         for _, _, sql in available_migrations()[:6]:
             conn.executescript(sql)
+    monkeypatch.setattr(cli, "_CAN_BECOME_STREAMLIT", False)
     monkeypatch.setattr(cli.subprocess, "call", lambda *a, **k: 0)
 
     result = CliRunner().invoke(cli.main, ["ui", "--no-open"])

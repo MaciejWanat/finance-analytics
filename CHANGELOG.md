@@ -6,6 +6,18 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-15
+
+### Changed
+
+- **`fa ui --no-open` uses less memory on Linux and macOS:** once the database is ready, it turns into the
+  Streamlit process instead of waiting beside it, which frees what reading your files had loaded, about 130 MB (D-108).
+
+### Fixed
+
+- `fa ui`'s own lines (the data folder, the address, the sync result) come before Streamlit's when the output goes
+  to a log rather than a console.
+
 ## [0.14.0] - 2026-12-15
 
 ### Added
@@ -273,6 +285,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.14.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.14.1
 [0.14.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.14.0
 [0.13.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.13.0
 [0.12.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.12.0

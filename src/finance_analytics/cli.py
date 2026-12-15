@@ -29,6 +29,8 @@ from finance_analytics.sources import accounts as accounts_file
 APP_MAIN = APP_DIR / "main.py"
 _LOCAL_ADDRESSES = frozenset({"localhost", "127.0.0.1", "::1"})  # reachable from this computer only (D-011)
 _ALL_INTERFACES = frozenset({"0.0.0.0", "::", ""})
+# Only POSIX can replace a process with another program (exec); Windows' os.exec* starts a new one (D-108).
+_CAN_BECOME_STREAMLIT = os.name == "posix"
 
 @click.group()
 @click.version_option(__version__, prog_name="fa")
@@ -343,9 +345,17 @@ def _launch_ui(settings: Settings, port: int, dev: bool, open_browser: bool, add
     if address not in _LOCAL_ADDRESSES:
         click.echo(f"Warning: the UI listens on {address}:{port}, so other devices on the network can open it, "
                    "without a password. Use it only on a network you trust, never forwarded from the internet (D-107).")
+    # Streamlit writes to the same output: show these lines first, also when the output is a log, not a console.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # Streamlit reads .streamlit/config.toml (theme, privacy settings) from its working directory: the app folder.
+    if not open_browser and _CAN_BECOME_STREAMLIT:
+        # Nothing is left for fa to do, so it becomes Streamlit, under the same process ID, rather than wait
+        # beside it as a second Python process that still holds what the sync loaded (D-108).
+        os.chdir(APP_DIR)
+        os.execve(sys.executable, cmd, env)
     if open_browser:
         threading.Timer(2.0, webbrowser.open, args=[url]).start()
-    # Streamlit reads .streamlit/config.toml (theme, privacy settings) from its working directory: the app folder.
     raise SystemExit(subprocess.call(cmd, cwd=APP_DIR, env=env))
 
 
