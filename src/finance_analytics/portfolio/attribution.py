@@ -21,7 +21,7 @@ Chained over a window, the cumulative parts multiply into the window's TWR.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pandas as pd
 
@@ -75,8 +75,12 @@ def fx_pnl(v: Valuation) -> pd.DataFrame:
     after a sale it keeps the realised part. PLN holdings add nothing.
     """
     _, pnl_fx, cash_fx, symbol_currency, _, _ = _pnl_tables(v)
+    return _fx_by_currency(pnl_fx, cash_fx, symbol_currency)
+
+
+def _fx_by_currency(pnl_fx: pd.DataFrame, cash_fx: pd.DataFrame, symbol_currency: dict) -> pd.DataFrame:
     by_currency = pnl_fx.T.groupby(pd.Series(symbol_currency)).sum().T if not pnl_fx.empty else pd.DataFrame(
-        index=v.total.index)
+        index=pnl_fx.index)
     combined = by_currency.add(cash_fx, fill_value=0.0).fillna(0.0)
     return combined.drop(columns=["PLN"], errors="ignore")
 
@@ -90,8 +94,12 @@ def daily_sources(v: Valuation) -> pd.DataFrame:
     What none of them explains (dividends, fees, bank cash, a purchase price against that day's close) is left to
     the caller as the rest of the day's result.
     """
-    calendar = v.total.index
     pnl_price, pnl_fx, cash_fx, *_ = _pnl_tables(v)
+    return _by_source(v, pnl_price, pnl_fx, cash_fx)
+
+
+def _by_source(v: Valuation, pnl_price: pd.DataFrame, pnl_fx: pd.DataFrame, cash_fx: pd.DataFrame) -> pd.DataFrame:
+    calendar = v.total.index
     bond_rows = v.daily[v.daily["kind"] == "bond"]
     bond_value = bond_rows.groupby("date")["value_pln"].sum().reindex(calendar, fill_value=0.0)
     bond_flows = (v.flows[v.flows["symbol"].isin(set(bond_rows["symbol"]))].groupby("date")["amount_pln"].sum()
@@ -101,6 +109,70 @@ def daily_sources(v: Valuation) -> pd.DataFrame:
         "bonds": bond_value - bond_value.shift(1, fill_value=0.0) - bond_flows,
         "fx": pnl_fx.sum(axis=1).reindex(calendar).add(cash_fx.sum(axis=1).reindex(calendar), fill_value=0.0),
     }, index=calendar).fillna(0.0)
+
+
+@dataclass(frozen=True)
+class Gains:
+    """`fx_pnl` and `daily_sources` of one valuation, from one pass over its tables (`gains`).
+
+    Live quotes change only the last day (`valuation.apply_live`, D-071), so a live redraw takes the gains of the
+    history, computed once per data version, and works out just that day again (`with_last_day`, D-111)."""
+
+    fx: pd.DataFrame  # as `fx_pnl`
+    sources: pd.DataFrame  # as `daily_sources`
+    held: tuple[tuple[str | None, str | None, float], ...]  # (ticker, currency, quantity) held into the last day
+    cash: tuple[tuple[str, float], ...]  # (currency, balance) held into the last day
+    columns: tuple[tuple, tuple]  # the tickers and currencies that had prices and rates
+
+    def with_last_day(self, v: Valuation) -> Gains:
+        """The gains of `v`: the same history with other prices and rates on its last day. Anything else that
+        differs (another day, a ticker or a currency without history) is computed in full."""
+        calendar = v.total.index
+        if len(calendar) < 2 or not calendar.equals(self.fx.index) or self.columns != _columns(v):
+            return gains(v)
+        prices, rates = (frame.iloc[-2:].to_dict("list") for frame in (v.prices, v.fx))
+        market, by_currency = 0.0, dict.fromkeys(self.fx.columns, 0.0)
+
+        def add_fx(currency: str | None, amount: float) -> None:
+            if currency in by_currency and amount == amount:  # not NaN: no rate that day, as in `_pnl_tables`
+                by_currency[currency] += amount
+
+        for ticker, currency, quantity in self.held:
+            if ticker not in prices:
+                continue
+            (price_0, price_1), (rate_0, rate_1) = prices[ticker], rates.get(currency, (1.0, 1.0))
+            gain = quantity * (price_1 - price_0) * rate_0
+            market += gain if gain == gain else 0.0
+            add_fx(currency, quantity * price_1 * (rate_1 - rate_0))
+        for currency, balance in self.cash:
+            if currency in rates:
+                add_fx(currency, balance * (rates[currency][1] - rates[currency][0]))
+        fx, sources = self.fx.copy(), self.sources.copy()
+        if len(fx.columns):
+            fx.iloc[-1] = [by_currency[c] for c in fx.columns]
+        sources.iloc[-1, [sources.columns.get_loc("market"), sources.columns.get_loc("fx")]] = [
+            market, sum(by_currency.values())]
+        return replace(self, fx=fx, sources=sources)
+
+
+def _columns(v: Valuation) -> tuple[tuple, tuple]:
+    return tuple(v.prices.columns), tuple(v.fx.columns)
+
+
+def gains(v: Valuation) -> Gains:
+    """`fx_pnl` and `daily_sources` together: the price and currency tables are built once for both."""
+    pnl_price, pnl_fx, cash_fx, symbol_currency, symbol_ticker, qty = _pnl_tables(v)
+    before = qty.iloc[-2] if len(qty) > 1 else qty.iloc[:0].sum()
+    cash = v.daily[(v.daily["kind"] == "cash") & (v.daily["date"] == v.total.index[-2])].groupby("currency")[
+        "qty"].sum() if len(v.total) > 1 else pd.Series(dtype=float)
+    return Gains(
+        fx=_fx_by_currency(pnl_fx, cash_fx, symbol_currency),
+        sources=_by_source(v, pnl_price, pnl_fx, cash_fx),
+        held=tuple((symbol_ticker.get(symbol), symbol_currency.get(symbol), float(quantity))
+                   for symbol, quantity in before.items() if quantity),
+        cash=tuple((currency, float(balance)) for currency, balance in cash.items()),
+        columns=_columns(v),
+    )
 
 
 def attribute(v: Valuation, start: pd.Timestamp, end: pd.Timestamp) -> Attribution:

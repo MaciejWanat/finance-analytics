@@ -7,6 +7,7 @@ The network mode lives here: "offline" (default, no network calls at all) or "on
 from __future__ import annotations
 
 import os
+import time
 from typing import Annotated, Literal
 
 import yaml
@@ -99,14 +100,30 @@ class PreferencesError(ValueError):
     pass
 
 
+# The parsed file, by path, with what the file looked like then: the live feed and every redraw ask once a second
+# (D-111), and parsing YAML is slow on a small computer.
+_parsed: dict[str, tuple[tuple[int, int, int], Preferences]] = {}
+# A file changed this recently could change again without a new time stamp, so it is read every time.
+_SETTLED_SECONDS = 2.0
+
+
 def load_preferences(settings: Settings) -> Preferences:
     path = settings.preferences_file
-    if not path.exists():
-        return Preferences()
     try:
-        return Preferences(**(yaml.safe_load(path.read_text(encoding="utf-8")) or {}))
+        stat = path.stat()
+    except OSError:
+        return Preferences()
+    seen = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    known = _parsed.get(str(path))
+    if known is not None and known[0] == seen:
+        return known[1].model_copy(deep=True)
+    try:
+        preferences = Preferences(**(yaml.safe_load(path.read_text(encoding="utf-8")) or {}))
     except (yaml.YAMLError, ValidationError, TypeError) as exc:
         raise PreferencesError(f"{path}: {exc}") from exc
+    if time.time() - stat.st_mtime > _SETTLED_SECONDS:
+        _parsed[str(path)] = (seen, preferences.model_copy(deep=True))
+    return preferences
 
 
 def save_preferences(settings: Settings, preferences: Preferences) -> None:
@@ -118,3 +135,4 @@ def save_preferences(settings: Settings, preferences: Preferences) -> None:
     partial = path.with_name(path.name + ".tmp")
     partial.write_text(HEADER + "\n" + body, encoding="utf-8")
     os.replace(partial, path)
+    _parsed.pop(str(path), None)

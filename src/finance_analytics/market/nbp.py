@@ -13,9 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-import requests
-
 from finance_analytics.market import cache
+from finance_analytics.market.http import http_get
 from finance_analytics.portfolio.scenarios import GOLD_TICKER
 
 URL = "https://api.nbp.pl/api/exchangerates/rates/a/{code}/{start}/{end}/?format=json"
@@ -31,7 +30,7 @@ class NbpError(RuntimeError):
     pass
 
 
-def fetch_rates(currency: str, start: date, end: date, *, get=requests.get) -> list[Rate]:
+def fetch_rates(currency: str, start: date, end: date, *, get=http_get) -> list[Rate]:
     """Mid rates for one currency in [start, end], split into <=93-day requests."""
     rates: list[Rate] = []
     chunk_start = max(start, FIRST_DAY)
@@ -40,7 +39,7 @@ def fetch_rates(currency: str, start: date, end: date, *, get=requests.get) -> l
         url = URL.format(code=currency.lower(), start=chunk_start.isoformat(), end=chunk_end.isoformat())
         try:
             response = get(url, headers=HEADERS, timeout=20)
-        except requests.RequestException as exc:
+        except OSError as exc:  # every error of `requests` is one
             raise NbpError(f"NBP {currency}: {exc}") from exc
         if response.status_code == 404:
             pass  # no quotes in this range
@@ -111,7 +110,7 @@ GoldPrice = tuple[date, float]  # (day, PLN per 1 g)
 GoldFetch = Callable[[date, date], list[GoldPrice]]
 
 
-def fetch_gold(start: date, end: date, *, get=requests.get) -> list[GoldPrice]:
+def fetch_gold(start: date, end: date, *, get=http_get) -> list[GoldPrice]:
     """NBP gold prices in [start, end], split into <=367-day requests; 404 means no prices in a range."""
     prices: list[GoldPrice] = []
     chunk_start = max(start, GOLD_FIRST_DAY)
@@ -120,7 +119,7 @@ def fetch_gold(start: date, end: date, *, get=requests.get) -> list[GoldPrice]:
         url = GOLD_URL.format(start=chunk_start.isoformat(), end=chunk_end.isoformat())
         try:
             response = get(url, headers=HEADERS, timeout=20)
-        except requests.RequestException as exc:
+        except OSError as exc:  # every error of `requests` is one
             raise NbpError(f"NBP złoto: {exc}") from exc
         if response.status_code == 404:
             pass

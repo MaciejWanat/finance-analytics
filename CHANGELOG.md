@@ -21,6 +21,21 @@ All notable changes to this project are listed here. The format follows
   belongs to the next year (D-110).
 - **Clearer Polish across the app:** page descriptions, tooltips, tile captions and messages were reviewed and the
   awkward, ungrammatical or outdated ones rewritten. Counts now use the right form ("1 dzień temu", "2 wiersze").
+- **Much lighter on a small computer such as a Raspberry Pi:** an open Portfel computes something only when a price
+  changes, and then only the last day; in between it just redraws. On a PC a redraw takes about half the time with a
+  new price and a seventh without one. Other pages load faster too, "Co by było, gdyby…" and Obligacje the most. The
+  numbers and the redraw pace you set stay the same (D-111).
+- Without a new price, the right end of the 1D, 1T and 1M charts moves every 5 minutes instead of on every redraw.
+- The daily market update runs in the background instead of stopping the page; new data shows once it is complete. After
+  a failure it waits 2 minutes before trying again.
+- The database writes to disk less often. After a sudden power cut the last moments' prices may be missing; they are
+  downloaded again.
+
+### Fixed
+
+- Portfel no longer fails with "Po inflacji" on and the filter set to only bonds or only cash.
+- "Wynik %" of a position bought today uses the NBP rate for its cost, like every other purchase, not the live one.
+- Quotes corrected by Yahoo without adding new ones now show at once on the 1D, 1T and 1M charts.
 
 ## [0.14.1] - 2026-12-15
 

@@ -113,26 +113,32 @@ def purchases(v, start: pd.Timestamp, end: pd.Timestamp, *, from_first_day: bool
     aliases = v.daily.drop_duplicates("account_id").set_index("account_id")["account"]
     base = bought["position_id"].astype(str).str.split("/").str[0] if "position_id" in bought else \
         pd.Series(range(len(bought)), index=bought.index).astype(str)
+    groups: dict[tuple, list] = {}  # one pass over the lots: a table per position is slow to cut out (D-111)
+    for key, lot in zip(zip(bought["account_id"], base, strict=True), bought.itertuples(index=False), strict=True):
+        groups.setdefault(key, []).append(lot)
+    today: dict = {}
     rows = []
-    for (account, _), group in bought.groupby([bought["account_id"], base]):
-        if group["cost_pln"].isna().any():
+    for (account, _), group in sorted(groups.items(), key=lambda item: item[0]):
+        if any(pd.isna(lot.cost_pln) for lot in group):
             continue
         value, sold_on = 0.0, []
-        for lot in group.itertuples(index=False):
+        for lot in group:
             currency = v.currencies.get(lot.ticker, "PLN") if isinstance(lot.ticker, str) else None
             if pd.notna(lot.close_date) and lot.close_date <= end:
                 value += _proceeds(lot, v.fx, currency)
                 sold_on.append(lot.close_date)
             else:
-                price, rate = _price_today(v, lot.ticker, end)
+                if lot.ticker not in today:
+                    today[lot.ticker] = _price_today(v, lot.ticker, end)
+                price, rate = today[lot.ticker]
                 value += float(lot.volume_adj) * price * rate
         if math.isnan(value):
             continue
-        first = group.iloc[0]
-        cost = float(group["cost_pln"].sum())
+        first = group[0]
+        cost = float(sum(lot.cost_pln for lot in group))
         status = ("otwarta" if not sold_on else f"sprzedana {max(sold_on):%d.%m.%Y}" if len(sold_on) == len(group)
                   else "częściowo sprzedana")
-        rows.append((first["open_date"], aliases.get(account, account), first["symbol"], first["name"], status, cost,
+        rows.append((first.open_date, aliases.get(account, account), first.symbol, first.name, status, cost,
                      value, value - cost, (value - cost) / cost if cost > 0 else np.nan))
     table = pd.DataFrame(rows, columns=PURCHASE_COLUMNS)
     return table.sort_values("result", ascending=False, ignore_index=True)

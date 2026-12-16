@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from functools import cache
 from importlib import resources
 
 _MIGRATION_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
@@ -24,6 +25,14 @@ def available_migrations() -> list[tuple[int, str, str]]:
     return found
 
 
+@cache
+def latest_version() -> int:
+    """The newest migration shipped with the app, from the file names alone: `migrate` runs before every write, so an
+    up-to-date database must cost next to nothing (D-111)."""
+    folder = resources.files("finance_analytics.db").joinpath("migrations")
+    return max(int(match.group(1)) for entry in folder.iterdir() if (match := _MIGRATION_RE.match(entry.name)))
+
+
 def current_version(conn: sqlite3.Connection) -> int:
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
@@ -32,6 +41,8 @@ def migrate(conn: sqlite3.Connection) -> list[str]:
     """Apply pending migrations, each in its own transaction. Returns applied filenames."""
     applied = []
     version = current_version(conn)
+    if version >= latest_version():
+        return applied
     for number, name, sql in available_migrations():
         if number <= version:
             continue

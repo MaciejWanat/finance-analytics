@@ -21,6 +21,8 @@ from datetime import date
 
 import pandas as pd
 
+from finance_analytics.portfolio.valuation import rates_at
+
 DAYS_PER_YEAR = 365.25
 
 
@@ -277,10 +279,28 @@ def returns_for(values: pd.Series, flows: pd.Series, start: pd.Timestamp, end: p
 
 def position_result_trends(daily: pd.DataFrame, lots: pd.DataFrame, end: pd.Timestamp, days: int = 90) -> dict:
     """(account, symbol) -> result per day over the last `days` days: value minus the cost of the lots held that day
-    (D-054). One as-of join for all positions: a lookup per position cost a millisecond each live redraw (D-071)."""
+    (D-054)."""
+    return result_trends(daily, lots, end, days).values
+
+
+@dataclass(frozen=True)
+class ResultTrends:
+    """`position_result_trends`, and the cost needed to move their last point with live quotes (D-111)."""
+
+    values: dict  # (account, symbol) -> result per day
+    held_cost: dict  # (account, symbol) -> cost of the lots held on the last day, for the positions held then
+
+    def with_today(self, today: pd.Series) -> dict:
+        """The trends with the last day's value of each held position replaced by `today` ((account, symbol) -> PLN)."""
+        points = {key: round(float(today[key]) - cost, 0) for key, cost in self.held_cost.items() if key in today.index}
+        return {key: trend[:-1] + [points[key]] if key in points else trend for key, trend in self.values.items()}
+
+
+def result_trends(daily: pd.DataFrame, lots: pd.DataFrame, end: pd.Timestamp, days: int = 90) -> ResultTrends:
+    """One as-of join for all positions: a lookup per position cost a millisecond each live redraw (D-071)."""
     recent = daily[(daily["kind"] == "position") & (daily["date"] > end - pd.Timedelta(days=days))]
     if recent.empty or lots.empty:  # e.g. a filtered part with cash only (D-085)
-        return {}
+        return ResultTrends({}, {})
     values = recent.groupby(["account", "symbol", "date"], as_index=False)["value_pln"].sum()
     aliases = daily.drop_duplicates("account_id").set_index("account_id")["account"]
     all_lots = lots.assign(account=lambda d: d["account_id"].map(aliases), cost=lambda d: d["cost_pln"].fillna(0.0))
@@ -293,9 +313,14 @@ def position_result_trends(daily: pd.DataFrame, lots: pd.DataFrame, end: pd.Time
     joined = pd.merge_asof(values.sort_values("date"), steps[["account", "symbol", "date", "held_cost"]]
                            .astype({"date": values["date"].dtype}).sort_values("date"),
                            on="date", by=["account", "symbol"], direction="backward")
-    joined["result"] = (joined["value_pln"] - joined["held_cost"].fillna(0.0)).round(0)
+    joined["held_cost"] = joined["held_cost"].fillna(0.0)
+    joined["result"] = (joined["value_pln"] - joined["held_cost"]).round(0)
     joined = joined.sort_values(["account", "symbol", "date"])
-    return {key: group.tolist() for key, group in joined.groupby(["account", "symbol"])["result"]}
+    last = joined[joined["date"] == end]
+    return ResultTrends(
+        values={key: group.tolist() for key, group in joined.groupby(["account", "symbol"])["result"]},
+        held_cost=dict(zip(zip(last["account"], last["symbol"], strict=True), last["held_cost"].tolist(), strict=True)),
+    )
 
 
 def position_local_results(daily: pd.DataFrame, lots: pd.DataFrame, fx: pd.DataFrame, end: pd.Timestamp) -> pd.Series:
@@ -306,23 +331,26 @@ def position_local_results(daily: pd.DataFrame, lots: pd.DataFrame, fx: pd.DataF
     `fx`: calendar x currency, PLN per unit (`Valuation.fx`). NaN when a cost or a rate is unknown, or not positive.
     """
     held = daily[(daily["date"] == end) & (daily["kind"] == "position")]
+    value = held.groupby(["account", "symbol"])["value_local"].sum()
+    return local_results(value, position_local_costs(daily, lots, fx, end))
+
+
+def local_results(value: pd.Series, cost: pd.Series) -> pd.Series:
+    """Result % of each position: its value in its own currency over `position_local_costs`."""
+    return (value / cost.reindex(value.index) - 1).rename("pnl_local")
+
+
+def position_local_costs(daily: pd.DataFrame, lots: pd.DataFrame, fx: pd.DataFrame, end: pd.Timestamp) -> pd.Series:
+    """(account, symbol) -> cost of the open lots of each position held on `end`, in the instrument's own currency
+    (see `position_local_results`). Live quotes do not change it: a live redraw keeps it (D-111)."""
+    held = daily[(daily["date"] == end) & (daily["kind"] == "position")]
     keys = ["account", "symbol"]
-    value = held.groupby(keys)["value_local"].sum()
     currency = held.groupby(keys)["currency"].last()
     aliases = daily.drop_duplicates("account_id").set_index("account_id")["account"]
     open_lots = lots[lots["close_date"].isna()].assign(account=lambda d: d["account_id"].map(aliases))
     open_lots = open_lots[open_lots.set_index(keys).index.isin(currency.index)]
-
-    def rate(row) -> float:
-        ccy = currency.get((row.account, row.symbol))
-        if ccy == "PLN":
-            return 1.0
-        if ccy not in fx.columns:
-            return float("nan")
-        return float(fx[ccy].asof(row.open_date))
-
-    rates = [rate(row) for row in open_lots.itertuples(index=False)]
-    cost = (open_lots["cost_pln"] / pd.Series(rates, index=open_lots.index, dtype=float)).groupby(
-        [open_lots["account"], open_lots["symbol"]]).sum(min_count=1)
-    cost = cost.where(cost > 0)
-    return (value / cost.reindex(value.index) - 1).rename("pnl_local")
+    currencies = [currency[key] for key in zip(open_lots["account"], open_lots["symbol"], strict=True)]
+    rates = rates_at(fx, currencies, open_lots["open_date"])
+    rates[[ccy == "PLN" for ccy in currencies]] = 1.0  # also without an NBP table
+    cost = (open_lots["cost_pln"] / rates).groupby([open_lots["account"], open_lots["symbol"]]).sum(min_count=1)
+    return cost.where(cost > 0)

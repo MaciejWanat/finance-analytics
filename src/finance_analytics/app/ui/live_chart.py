@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from functools import cached_property
 from pathlib import Path
 
 import plotly
@@ -140,6 +141,24 @@ def available() -> bool:
     return _READY and bool(st.get_option("server.enableStaticServing"))
 
 
-def live_plotly(fig: go.Figure, *, key: str, config: dict) -> None:
-    """Draw `fig` under `key`; on the next run with the same key the same chart takes the new figure in place."""
-    _component(data={"figure": plotly.io.to_json(fig, validate=False), "config": config}, key=key)
+class ReadyFigure:
+    """A finished chart that is drawn again and again unchanged: its JSON is written once (D-111). Shared between
+    redraws and sessions, so never change the figure."""
+
+    def __init__(self, figure: go.Figure) -> None:
+        self.figure = figure
+
+    @cached_property
+    def json(self) -> str:
+        return figure_json(self.figure)
+
+
+def figure_json(fig: go.Figure | dict) -> str:
+    return plotly.io.to_json(fig, validate=False)
+
+
+def live_plotly(fig: go.Figure | dict | ReadyFigure, *, key: str, config: dict) -> None:
+    """Draw `fig` (a figure, or its JSON form as a dict) under `key`; on the next run with the same key the same
+    chart takes the new figure in place."""
+    figure = fig.json if isinstance(fig, ReadyFigure) else figure_json(fig)
+    _component(data={"figure": figure, "config": config}, key=key)

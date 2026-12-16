@@ -102,16 +102,17 @@ def _minute(moment: datetime) -> str:
 
 
 def store_bars(conn: sqlite3.Connection, rows: Iterable[tuple[str, datetime, float]], now: datetime, *,
-               replace: bool = True) -> int:
+               replace: bool = True, prune: bool = True) -> int:
     """Save (ticker, moment, price) rows; the newest price wins within a minute, unless `replace=False` (hourly bars:
     a finer row at the same minute stays). Drops rows older than 40 days, and past 10 days those not on a full or half
-    hour (D-097)."""
+    hour (D-097), unless `prune=False`: live quotes come every second and leave that to the next fetch (D-111)."""
     data = [(ticker, _minute(moment), price) for ticker, moment, price in rows if price == price and price > 0]
     verb = "INSERT OR REPLACE" if replace else "INSERT OR IGNORE"
     conn.executemany(f"{verb} INTO intraday_quotes (ticker, ts, price) VALUES (?, ?, ?)", data)
-    conn.execute("DELETE FROM intraday_quotes WHERE ts < ?", (_minute(now - KEEP),))
-    conn.execute("DELETE FROM intraday_quotes WHERE ts < ? AND substr(ts, 15, 2) NOT IN (?, ?)",
-                 (_minute(now - KEEP_FINE), *COARSE_MINUTES))
+    if prune:
+        conn.execute("DELETE FROM intraday_quotes WHERE ts < ?", (_minute(now - KEEP),))
+        conn.execute("DELETE FROM intraday_quotes WHERE ts < ? AND substr(ts, 15, 2) NOT IN (?, ?)",
+                     (_minute(now - KEEP_FINE), *COARSE_MINUTES))
     conn.commit()
     return len(data)
 
@@ -153,6 +154,9 @@ def update_intraday(
                               for moment, price in bars or []], now, replace=kind == FIVE_MINUTES)
             for kind in (FIVE_MINUTES, HOURLY)
         )
+        # Last, so a page that sees the new revision also sees every bar.
+        conn.execute("UPDATE intraday_revision SET revision = revision + 1")
+        conn.commit()
     if limited is not None:
         raise limited
     found = {ticker for ticker, _, bars, _ in results if bars}
@@ -182,15 +186,15 @@ def read_intraday(db_path, start: datetime, end: datetime, *, coarse_before: dat
 
 
 def version(db_path, before: datetime) -> tuple[int, str | None]:
-    """(rows, newest moment) of the quotes before `before`: changes when a fetch adds some, so a page can keep the
-    older quotes in its cache (D-097)."""
+    """(fetches so far, the newest moment before `before`): changes when a fetch adds or corrects quotes, so a page
+    can keep the older ones in its cache (D-097, D-111). `before`: live quotes are saved only after it."""
     with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as conn:
         try:
-            count, newest = conn.execute("SELECT COUNT(*), MAX(ts) FROM intraday_quotes WHERE ts < ?",
-                                         (before.astimezone(UTC).isoformat(),)).fetchone()
-        except sqlite3.OperationalError:
+            return tuple(conn.execute(
+                "SELECT (SELECT revision FROM intraday_revision), MAX(ts) FROM intraday_quotes WHERE ts < ?",
+                (before.astimezone(UTC).isoformat(),)).fetchone())
+        except sqlite3.OperationalError:  # a table is not there yet
             return 0, None
-    return int(count), newest
 
 
 def coverage(db_path, start: datetime, end: datetime) -> datetime | None:

@@ -22,7 +22,7 @@ import streamlit as st
 
 from ui import live_chart
 from ui.fmt import fmt_pct
-from ui.theme import PLOTLY_CONFIG, TOKENS, Mode, color_map, template
+from ui.theme import PLOTLY_CONFIG, TOKENS, Mode, color_map, template, template_json
 
 HOVER_PLN = "%{y:,.2f} zł"
 
@@ -64,6 +64,12 @@ def _hours_axis(fig: go.Figure) -> None:
 
 def _moments(index: pd.Index) -> bool:
     return isinstance(index, pd.DatetimeIndex) and index.tz is not None
+
+
+def _x(index: pd.Index) -> pd.Index:
+    """The x values of a trace: moments as their local wall-clock time. Plotly ignores the UTC offset of a date
+    anyway, but writes aware moments to JSON one by one: 83 ms instead of 3 ms for five lines of 1M (D-111)."""
+    return index.tz_localize(None) if _moments(index) else index
 
 
 def is_hourly(index: pd.Index) -> bool:
@@ -140,7 +146,7 @@ def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, r
     _axis_for(fig, series.index)
     fig.add_trace(
         go.Scatter(
-            x=series.index,
+            x=_x(series.index),
             y=series.values,
             name=name,
             mode="lines",
@@ -152,7 +158,7 @@ def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, r
     )
     if reference is not None and len(reference):
         fig.add_trace(go.Scatter(
-            x=reference.index, y=reference.values, name=reference_name, mode="lines",
+            x=_x(reference.index), y=reference.values, name=reference_name, mode="lines",
             line={"color": TOKENS[mode].series[1], "width": 2, "dash": "dot"},
             **_with_pct(reference, reference_pct, HOVER_PLN, reference_name),
         ))
@@ -181,13 +187,13 @@ def result_chart(series: pd.Series, *, mode: Mode, height: int = 300, reference:
     values = series.astype(float)
     for part, fill in ((values.clip(upper=0.0), tokens.bad), (values.clip(lower=0.0), tokens.good)):
         if part.abs().sum() > 0:
-            fig.add_trace(go.Scatter(x=series.index, y=part.values, mode="lines", line={"width": 0}, fill="tozeroy",
+            fig.add_trace(go.Scatter(x=_x(series.index), y=part.values, mode="lines", line={"width": 0}, fill="tozeroy",
                                      fillcolor=_rgba(fill, 0.18), hoverinfo="skip", showlegend=False))
-    fig.add_trace(go.Scatter(x=series.index, y=values.values, name="Portfel", mode="lines",
+    fig.add_trace(go.Scatter(x=_x(series.index), y=values.values, name="Portfel", mode="lines",
                              line={"color": color, "width": 2}, **_with_pct(series, pct, "%{y:+,.2f} zł")))
     if reference is not None and len(reference):
         fig.add_trace(go.Scatter(
-            x=reference.index, y=reference.values, name=reference_name, mode="lines",
+            x=_x(reference.index), y=reference.values, name=reference_name, mode="lines",
             line={"color": tokens.series[1], "width": 2, "dash": "dot"},
             **_with_pct(reference, reference_pct, "%{y:+,.2f} zł", reference_name),
         ))
@@ -233,7 +239,7 @@ def line_chart(
     for column in df.columns:
         fig.add_trace(
             go.Scatter(
-                x=df.index,
+                x=_x(df.index),
                 y=df[column],
                 name=str(column),
                 mode="lines",
@@ -267,7 +273,7 @@ def stacked_bars(
     for column in df.columns:
         fig.add_trace(
             go.Bar(
-                x=df.index,
+                x=_x(df.index),
                 y=df[column],
                 name=str(column),
                 marker={"color": colors[column], "line": {"color": tokens.surface, "width": 1}},
@@ -300,18 +306,18 @@ def intraday_chart(
         low, high = min(low, baseline), max(high, baseline)
     pad = (high - low) * 0.12 or abs(high) * 0.002 or 1.0
     floor = low - pad
-    fig.add_trace(go.Scatter(x=series.index, y=[floor] * len(series), mode="lines", line={"width": 0},
+    fig.add_trace(go.Scatter(x=_x(series.index), y=[floor] * len(series), mode="lines", line={"width": 0},
                              hoverinfo="skip", showlegend=False))
     change = (values / baseline - 1).to_numpy() if baseline else [0.0] * len(values)
     fig.add_trace(go.Scatter(
-        x=series.index, y=values, name="Portfel", mode="lines", line={"color": color, "width": 2},
+        x=_x(series.index), y=values, name="Portfel", mode="lines", line={"color": color, "width": 2},
         fill="tonexty", fillcolor=_rgba(color, 0.10), customdata=change,
         hovertemplate=f"{HOVER_PLN} · %{{customdata:+.2%}}<extra></extra>" if baseline else
         f"{HOVER_PLN}<extra></extra>",
     ))
     if reference is not None and len(reference):
         fig.add_trace(go.Scatter(
-            x=reference.index, y=reference.values, name=reference_name, mode="lines",
+            x=_x(reference.index), y=reference.values, name=reference_name, mode="lines",
             line={"color": tokens.series[1], "width": 2, "dash": "dot"},
             **_with_pct(reference, reference / baseline - 1 if baseline else None, HOVER_PLN, reference_name),
         ))
@@ -336,7 +342,7 @@ def drawdown_chart(series: pd.Series, *, mode: Mode, height: int = 220) -> go.Fi
     _axis_for(fig, series.index)
     fig.add_trace(
         go.Scatter(
-            x=series.index, y=series.values, name="Spadek od szczytu", mode="lines",
+            x=_x(series.index), y=series.values, name="Spadek od szczytu", mode="lines",
             line={"color": color, "width": 2}, fill="tozeroy", fillcolor=_rgba(color, 0.10),
             hovertemplate="%{y:.1%}<extra></extra>",
         )
@@ -419,12 +425,12 @@ SPARK_HOVER = {"money": "%{y:,.2f} zł", "pct": "%{y:+.1%}"}
 
 
 def sparkline(values: Sequence[float], *, color: str, kind: str = "money", mode: Mode, height: int = 56,
-              water: bool = False) -> go.Figure:
+              water: bool = False) -> dict:
     """KPI tile sparkline: area down to the lowest point, Polish number format in the hover (12 345,67 zł).
 
     `water=True` fills from the zero line instead: red below it (under water), green above it.
-    Built in one constructor call: every tile redraws with every live tick, and Plotly validates every
-    `add_trace` and `update_*` call on its own (D-071).
+    A plain dict in Plotly's JSON form, not a `go.Figure`: every tile redraws with every live tick, and the figure
+    object would only validate what this function always writes the same way (D-071, D-111). A test validates it.
     """
     tokens = TOKENS[mode]
     y = [float(v) for v in values]
@@ -449,8 +455,8 @@ def sparkline(values: Sequence[float], *, color: str, kind: str = "money", mode:
              "hovertemplate": f"{SPARK_HOVER[kind]}<extra></extra>"},
         ]
         shapes = []
-    return go.Figure(data=traces, layout={
-        "template": template(mode), "height": height, "shapes": shapes,
+    return {"data": traces, "layout": {
+        "template": template_json(mode), "height": height, "shapes": shapes,
         "margin": {"l": 0, "r": 0, "t": 4, "b": 0}, "hovermode": "x", "showlegend": False,
         "hoverlabel": {"bgcolor": tokens.surface, "bordercolor": tokens.gridline},
         # The axis stays "visible" but bare: Plotly draws the hover line (spike) only on a visible axis.
@@ -458,7 +464,7 @@ def sparkline(values: Sequence[float], *, color: str, kind: str = "money", mode:
                   "ticks": "", "fixedrange": True, "showspikes": True, "spikemode": "across", "spikesnap": "data",
                   "spikethickness": 1, "spikedash": "solid", "spikecolor": tokens.ink_muted},
         "yaxis": {"visible": False, "fixedrange": True},
-    })
+    }}
 
 
 DETAIL_HOVER = {"money": "%{y:,.2f} zł", "pct": "%{y:+.2%}"}
@@ -509,7 +515,7 @@ def detail_chart(
             fig.update_xaxes(rangebreaks=WEEKEND_BREAK)
         last = moments[-1]
     else:
-        fig.add_trace(go.Scatter(x=series.index, y=series.values, name=name, **line,
+        fig.add_trace(go.Scatter(x=_x(series.index), y=series.values, name=name, **line,
                                  hovertemplate=f"{DETAIL_HOVER[kind]}<extra></extra>"))
         fig.update_layout(hovermode="x")
         last = series.index[-1] if len(series) else None
@@ -537,12 +543,13 @@ def detail_chart(
     return fig
 
 
-def _render(fig: go.Figure, *, key: str | None, config: dict, live: bool) -> None:
+def _render(fig: go.Figure | dict | live_chart.ReadyFigure, *, key: str | None, config: dict, live: bool) -> None:
     """A live chart updates in place on the next run with the same key (D-072); others are Streamlit's own."""
     if live and key and live_chart.available():
         live_chart.live_plotly(fig, key=key, config=config)
     else:
-        st.plotly_chart(fig, theme=None, config=config, key=key)
+        figure = fig.figure if isinstance(fig, live_chart.ReadyFigure) else fig
+        st.plotly_chart(figure, theme=None, config=config, key=key)
 
 
 def show_detail(fig: go.Figure, *, key: str, view: str | None = None) -> None:
@@ -552,18 +559,19 @@ def show_detail(fig: go.Figure, *, key: str, view: str | None = None) -> None:
     _render(fig, key=key, config=DETAIL_CONFIG, live=True)
 
 
-def show_spark(fig: go.Figure, *, key: str) -> None:
+def show_spark(fig: go.Figure | dict, *, key: str) -> None:
     """A KPI tile sparkline; live, since the tiles redraw with every live tick."""
     _render(fig, key=key, config={"displayModeBar": False}, live=True)
 
 
-def show(fig: go.Figure, *, key: str | None = None, live: bool = False, view: str | None = None) -> None:
+def show(fig: go.Figure | live_chart.ReadyFigure, *, key: str | None = None, live: bool = False,
+         view: str | None = None) -> None:
     """Render with our own template (theme=None) and the trimmed modebar. `live=True` for a chart in a live fragment:
     it then changes in place instead of being drawn again from scratch (D-072).
 
     `view` names what the chart shows (e.g. the period). The viewer's zoom and pan survive live redraws of the same
     view; a new view starts from the figure's own axes. Without it Plotly would carry a zoom on "Maks." over to the
-    hours of "1D", since the chart is no longer drawn anew.
+    hours of "1D", since the chart is no longer drawn anew. A `ReadyFigure` carries its view already.
     """
     if view is not None:
         fig.update_layout(uirevision=view)

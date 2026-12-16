@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing, nullcontext
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -99,12 +99,18 @@ class Composition:
         return wide.reindex(columns=self.parts, fill_value=0.0)
 
 
-def composition(daily: pd.DataFrame, column: str, mode: Mode) -> Composition:
+def composition(daily: pd.DataFrame, column: str, mode: Mode, *, only_today: bool = False) -> Composition:
     """The daily valuation rows split by `column` (a value of `BREAKDOWNS`). Past `MAX_PARTS`, the parts largest on
     the last day stay and the rest fold into "Inne". Asset classes keep a fixed colour per class (D-040); other parts
-    take the palette in alphabetical order, so a colour follows its part, never its rank."""
-    wide = (daily.assign(part=part_labels(daily, column))
-            .pivot_table(index="date", columns="part", values="value_pln", aggfunc="sum").fillna(0.0))
+    take the palette in alphabetical order, so a colour follows its part, never its rank. `only_today`: just the last
+    day, with the same parts and colours as the whole history has."""
+    labels = part_labels(daily, column)
+    rows = daily.assign(part=labels)
+    if only_today:
+        rows = rows[rows["date"] == rows["date"].max()]
+    wide = rows.pivot_table(index="date", columns="part", values="value_pln", aggfunc="sum").fillna(0.0)
+    if only_today:  # parts no longer held keep their place, so the others keep their colours
+        wide = wide.reindex(columns=sorted(labels.dropna().unique()), fill_value=0.0)
     latest = wide.iloc[-1].sort_values(ascending=False)
     parts = sorted(latest.index)
     if len(parts) > MAX_PARTS:
@@ -207,10 +213,10 @@ def _history(db_path: str, version: tuple, today: date, model: int) -> Valuation
     return value_portfolio(load_inputs(Path(db_path)), today)
 
 
-# Live quotes change the key every few seconds (D-069): keep only the latest few valuations in memory. Each one is
-# the cached history with the quotes put on its last day (D-071); only where that shortcut could differ is the
-# whole history valued again.
-@st.cache_data(show_spinner=False, max_entries=6)
+# Live quotes change the key every few seconds (D-069): keep only the latest valuations in memory, shared and read-only
+# like the history (D-111). Each one is the cached history with the quotes put on its last day (D-071); only where that
+# shortcut could differ is the whole history valued again.
+@st.cache_resource(show_spinner=False, max_entries=2)
 def _valuation(db_path: str, version: tuple, today: date, live: tuple, model: int) -> Valuation:
     live_prices, live_fx = (dict(part) for part in live)
     fast = apply_live(_history(db_path, version, today, model), live_prices, live_fx)
@@ -268,37 +274,76 @@ def portfolio_filter(settings: Settings) -> Slice:
     return part
 
 
-@st.cache_data(show_spinner=False, max_entries=6)
+@st.cache_resource(show_spinner=False, max_entries=2)
 def _sliced(db_path: str, version: tuple, today: date, live: tuple, model: int, classes: tuple,
             symbols: tuple) -> Valuation:
     whole = _valuation(db_path, version, today, live, model)
     return slice_valuation(whole, Slice(frozenset(classes), frozenset(symbols)))
 
 
+@dataclass(frozen=True)
+class LiveKey:
+    """What a valuation depends on: the key of its cache, and of everything computed from it."""
+
+    db_path: str
+    version: tuple  # `data_version`
+    today: date
+    live: tuple  # the live prices and rates used, sorted
+    model: int = MODEL_VERSION
+
+    @property
+    def history(self) -> tuple:
+        """The key of what live quotes do not change."""
+        return self.db_path, self.version, self.today, self.model
+
+
+def live_key(settings: Settings, *, live: bool = True) -> tuple[LiveKey, datetime | None]:
+    """The key of the valuation as of now, and when its newest live quote came (None without live quotes)."""
+    live_prices, live_fx, live_at = {}, {}, None
+    if live and load_preferences(settings).online:
+        live_prices, live_fx, live_at = read_live(settings.db_path)
+    quotes = (tuple(sorted(live_prices.items())), tuple(sorted(live_fx.items())))
+    return LiveKey(str(settings.db_path), data_version(settings.db_path), date.today(), quotes), live_at
+
+
+def cached_valuation(key: LiveKey, part: Slice) -> Valuation:
+    """The valuation of `part` under `key`. Shared between pages and sessions: never change it in place."""
+    args = (key.db_path, key.version, key.today, key.live, key.model)
+    if part.active:
+        return _sliced(*args, tuple(sorted(part.classes)), tuple(sorted(part.symbols)))
+    return _valuation(*args)
+
+
+def history_valuation(key: LiveKey, part: Slice) -> Valuation:
+    """The valuation of `part` without live quotes. With `on_history(key)`, `cached_valuation` is the same on every
+    day but the last."""
+    return slice_valuation(_history(*key.history), part)
+
+
+def on_history(key: LiveKey) -> bool:
+    """Whether the valuation under `key` is the history with the quotes put on its last day (`apply_live`), not a
+    new one of the whole history. Only then may figures computed once from the history be reused."""
+    return _valuation(key.db_path, key.version, key.today, key.live, key.model).lots is _history(*key.history).lots
+
+
 def load_valuation(
-    settings: Settings, *, stop_if_empty: bool = True, live_run: bool = False, part: Slice | None = None,
-    live: bool = True,
+    settings: Settings, *, stop_if_empty: bool = True, part: Slice | None = None, live: bool = True,
+    key: LiveKey | None = None,
 ) -> tuple[Valuation, datetime | None]:
     """The daily valuation (cached per data version), with live quotes in online mode (D-021).
 
     An empty valuation stops the page with a note, unless the page handles it (`stop_if_empty=False`).
-    `live_run`: called from a live fragment's timer run (D-069), so no spinner flashes every few seconds.
     `part`: the valuation of that part of the portfolio only (the filter of Portfel, D-085, D-087); a filter that
     keeps nothing stops the page with a note. `live=False`: the daily valuation without live quotes, for a page that
-    is cached per data version ("Co by było, gdyby…", D-098).
+    is cached per data version ("Co by było, gdyby…", D-098). `key`: the quotes to use, when the page has read them
+    already (`live_key`).
     """
-    live_prices, live_fx, live_at = {}, {}, None
-    if live and load_preferences(settings).online:
-        live_prices, live_fx, live_at = read_live(settings.db_path)
-    live_key = (tuple(sorted(live_prices.items())), tuple(sorted(live_fx.items())))
-    part = part or Slice()
-    key = (str(settings.db_path), data_version(settings.db_path), date.today(), live_key, MODEL_VERSION)
-    with st.spinner("Liczę wycenę portfela…") if not live_run else nullcontext():
-        if part.active:
-            valuation = _sliced(*key, tuple(sorted(part.classes)), tuple(sorted(part.symbols)))
-        else:
-            valuation = _valuation(*key)
-    if part.active and valuation.total.empty and stop_if_empty and not live_run:
+    part, live_at = part or Slice(), None
+    if key is None:
+        key, live_at = live_key(settings, live=live)
+    with st.spinner("Liczę wycenę portfela…"):
+        valuation = cached_valuation(key, part)
+    if part.active and valuation.total.empty and stop_if_empty:
         st.info("Filtr nie obejmuje niczego, co było w portfelu. Zmień go albo wyczyść.",
                 icon=":material/filter_alt_off:")
         st.stop()
@@ -335,23 +380,56 @@ def one_day(settings: Settings, v: Valuation, now: datetime | None = None) -> Da
     except PreferencesError:  # the sidebar reports a broken settings file
         today_tile = "calendar_day"
     by_us_session = today_tile == "us_session" and reports.holds_us_listed(settings.db_path)
-    now = now or datetime.now(UTC)
+    return day_of(v, by_us_session=by_us_session, now=now or datetime.now(UTC))
+
+
+def day_of(v: Valuation, *, by_us_session: bool, now: datetime) -> DayWindow:
+    """`one_day` for a given way to count the day."""
     flows = v.flows.set_index("date")["amount_pln"].sort_index()
     tile = today_result(v.total, flows, market_days(v), by_us_session=by_us_session, now=now)
     return day_window(tile.day, by_us_session=by_us_session, now=now)
 
 
-def load_index_day(settings: Settings, window: DayWindow) -> pd.Series:
-    """The S&P 500 every 5 minutes (and live) around `window`, UTC moments, from 5 days before its start, so a day
-    before the US open starts from the previous close (D-091). Empty when nothing was saved."""
-    quotes = read_intraday(settings.db_path, window.start, window.end)
+def settled(now: datetime) -> datetime:
+    """The start of the current hour: live quotes are still being saved after it, only a fetch changes those before.
+    A minute late, so a quote written right at the turn of the hour is not missed."""
+    return pd.Timestamp(now - timedelta(minutes=1)).tz_convert("UTC").floor("h").to_pydatetime()
+
+
+# The quotes before the current hour, which only a fetch changes (`intraday.version`). A resource: live redraws join the
+# newest quotes to it without copying it first, and nothing changes it in place (D-111).
+@st.cache_resource(show_spinner=False, max_entries=4)
+def _older_quotes(db_path: str, start: datetime, until: datetime, version: tuple, coarse: bool) -> pd.DataFrame:
+    return read_intraday(Path(db_path), start, until, coarse_before=until if coarse else None)
+
+
+def _saved_quotes(settings: Settings, start: datetime, end: datetime, now: datetime, *, coarse: bool) -> pd.DataFrame:
+    """`read_intraday` from `start` to `end`: the rows before the current hour from the cache, the current hour's read
+    on every call. `coarse`: of the older ones only those on full and half hours (1T, 1M, D-097)."""
+    cut = settled(now)
+    older = _older_quotes(str(settings.db_path), start, min(cut, end), intraday_version(settings.db_path, cut), coarse)
+    recent = read_intraday(settings.db_path, cut, end, lookback=timedelta(0)) if end >= cut else None
+    if recent is None or recent.empty:
+        return older
+    if older.empty:
+        return recent
+    return pd.concat([older.iloc[:older.index.searchsorted(recent.index[0])], recent])
+
+
+def load_day_quotes(settings: Settings, window: DayWindow, now: datetime | None = None) -> pd.DataFrame:
+    """The saved 5-minute and live quotes of `window` and of the 5 days before it: UTC moments x tickers."""
+    return _saved_quotes(settings, window.start, window.end, now or datetime.now(UTC), coarse=False)
+
+
+def index_day(quotes: pd.DataFrame) -> pd.Series:
+    """The S&P 500 every 5 minutes (and live) in `load_day_quotes`, so a day before the US open starts from the
+    previous close (D-091). Empty when nothing was saved."""
     return quotes[INTRADAY_TICKER] if INTRADAY_TICKER in quotes.columns else pd.Series(dtype=float)
 
 
-def load_intraday(settings: Settings, v: Valuation, window: DayWindow) -> Intraday:
+def load_intraday(settings: Settings, v: Valuation, window: DayWindow, quotes: pd.DataFrame | None = None) -> Intraday:
     """The portfolio every 5 minutes within `window`, from the saved intraday quotes (D-070)."""
-    quotes = read_intraday(settings.db_path, window.start, window.end)
-    return intraday_values(v, window, quotes)
+    return intraday_values(v, window, quotes if quotes is not None else load_day_quotes(settings, window))
 
 
 @dataclass(frozen=True)
@@ -367,11 +445,6 @@ class SpanQuotes:
         return self.quotes[column] if column in self.quotes.columns else pd.Series(dtype=float)
 
 
-@st.cache_data(show_spinner=False, max_entries=4)
-def _older_quotes(db_path: str, start: datetime, cut: datetime, version: tuple) -> pd.DataFrame:
-    return read_intraday(Path(db_path), start, cut, coarse_before=cut)
-
-
 # Tolerated gap between the span's start and its oldest quote: a weekend, or a weekend and a holiday.
 SPAN_SLACK = timedelta(days=3)
 
@@ -381,15 +454,7 @@ def load_span_quotes(settings: Settings, v: Valuation, first: pd.Timestamp, now:
     from the cache until a fetch adds some (`intraday.version`); the last hour's are read on every live redraw."""
     now = now or datetime.now(UTC)
     span = span_window(first, v.total.index[-1], now)
-    cut = pd.Timestamp(now).tz_convert("UTC").floor("h").to_pydatetime()
-    older = _older_quotes(str(settings.db_path), span.start, cut, intraday_version(settings.db_path, cut))
-    recent = read_intraday(settings.db_path, cut, span.end, lookback=timedelta(0)) if span.end >= cut else None
-    if recent is None or recent.empty:
-        quotes = older
-    elif older.empty:
-        quotes = recent
-    else:
-        quotes = pd.concat([older, recent]).groupby(level=0).last()
+    quotes = _saved_quotes(settings, span.start, span.end, now, coarse=True)
     oldest = quotes.index.min() if len(quotes) else None
     return SpanQuotes(span, quotes, oldest is not None and oldest <= pd.Timestamp(span.start) + SPAN_SLACK)
 

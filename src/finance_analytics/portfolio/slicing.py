@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass, replace
 
+import numpy as np
 import pandas as pd
 
 from finance_analytics.portfolio.valuation import CASH_SYMBOL, Valuation
@@ -65,29 +66,36 @@ def _position_flows(v: Valuation, calendar: pd.DatetimeIndex) -> pd.DataFrame:
     pos = v.daily[v.daily["kind"] == "position"]
     if pos.empty or calendar.empty:
         return pd.DataFrame(columns=["date", "account_id", "symbol", "amount_pln"])
-    keys = ["account_id", "symbol"]
-    qty = pos.pivot_table(index="date", columns=keys, values="qty", aggfunc="sum")
-    qty = qty.reindex(calendar).fillna(0.0)
-    unit = pos.assign(unit=pos["value_pln"] / pos["qty"]).pivot_table(
-        index="date", columns=keys, values="unit", aggfunc="mean").reindex(index=calendar, columns=qty.columns)
+    # Tables day x position as plain arrays: with the filter on, every new live price comes through here (D-111).
+    groups = pos.groupby(["account_id", "symbol"], sort=True)
+    column, day = groups.ngroup().to_numpy(), calendar.get_indexer(pos["date"])
+    positions = groups["currency"].last().reset_index()  # one row per column
+    held = pos["qty"].to_numpy(dtype=float)
+    own = pos["value_pln"].to_numpy(dtype=float) / held
+    qty, unit, known = (np.zeros((len(calendar), len(positions))) for _ in range(3))
+    np.add.at(qty, (day, column), np.nan_to_num(held))
+    np.add.at(unit, (day, column), np.nan_to_num(own))
+    np.add.at(known, (day, column), ~np.isnan(own))
+    unit = np.divide(unit, known, out=np.full_like(unit, np.nan), where=known > 0)
+    change = np.diff(qty, axis=0, prepend=0.0)
+    changed = np.abs(change) > QTY_NOISE
     # A sale that empties a position leaves no row on its day: take the market price and rate of that day, or else
     # the last unit value the position had.
     tickers = v.lots.drop_duplicates("symbol").set_index("symbol")["ticker"] if "ticker" in v.lots.columns else {}
-    currencies = pos.drop_duplicates(keys, keep="last").set_index(keys)["currency"]
-    for column in qty.columns:
-        ticker = tickers.get(column[1]) if len(tickers) else None
-        currency = currencies.get(column)
+    for c in np.flatnonzero((changed & np.isnan(unit)).any(axis=0)):
+        ticker = tickers.get(positions.at[c, "symbol"]) if len(tickers) else None
+        currency = positions.at[c, "currency"]
+        values = pd.Series(unit[:, c], index=calendar)
         if ticker in v.prices.columns and currency in v.fx.columns:
-            market = (v.prices[ticker] * v.fx[currency]).reindex(calendar)
-            unit[column] = unit[column].fillna(market)
-    unit = unit.ffill()
-    change = qty.diff()
-    change.iloc[0] = qty.iloc[0]
-    change = change.where(change.abs() > QTY_NOISE, 0.0)
-    amounts = (change * unit).where(change != 0)
-    amounts.index.name = "date"
-    long = amounts.stack(keys, future_stack=True).rename("amount_pln").reset_index()
-    return long[long["amount_pln"].notna() & (long["amount_pln"] != 0)]
+            values = values.fillna((v.prices[ticker] * v.fx[currency]).reindex(calendar))
+        unit[:, c] = values.ffill().to_numpy()
+    rows, columns = np.nonzero(changed)
+    amounts = change[rows, columns] * unit[rows, columns]
+    flows = pd.DataFrame({
+        "date": calendar[rows], "account_id": positions["account_id"].to_numpy()[columns],
+        "symbol": positions["symbol"].to_numpy()[columns], "amount_pln": amounts,
+    })
+    return flows[flows["amount_pln"].notna() & (flows["amount_pln"] != 0)]
 
 
 def part_flows(v: Valuation) -> pd.DataFrame:

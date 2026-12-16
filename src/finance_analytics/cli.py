@@ -335,6 +335,9 @@ def _launch_ui(settings: Settings, port: int, dev: bool, open_browser: bool, add
         "--server.headless", "true",
         # Dev mode: rerun the app automatically when a source file is saved.
         "--server.runOnSave", "true" if dev else "false",
+        # Otherwise nothing is watched: without the optional `watchdog` package Streamlit checks every source file
+        # again and again, which keeps a small computer busy for nothing (D-111).
+        "--server.fileWatcherType", "auto" if dev else "none",
         # The app's static/ folder: the local plotly.js of charts that update in place (D-072).
         "--server.enableStaticServing", "true",
     ]

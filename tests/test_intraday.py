@@ -242,3 +242,6 @@ def test_hourly_bars_never_replace_finer_ones_and_older_reads_are_coarse(tmp_pat
     coarse = market_intraday.read_intraday(settings.db_path, hour - timedelta(hours=2), now, coarse_before=now)
     assert coarse["NVDA"].dropna().tolist() == [9.0, 10.0]  # 15:05 is not on the half hour
     assert market_intraday.version(settings.db_path, hour) == (1, (hour - timedelta(hours=1)).isoformat())
+    # A fetch that only corrects a price (the same moments) is a new version too (D-111).
+    market_intraday.update_intraday(settings, ["NVDA"], manual=True, hourly=True, client=Bars(), now=now)
+    assert market_intraday.version(settings.db_path, hour)[0] == 2

@@ -163,7 +163,7 @@ def store_quotes(settings: Settings, quotes: Mapping[str, Quote], now: datetime)
             "INSERT OR REPLACE INTO live_quotes (ticker, price, currency, fetched_at) VALUES (?, ?, ?, ?)",
             [(ticker, price, currency, stamp) for ticker, (price, currency) in quotes.items()],
         )
-        store_bars(conn, ((ticker, now, price) for ticker, (price, _) in quotes.items()), now)
+        store_bars(conn, ((ticker, now, price) for ticker, (price, _) in quotes.items()), now, prune=False)
 
 
 def update_live(
@@ -215,3 +215,14 @@ def read_live(db_path, now: datetime | None = None) -> tuple[dict, dict, datetim
         else:
             prices[ticker] = price
     return prices, fx, newest
+
+
+def index_quote(db_path) -> float | None:
+    """The S&P 500's latest live quote. `read_live` leaves it out, as it values nothing, but the 1D, 1T and 1M
+    comparison follows it: a page that keeps its figures until a price changes must look at it too (D-111)."""
+    with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as conn:
+        try:
+            row = conn.execute("SELECT price FROM live_quotes WHERE ticker = ?", (INTRADAY_TICKER,)).fetchone()
+        except sqlite3.OperationalError:  # table not there yet
+            return None
+    return row[0] if row else None

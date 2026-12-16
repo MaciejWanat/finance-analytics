@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -25,8 +26,12 @@ from finance_analytics.market.network import require_online
 from finance_analytics.market.yahoo import PriceClient, PriceReport, update_prices
 from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER
 from finance_analytics.portfolio.scenarios import REFERENCE_TICKERS
+from finance_analytics.portfolio.valuation import market_update
 
 Progress = Callable[[str, str, int, int], None]  # (source: yahoo/nbp/gus, item, steps done, total steps)
+
+# One update at a time in the app: a click on "Dane rynkowe" waits for the daily one, then finds little left to fetch.
+_one_at_a_time = threading.Lock()
 
 
 @dataclass
@@ -156,26 +161,32 @@ def update_market(
     if not manual:
         require_online(settings)
     today = today or date.today()
-    with closing(connect(settings.db_path)) as conn:
+    with _one_at_a_time, closing(connect(settings.db_path)) as conn:
         migrate(conn)
-        tickers, unresolved = needed_tickers(conn)
-        first = portfolio_start(conn, tickers)
-        tickers = with_benchmark(conn, tickers)
-        total = len(tickers) + 3
+        with market_update(settings.db_path):
+            return _update(conn, today, price_client, fx_fetch, cpi_fetch, gold_fetch, progress)
 
-        def step(source: str, item: str, done: int) -> None:
-            if progress:
-                progress(source, item, done, total)
 
-        prices = update_prices(
-            conn, tickers, today, client=price_client, until=closed_until(conn),
-            progress=lambda ticker, done, _: step("yahoo", ticker, done),
-        )
-        # Price currencies are known only after the first price download.
-        step("nbp", "", len(tickers))
-        fx = update_fx(conn, needed_currencies(conn, tickers), today, fetch=fx_fetch)
-        step("nbp_gold", "", len(tickers) + 1)
-        gold = update_gold(conn, first, today, fetch=gold_fetch)
-        step("gus", "", len(tickers) + 2)
-        cpi = update_cpi(conn, today, fetch=cpi_fetch)  # monthly data, fetched at most once a day (D-025)
+def _update(conn: sqlite3.Connection, today: date, price_client: PriceClient | None, fx_fetch: Fetch,
+            cpi_fetch: CpiFetch, gold_fetch: GoldFetch, progress: Progress | None) -> MarketReport:
+    tickers, unresolved = needed_tickers(conn)
+    first = portfolio_start(conn, tickers)
+    tickers = with_benchmark(conn, tickers)
+    total = len(tickers) + 3
+
+    def step(source: str, item: str, done: int) -> None:
+        if progress:
+            progress(source, item, done, total)
+
+    prices = update_prices(
+        conn, tickers, today, client=price_client, until=closed_until(conn),
+        progress=lambda ticker, done, _: step("yahoo", ticker, done),
+    )
+    # Price currencies are known only after the first price download.
+    step("nbp", "", len(tickers))
+    fx = update_fx(conn, needed_currencies(conn, tickers), today, fetch=fx_fetch)
+    step("nbp_gold", "", len(tickers) + 1)
+    gold = update_gold(conn, first, today, fetch=gold_fetch)
+    step("gus", "", len(tickers) + 2)
+    cpi = update_cpi(conn, today, fetch=cpi_fetch)  # monthly data, fetched at most once a day (D-025)
     return MarketReport(prices=prices, fx=fx, unresolved=unresolved, cpi=cpi, gold=gold)

@@ -36,6 +36,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | R-017 | Compare the portfolio's allocation with model portfolios published by a Polish personal-finance author (e.g. conservative, balanced, aggressive): which one it matches or is closest to, and how much is missing to reach each. Details open in Q-008. | 2026-12-14 |
 | R-018 | Answer interesting questions about the portfolio on one page: what the same money would have made elsewhere (S&P 500, MSCI World, WIG, gold, treasury bonds, bank deposits, cash under the mattress); the user's own decisions (sales, best and worst purchases, timing of deposits); costs and taxes (what was paid, what IKE/IKZE saved); curiosities (average earnings, the first 1 000 zł, best and worst days and months, inflation, when a target is reached). Details in D-098 to D-101. | 2026-12-14 |
 | R-019 | Near the end of the year, show what is worth selling to pay less capital-gains tax under Polish rules (PIT-38), and until when. | 2026-12-16 |
+| R-020 | The app runs well on a small computer (Raspberry Pi 3 Model B, 1 GB of memory): short loads and little CPU while a page stays open, with the same numbers, at the redraw pace the user sets and with every setting, the price stream every second included. | 2026-12-16 |
 
 ---
 
@@ -1304,6 +1305,23 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - The exchange rate stays at D-1 of the trade day (D-100): the difference is one or two days of the NBP rate.
 - **Sources (checked 2026-12-16):** the KDPW_CCP settlement calendar lists 31 December 2026 as a day without settlement; a tax calendar for investors gives the same four dates.
 - **Consequences:** a sale in the last days of December moves to the next year's PIT-38 estimate.
+
+### D-111 Compute only what changed
+- **Date:** 2026-12-16 · **Status:** Accepted (R-020; builds on D-071)
+- **Context:** on a Raspberry Pi 3 pages load slowly and an open Portfel keeps the CPU busy. Every redraw computed every tile, chart and row again, with or without a new price. The user keeps the pace they set (no automatic slowing down) and asked that the app stays right with every setting.
+- **Decision:**
+  - **No new price, no computing.** The figures of Portfel moved from the page to `app/ui/portfolio_view.py` and are kept under a key of everything they depend on. The fragments still draw all of it on every run (D-071). While polling, that is most redraws.
+  - **A new price changes only the last day.** With the stream almost every redraw has one. The currency gains, the sources of "Dzisiaj", the costs and the 90-day trends are computed once per data version from the history without live quotes, and only their last day is finished with the newest ones. Where `apply_live` refuses, everything is computed in full, as before.
+  - **The clock.** The charts of 1D, 1T and 1M end "now". Without a new price that end moves every 5 minutes, not on every redraw.
+  - **Views hold no valuation**, and only the last few are kept, so a key that changes every second does not fill the memory.
+  - **Charts** get naive local times (Plotly writes time-zone-aware ones one by one, 30 times slower, and the browser ignores the zone), and sparklines are plain dicts.
+  - **Background work:** source files are watched only with `--dev`; `settings.yaml` is parsed only after a change; an up-to-date database reads no migration file; old quotes are pruned with a fetch, not with every live price; migration 0012 adds an index by time and a counter of fetches, so a corrected price is noticed too.
+  - **The daily market update runs in its own thread**, once for every tab, and a failed one waits 2 minutes before the next try. `require_online` stays the only gate (D-031). While it saves ticker by ticker, pages keep the market data version they had, and reload once it is whole.
+  - **`PRAGMA synchronous = NORMAL`** with WAL: a power cut may lose the last moments' writes, never damage the file. They are market data that is fetched again, or rows rebuilt from files (D-002). Every live price no longer waits for the SD card.
+  - **Heavy libraries** (`openpyxl`, `requests`, `yfinance`) load when first needed, and the price feed starts 5 seconds after the first page.
+- **Not done:** slowing redraws down on a slow computer (the user's choice); a faster JSON library (a new dependency for little); a single-page app (D-071).
+- **Result** (demo data, a PC, `scripts/bench_pages.py`): one redraw of Portfel from 135–216 ms to 64–113 ms with a new price, and to about 20 ms without one; opening Portfel again from 196 to 45 ms. The whole app with 1D open and a fake stream every second: from about 35 % to 21 % of a core. On a Raspberry Pi 3 a stream every second may still be slower than a second: the page then redraws as fast as it can, with the right numbers, and Streamlit keeps at most one redraw waiting. Not measured on a Raspberry Pi.
+- **Testing:** `tests/test_portfolio_view.py` (every new price against a full valuation, in every period, with the filter, "Po inflacji" and both kinds of "Dzisiaj"; each part of the key alone; memory), `tests/test_live_redraw.py` and `tests/test_same_results.py` (the old formulas kept as the reference), `tests/test_background_work.py`. Once, by hand: everything Portfel draws in 72 states of the settings at two times of day, the old code against the new, identical (but for bonds with "Po inflacji", where the old one failed); and the app in a browser on demo data with a fake stream every second, then polling, offline and back, without a restart.
 
 ---
 

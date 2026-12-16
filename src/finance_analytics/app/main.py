@@ -14,7 +14,7 @@ from ui.glossary import G
 
 from finance_analytics.config import get_settings
 from finance_analytics.diagnostics import get_monitor
-from finance_analytics.market.auto import maybe_update_market
+from finance_analytics.market.auto import daily_update
 from finance_analytics.market.feed import get_feed
 from finance_analytics.market.hours import EXCHANGES
 from finance_analytics.market.live import read_live
@@ -118,10 +118,10 @@ def _live_line(preferences, fetched: datetime | None) -> None:
 def network_status() -> None:
     """Sidebar badge; in online mode it also keeps the live price feed running (D-021, D-069).
 
-    Runs every 5 s and only reads: the feed (`market.feed`) fetches prices in its own thread. The first run of a
-    page only draws the badge, so the daily update never delays a page. The whole app reruns when the daily
-    update brings new data; for live quotes Portfel has its own live fragments, Zwroty and Dywidendy rerun at
-    most once a minute.
+    Runs every 5 s and only reads: the feed (`market.feed`) fetches prices and the daily update (`market.auto`) runs,
+    each in its own thread. The first run of a session only draws the badge and starts neither, so loading their
+    libraries never slows down the first page (D-111). The whole app reruns when the daily update has brought new data;
+    for live quotes Portfel has its own live fragments, Zwroty and Dywidendy rerun at most once a minute.
     """
     try:
         preferences = load_preferences(settings)
@@ -145,12 +145,20 @@ def network_status() -> None:
     first_run = not st.session_state.get("network_started")
     st.session_state["network_started"] = True
     if settings.db_path.exists():
-        get_feed(settings).touch()
-        if not first_run:
-            try:
-                changed = maybe_update_market(settings) is not None
-            except Exception as exc:  # network trouble must never break the page
-                st.caption(f":material/sync_problem: Nie udało się odświeżyć: {exc}")
+        feed, update = get_feed(settings), daily_update(settings)
+        if first_run:
+            feed.heartbeat()  # keeps it alive if another tab has it running
+        else:
+            feed.touch()
+            update.check()
+        state = update.state()
+        if state.error:
+            st.caption(f":material/sync_problem: Nie udało się odświeżyć: {state.error}")
+        # A full run reads the new data anyway; with a dialog open the rerun waits until it is closed.
+        if st.session_state.get(FULL_RUN) or "market_updates_seen" not in st.session_state:
+            st.session_state["market_updates_seen"] = state.finished
+        elif state.finished != st.session_state["market_updates_seen"] and not st.session_state.get(DIALOG_OPEN):
+            changed = True
     fetched = read_live(settings.db_path)[2] if settings.db_path.exists() else None
     _live_line(preferences, fetched)
     if fetched is not None and fetched != st.session_state.get("live_seen") and navigation.title in LIVE_PAGES:

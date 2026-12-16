@@ -17,7 +17,8 @@ the last day of a valuation made without them, so the history is computed once p
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import cached_property
@@ -118,9 +119,12 @@ def market_days(v: Valuation) -> pd.DatetimeIndex:
     frames = [frame for frame in (v.prices, v.fx.drop(columns="PLN", errors="ignore")) if not frame.empty]
     if not frames:
         return pd.DatetimeIndex([])
-    wide = pd.concat(frames, axis=1)
-    moved = (wide.diff().abs() > 0).any(axis=1)
-    return pd.DatetimeIndex(wide.index[moved])
+    days = frames[0].index  # prices and rates are on the same calendar
+    moved = np.zeros(len(days), dtype=bool)
+    for frame in frames:
+        steps = np.diff(frame.to_numpy(dtype=float), axis=0)
+        moved[1:] |= (np.abs(steps) > 0).any(axis=1)  # NaN (no price yet) is not a move
+    return pd.DatetimeIndex(days[moved])
 
 
 # ------------------------------------------------------------------------- load
@@ -187,8 +191,35 @@ def _load_cash_snapshots(q) -> pd.DataFrame:
                              "balance": pd.Series(dtype=float)})
 
 
+# The market parts of `data_version` while an update is saving prices ticker by ticker, by database.
+_held_market: dict[str, tuple] = {}
+_MARKET_PARTS = (3, 6, 7, 8)  # cpi_monthly, prices, fx_rates, fetch_log
+
+
+@contextmanager
+def market_update(db_path: Path) -> Iterator[None]:
+    """While it is open, `data_version` does not see the prices, rates and CPI being saved: a page open during an
+    update would otherwise value the whole history again after every ticker, and show a half of the new day. They
+    all count once it closes (D-111). Imports made meanwhile count at once."""
+    version = data_version(db_path)
+    _held_market[str(db_path)] = tuple(version[i] for i in _MARKET_PARTS)
+    try:
+        yield
+    finally:
+        _held_market.pop(str(db_path), None)
+
+
 def data_version(db_path: Path) -> tuple:
     """Cheap fingerprint of everything the valuation reads, for UI caching."""
+    held = _held_market.get(str(db_path))
+    version = _data_version(db_path)
+    if held is None:
+        return version
+    market = dict(zip(_MARKET_PARTS, held, strict=True))
+    return tuple(market.get(i, part) for i, part in enumerate(version))
+
+
+def _data_version(db_path: Path) -> tuple:
     with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as conn:
         return conn.execute(
             """
@@ -213,6 +244,19 @@ def _fx_table(fx: pd.DataFrame, calendar: pd.DatetimeIndex) -> pd.DataFrame:
     table = full.reindex(calendar).bfill()  # only fills days before the very first rate
     table["PLN"] = 1.0
     return table
+
+
+def rates_at(fx: pd.DataFrame, currencies: Iterable[str], days: Iterable) -> np.ndarray:
+    """PLN per unit of each currency on each day (the two run in parallel): the last rate on or before the day, as
+    `fx[currency].asof(day)`, but for all rows in one lookup (an `asof` per row costs about 0.1 ms, D-111). NaN for a
+    currency without rates and for a day before the first one. `fx`: calendar x currency."""
+    days = pd.DatetimeIndex(list(days))
+    column = fx.columns.get_indexer(list(currencies))
+    if fx.empty or not len(days):
+        return np.full(len(days), np.nan)
+    row = fx.index.searchsorted(days, side="right") - 1
+    known = (row >= 0) & (column >= 0) & ~days.isna()
+    return np.where(known, fx.ffill().to_numpy(dtype=float)[row, column], np.nan)
 
 
 def _adjust_for_splits(lots: pd.DataFrame, inputs: Inputs, warnings: list[str]) -> pd.DataFrame:
@@ -253,7 +297,8 @@ def _bond_rows(inputs: Inputs, lots: pd.DataFrame, calendar: pd.DatetimeIndex, e
         return pd.DataFrame(), pd.DataFrame()
     wrappers = accounts["tax_wrapper"] if "tax_wrapper" in accounts.columns else pd.Series(dtype=object)
     tax_free = {account for account, wrapper in wrappers.items() if wrapper in ("IKE", "IKZE")}
-    params = inputs.bonds.params()
+    series = inputs.bonds.series
+    params = bond_math.params_from_frame(series[series["series"].isin(set(lots["series"]))])  # of hundreds shipped
     result = bond_math.value_lots(lots, params, inputs.bonds.market(), end, tax_free)
     warnings.extend(result.warnings)
     rows = result.daily[result.daily["date"].isin(calendar)]
@@ -380,13 +425,18 @@ def value_portfolio(
             return pd.Series(np.nan, index=calendar)
         return fx[currency]
 
+    def in_pln(amounts, currencies, days) -> np.ndarray:
+        """Each amount at the NBP rate of its day; NaN, and a warning, for a currency without rates."""
+        amounts = np.asarray(amounts, dtype=float)
+        currencies = pd.Series(list(currencies), dtype=object)
+        for currency in currencies[~np.isnan(amounts)].unique():
+            rate(currency)  # for its warning
+        return amounts * rates_at(fx, currencies, days)
+
     # --- positions -----------------------------------------------------------------------------------
     lots = _adjust_for_splits(inputs.lots, inputs, warnings)
     lots["account_currency"] = lots["account_id"].map(accounts["currency"])
-    lots["cost_pln"] = [
-        value * rate(ccy).asof(day) if pd.notna(value) else np.nan
-        for value, ccy, day in zip(lots["purchase_value"], lots["account_currency"], lots["open_date"], strict=True)
-    ]
+    lots["cost_pln"] = in_pln(lots["purchase_value"], lots["account_currency"], lots["open_date"])
     opening = lots[["open_date", "account_id", "instrument_id", "volume_adj"]].rename(columns={"open_date": "date"})
     closing_ = lots.dropna(subset=["close_date"])[["close_date", "account_id", "instrument_id", "volume_adj"]]
     closing_ = closing_.rename(columns={"close_date": "date"}).assign(volume_adj=lambda d: -d["volume_adj"])
@@ -500,10 +550,7 @@ def value_portfolio(
     flows = inputs.ledger[ledger_flows].copy()
     flows["symbol"] = CASH_SYMBOL
     flows["currency"] = flows["account_id"].map(accounts["currency"])
-    flows["amount_pln"] = [
-        amount * rate(ccy).asof(day) for amount, ccy, day in zip(flows["amount"], flows["currency"], flows["date"],
-                                                               strict=True)
-    ]
+    flows["amount_pln"] = in_pln(flows["amount"], flows["currency"], flows["date"])
     extra = [frame for frame in (bond_flows, bank_flows) if not frame.empty]
     if extra:
         frames = [frame for frame in (flows, *extra) if not frame.empty]
@@ -514,10 +561,7 @@ def value_portfolio(
     if "symbol" in income.columns and not income.empty:
         income = (income.dropna(subset=["symbol"])
                   .groupby(["date", "account_id", "symbol"], as_index=False)["amount"].sum())
-        income["amount_pln"] = [
-            amount * rate(accounts.loc[account, "currency"]).asof(day)
-            for amount, account, day in zip(income["amount"], income["account_id"], income["date"], strict=True)
-        ]
+        income["amount_pln"] = in_pln(income["amount"], income["account_id"].map(accounts["currency"]), income["date"])
         income = income[INCOME_COLUMNS]
     else:
         income = pd.DataFrame(columns=INCOME_COLUMNS)
@@ -547,30 +591,42 @@ def apply_live(
         return None
     day = v.fx.index[-1]
     daily = v.daily
-    last = daily["date"] == day
-    position = last & (daily["kind"] == "position")
-    tickers = daily["symbol"].map(_symbol_tickers(v)) if position.any() else pd.Series(index=daily.index, dtype=object)
+    rows = np.flatnonzero((daily["date"] == day).to_numpy())
+    last = daily.iloc[rows].copy()  # a few dozen rows; the history is not touched (D-111)
+    position = last["kind"] == "position"
+    tickers = last["symbol"].map(_symbol_tickers(v)) if position.any() else pd.Series(index=last.index, dtype=object)
     live_rows = position & tickers.isin(list(live_prices))
-    if (~daily.loc[live_rows, "priced"].astype(bool)).any():
+    if (~last.loc[live_rows, "priced"].astype(bool)).any():
         return None
 
-    daily = daily.copy()
     if live_rows.any():
-        daily.loc[live_rows, "price"] = tickers[live_rows].map(live_prices).astype(float)
-        daily.loc[live_rows, "value_local"] = daily.loc[live_rows, "qty"] * daily.loc[live_rows, "price"]
-    fx_rows = last & daily["kind"].isin(["position", "cash"]) & daily["currency"].isin(list(live_fx))
+        last.loc[live_rows, "price"] = tickers[live_rows].map(live_prices).astype(float)
+        last.loc[live_rows, "value_local"] = last.loc[live_rows, "qty"] * last.loc[live_rows, "price"]
+    fx_rows = last["kind"].isin(["position", "cash"]) & last["currency"].isin(list(live_fx))
     if fx_rows.any():
-        daily.loc[fx_rows, "fx"] = daily.loc[fx_rows, "currency"].map(live_fx).astype(float)
+        last.loc[fx_rows, "fx"] = last.loc[fx_rows, "currency"].map(live_fx).astype(float)
     changed = live_rows | fx_rows
-    daily.loc[changed, "value_pln"] = daily.loc[changed, "value_local"] * daily.loc[changed, "fx"]
+    last.loc[changed, "value_pln"] = last.loc[changed, "value_local"] * last.loc[changed, "fx"]
+    columns = {}
+    for column in ("price", "fx", "value_local", "value_pln"):
+        columns[column] = daily[column].to_numpy(dtype=float, copy=True)
+        columns[column][rows] = last[column].to_numpy(dtype=float)
+    daily = daily.assign(**columns)
 
-    prices = v.prices.copy()
-    for ticker, price in live_prices.items():
-        prices.loc[day, ticker] = price
-    fx = v.fx.copy()
-    for currency, mid in live_fx.items():
-        fx.loc[day, currency] = mid
-    return replace(v, daily=daily, prices=prices, fx=fx)
+    return replace(v, daily=daily, prices=_with_last_row(v.prices, day, live_prices),
+                   fx=_with_last_row(v.fx, day, live_fx))
+
+
+def _with_last_row(table: pd.DataFrame, day: pd.Timestamp, values: dict[str, float]) -> pd.DataFrame:
+    """A copy of `table` (calendar x name) with `values` on `day`; a new name gets its own column."""
+    table = table.copy()
+    known = [name for name in values if name in table.columns]
+    if known:
+        table.loc[day, known] = [values[name] for name in known]
+    for name in values:
+        if name not in table.columns:
+            table.loc[day, name] = values[name]
+    return table
 
 
 def _symbol_tickers(v: Valuation) -> dict[str, str]:

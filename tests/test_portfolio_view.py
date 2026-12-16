@@ -1,0 +1,337 @@
+"""Portfel's figures with live prices (D-111): computed once and kept until something they depend on changes, and with a
+new price only finished from a kept history. Either way they must be what valuing everything again gives. Synthetic
+data, made-up quotes written straight to the database; no network."""
+
+from __future__ import annotations
+
+import dataclasses
+import gc
+import json
+import shutil
+import sqlite3
+from contextlib import closing
+from datetime import UTC, date, datetime, timedelta
+
+import numpy as np
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+from test_analysis_pages import PAGES, data_dir  # noqa: F401  (a fixture)
+
+from finance_analytics.config import DATA_DIR_ENV, Settings
+from finance_analytics.market.intraday import store_bars, update_intraday
+from finance_analytics.market.live import store_quotes
+from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER, INTRADAY_TICKER
+from finance_analytics.portfolio.slicing import Slice, slice_valuation
+from finance_analytics.portfolio.valuation import Valuation, load_inputs, value_portfolio
+from finance_analytics.preferences import Preferences, save_preferences
+
+PERIODS = ["1D", "1T", "1M", "1R", "Maks."]
+WHOLE, STOCKS, CASH = Slice(), Slice(frozenset({"stock"})), Slice(frozenset({"cash"}))
+
+
+@pytest.fixture(scope="module")
+def live(data_dir, tmp_path_factory):  # noqa: F811
+    """A copy of the pages' data directory with the S&P 500 in it, online with the price stream."""
+    settings = Settings(data_dir=tmp_path_factory.mktemp("view") / "data")
+    shutil.copytree(data_dir.data_dir, settings.data_dir)
+    now = datetime.now(UTC)
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        conn.execute("INSERT OR REPLACE INTO ticker_info (ticker, currency, fetched_at) VALUES (?, 'USD', 'x')",
+                     (BENCHMARK_TICKER,))
+        conn.executemany("INSERT OR REPLACE INTO prices (ticker, date, close, currency) VALUES (?, ?, ?, 'USD')",
+                         [(BENCHMARK_TICKER, f"{d:%Y-%m-%d}", 100 + i * 0.1)
+                          for i, d in enumerate(pd.date_range("2024-10-01", date.today(), freq="D"))])
+        hour = now.replace(minute=0, second=0, microsecond=0)  # 1T and 1M read the older quotes on full hours
+        store_bars(conn, [(INTRADAY_TICKER, hour - timedelta(hours=h), 6000.0 + h) for h in range(1, 24 * 35)], now,
+                   replace=False)
+        conn.commit()
+    save_preferences(settings, Preferences(network="online", live_source="stream", stream_seconds=1))
+    return settings
+
+
+def base_quotes(settings) -> dict[str, tuple[float, str | None]]:
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        prices = conn.execute("SELECT ticker, close, MAX(date) FROM prices WHERE ticker != ? GROUP BY ticker",
+                              (BENCHMARK_TICKER,)).fetchall()
+        rates = conn.execute("SELECT currency, mid, MAX(date) FROM fx_rates GROUP BY currency").fetchall()
+    return ({t: (p, None) for t, p, _ in prices} | {f"{c}PLN=X": (m, "PLN") for c, m, _ in rates}
+            | {INTRADAY_TICKER: (6000.0, "USD")})
+
+
+def moved(quotes: dict, seed: int) -> dict:
+    rnd = np.random.default_rng(seed)
+    return {t: (p * rnd.uniform(0.98, 1.02), c) for t, (p, c) in quotes.items()}
+
+
+def page_state(settings, period: str, *, part: Slice = WHOLE, real: bool = False, us: bool = False,
+               streaming: bool = True, mode: str = "light"):
+    from ui.data import cached_valuation, day_of, live_key, period_start
+    from ui.portfolio_view import PageState
+
+    v = cached_valuation(live_key(settings)[0], part)
+    end = v.total.index[-1]
+    base = day_of(v, by_us_session=us, now=datetime.now(UTC)).base if period == "1D" else None
+    return PageState(period=period, start=period_start(period, v.total.index[0], end, day_base=base), end=end,
+                     real=real, part=part, mode=mode, by_us_session=us, streaming=streaming)
+
+
+def from_scratch(settings, state, key, live_at, now, monkeypatch):
+    """The same figures with the whole history valued with the quotes and nothing taken from memory."""
+    from ui import portfolio_view
+
+    prices, rates = (dict(part) for part in key.live)
+    v = slice_valuation(value_portfolio(load_inputs(settings.db_path), key.today, live_prices=prices, live_fx=rates),
+                        state.part)
+    with monkeypatch.context() as patch:
+        patch.setattr(portfolio_view, "cached_valuation", lambda *_: v)
+        patch.setattr(portfolio_view, "on_history", lambda *_: False)
+        return (portfolio_view.compute_headline(settings, state, key, live_at, now),
+                portfolio_view.compute_positions(state, key, now))
+
+
+def assert_close(got, want, where: str) -> None:
+    if isinstance(want, dict):
+        assert set(got) == set(want), where
+        for name in want:
+            assert_close(got[name], want[name], f"{where}.{name}")
+    elif isinstance(want, list):
+        assert len(got) == len(want), where
+        for i, (a, b) in enumerate(zip(got, want, strict=True)):
+            assert_close(a, b, f"{where}[{i}]")
+    elif isinstance(want, float) and not isinstance(got, str):
+        assert got == pytest.approx(want, rel=1e-9, abs=1e-6, nan_ok=True), where
+    else:
+        assert got == want, where
+
+
+def assert_same_headline(got, want) -> None:
+    assert got.headings == want.headings and got.has_index == want.has_index
+    assert (got.day_without_quotes, got.hours_missing) == (want.day_without_quotes, want.hours_missing)
+    for a, b in zip(got.tiles, want.tiles, strict=True):
+        for name in (f.name for f in dataclasses.fields(b) if f.name not in ("series", "series_today", "badges")):
+            assert_close(getattr(a, name), getattr(b, name), f"{b.label}.{name}")
+        assert [text for text, _ in a.badges or []] == [text for text, _ in b.badges or []], b.label
+        if b.series is None:
+            assert a.series is None
+        else:
+            pd.testing.assert_series_equal(a.series, b.series, rtol=1e-9, atol=1e-6, obj=b.label)
+    for measure in ("Wynik", "Wartość"):
+        for with_index in {False, want.has_index}:
+            assert_close(json.loads(got.chart(measure, with_index).json),
+                         json.loads(want.chart(measure, with_index).json), f"chart {measure}")
+
+
+def assert_view_is_right(settings, state, monkeypatch):
+    from ui.data import live_key
+    from ui.portfolio_view import headline_view, positions_view
+
+    key, live_at = live_key(settings)
+    now = datetime.now(UTC)
+    view, table = headline_view(settings, state, key, live_at, now), positions_view(settings, state, key, now)
+    expected, expected_table = from_scratch(settings, state, key, live_at, now, monkeypatch)
+    assert_same_headline(view, expected)
+    if len(expected_table):
+        assert_close(table["trend"].tolist(), expected_table["trend"].tolist(), "trend")
+    pd.testing.assert_frame_equal(table.drop(columns="trend"), expected_table.drop(columns="trend"), rtol=1e-9)
+    return view, table
+
+
+# ------------------------------------------------------------------------------------------- a stream of prices
+
+
+@pytest.mark.parametrize("period", PERIODS)
+@pytest.mark.parametrize("part, real, us", [(WHOLE, False, False), (WHOLE, True, True), (STOCKS, False, True),
+                                            (CASH, True, False)])
+def test_every_new_price_shows_what_a_full_valuation_gives(live, monkeypatch, period, part, real, us):
+    """The price stream: a new price almost every second, often within the same minute."""
+    quotes = base_quotes(live)
+    store_quotes(live, quotes, datetime.now(UTC))
+    state = page_state(live, period, part=part, real=real, us=us)
+    values = set()
+    for seed in range(2):
+        store_quotes(live, moved(quotes, seed), datetime.now(UTC))
+        view, _ = assert_view_is_right(live, state, monkeypatch)
+        values.add(view.tiles[0].value)
+    assert len(values) > 1  # the figures did move
+
+
+@pytest.mark.parametrize("period", ["1D", "1M", "Maks."])
+def test_one_quote_alone_is_enough_for_new_figures(live, monkeypatch, period):
+    """Only the S&P 500 moved (it values nothing, so it is not among the valuation's quotes), only a currency, only
+    one instrument."""
+    quotes = base_quotes(live)
+    store_quotes(live, quotes, datetime.now(UTC))
+    state = page_state(live, period)
+    before, _ = assert_view_is_right(live, state, monkeypatch)
+    for ticker in (INTRADAY_TICKER, "USDPLN=X", "NVDA"):
+        assert ticker in quotes
+        price, currency = quotes[ticker]
+        store_quotes(live, {ticker: (price * 1.01, currency)}, datetime.now(UTC))
+        view, _ = assert_view_is_right(live, state, monkeypatch)
+        if ticker != INTRADAY_TICKER:
+            assert view.tiles[0].value != before.tiles[0].value
+        elif period != "Maks.":  # the daily comparison is at closes; within the day the index moves live
+            assert view.tiles[3].delta != before.tiles[3].delta
+        before = view
+
+
+def test_a_quote_the_shortcut_cannot_take_values_the_history_again(live, monkeypatch):
+    """A live rate of a currency without NBP rates: `apply_live` refuses, so no kept history may be used (D-071)."""
+    from ui import data
+
+    monkeypatch.setattr(data, "apply_live", lambda *_: None)
+    data._valuation.clear()
+    quotes = base_quotes(live)
+    store_quotes(live, moved(quotes, 11), datetime.now(UTC))
+    try:
+        assert not data.on_history(data.live_key(live)[0])
+        assert_view_is_right(live, page_state(live, "Maks."), monkeypatch)
+    finally:
+        data._valuation.clear()
+
+
+# ---------------------------------------------------------------------------------- when nothing is computed again
+
+
+@pytest.fixture
+def counted(live, monkeypatch):
+    """The view of a state as the page asks for it, and how many times its figures were computed."""
+    from ui import portfolio_view
+    from ui.data import live_key
+
+    store_quotes(live, base_quotes(live), datetime.now(UTC))
+    counts = {"headline": 0, "positions": 0}
+    for name in counts:
+        original = getattr(portfolio_view, f"compute_{name}")
+
+        def counting(*args, _name=name, _original=original):
+            counts[_name] += 1
+            return _original(*args)
+
+        monkeypatch.setattr(portfolio_view, f"compute_{name}", counting)
+    portfolio_view._headline.clear()
+    portfolio_view._positions.clear()
+    moment = datetime.now(UTC).replace(minute=2, second=0, microsecond=0)
+
+    def draw(state, now=moment, live_at=None) -> tuple[int, int]:
+        key, quoted = live_key(live)
+        for name in counts:
+            counts[name] = 0
+        portfolio_view.headline_view(live, state, key, live_at or quoted, now)
+        portfolio_view.positions_view(live, state, key, now)
+        return counts["headline"], counts["positions"]
+
+    return draw, moment
+
+
+@pytest.mark.parametrize("period", PERIODS)
+def test_a_redraw_without_a_new_price_computes_nothing(live, counted, period):
+    draw, moment = counted
+    state = page_state(live, period)
+    assert draw(state) == (1, 1)
+    for seconds in (1, 30, 150):  # within the same 5 minutes
+        assert draw(state, moment + timedelta(seconds=seconds)) == (0, 0)
+    store_quotes(live, base_quotes(live), datetime.now(UTC))  # the same prices again
+    assert draw(state) == (0, 0)
+    assert draw(state, moment + timedelta(minutes=5)) == (1, 1)  # the axes end "now"
+
+
+def test_everything_the_figures_depend_on_is_in_the_key(live, counted):
+    """A missing part of the key would show old numbers: each one alone must compute again."""
+    draw, moment = counted
+    state = page_state(live, "1D")
+    assert draw(state) == (1, 1)
+    later = datetime.now(UTC) + timedelta(minutes=7)
+    yesterday = state.end - pd.Timedelta(days=1)
+    for change in ({"real": True}, {"part": STOCKS}, {"by_us_session": True}, {"end": yesterday}):
+        assert draw(dataclasses.replace(state, **change)) == (1, 1), change
+    draw(state)  # only a few views are kept, and the changes above pushed this one out
+    # The holdings table shows neither the period nor the theme's colours.
+    for change in ({"period": "1M", "start": state.start - pd.Timedelta(days=30)}, {"mode": "dark"},
+                   {"streaming": False}):
+        assert draw(dataclasses.replace(state, **change)) == (1, 0), change
+    assert draw(dataclasses.replace(state, streaming=False), live_at=later) == (1, 0)  # "ceny z 12:07"
+    assert draw(state, live_at=later) == (0, 0)  # the stream does not show the time
+    store_quotes(live, {"NVDA": (77.0, None)}, datetime.now(UTC))
+    assert draw(state) == (1, 1)
+    store_quotes(live, {INTRADAY_TICKER: (6123.0, "USD")}, datetime.now(UTC))
+    assert draw(state) == (1, 0)  # the table has no S&P 500 in it
+    assert draw(dataclasses.replace(state, period="Maks.", start=state.start - pd.Timedelta(days=300))) == (1, 0)
+
+
+def test_fetched_bars_show_at_once(live, counted):
+    """Offline the bars come with a button (D-031): a fetch that only corrects a price counts too."""
+    draw, _ = counted
+    state = page_state(live, "1D")
+    draw(state)
+
+    class Bars:
+        price = 61.0
+
+        def bars(self, ticker, interval="5m"):
+            hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+            return [(hour - timedelta(hours=2), self.price)]
+
+    client = Bars()
+    update_intraday(live, ["NVDA"], manual=True, client=client)
+    assert draw(state) == (1, 0)
+    client.price = 62.0
+    update_intraday(live, ["NVDA"], manual=True, client=client)
+    assert draw(state) == (1, 0)
+    assert draw(state) == (0, 0)
+
+
+def test_a_filter_of_bonds_or_cash_works_after_inflation(live):
+    """A part without any purchase lots used to break "Po inflacji"."""
+    from ui.data import live_key
+    from ui.portfolio_view import headline_view, positions_view
+
+    state = page_state(live, "1R", part=CASH, real=True)
+    key, live_at = live_key(live)
+    assert headline_view(live, state, key, live_at).tiles[0].value != "–"
+    assert positions_view(live, state, key).empty
+
+
+# ----------------------------------------------------------------------------------------------------- memory
+
+
+def test_many_prices_keep_only_a_few_views_and_no_valuations(live):
+    """With the stream the key changes every second: old views must go, and take their valuations with them."""
+    from ui.data import live_key
+    from ui.portfolio_view import Headline, headline_view, positions_view
+
+    quotes = base_quotes(live)
+    store_quotes(live, quotes, datetime.now(UTC))
+    state = page_state(live, "1R")
+    for seed in range(40):
+        store_quotes(live, moved(quotes, 100 + seed), datetime.now(UTC))
+        key, live_at = live_key(live)
+        headline_view(live, state, key, live_at)
+        positions_view(live, state, key)
+    gc.collect()
+    kept = [o for o in gc.get_objects() if isinstance(o, (Headline, Valuation))]
+    assert sum(isinstance(o, Headline) for o in kept) <= 8
+    # The history (2), the valuations (2) and the filtered ones (2), with room for the ones tests hold.
+    assert sum(isinstance(o, Valuation) for o in kept) <= 8
+
+
+# ------------------------------------------------------------------------------------------------------- the page
+
+
+@pytest.mark.parametrize("period", PERIODS)
+def test_portfel_redraws_on_the_fragments_own_timer(live, monkeypatch, period):
+    """Not a full run: the fragments read the newest quotes themselves."""
+    from ui.data import FULL_RUN
+
+    monkeypatch.setenv(DATA_DIR_ENV, str(live.data_dir))
+    quotes = base_quotes(live)
+    at = AppTest.from_file(PAGES["portfolio"], default_timeout=90)
+    at.session_state["period"], at.session_state[FULL_RUN] = period, False
+    shown = set()
+    for seed in (21, 22):
+        store_quotes(live, moved(quotes, seed), datetime.now(UTC))
+        at.run()
+        assert not at.exception, at.exception
+        shown.add(at.metric[0].value)
+    assert len(shown) == 2

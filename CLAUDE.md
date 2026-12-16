@@ -58,6 +58,7 @@ pytest                  # no network access in tests (.venv/Scripts/python.exe -
 ruff check .
 python scripts/check_no_private_data.py [--all]   # privacy check; the pre-commit hook runs it on staged files
 python scripts/inspect_xtb_export.py <export_folder> --out data/samples/xtb_report.md
+python scripts/bench_pages.py --demo data-demo   # times every page and Portfel's redraws, on a copy of the demo data (D-111)
 python -m pip wheel . --no-deps -w dist   # the release wheel (D-064, D-065); `uv tool install dist/<wheel>` to try it
 ```
 
@@ -76,7 +77,7 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0011_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0012_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
@@ -95,7 +96,8 @@ report, never from memory.
     - `update.py`: works out what the portfolio needs (tickers, currencies of accounts, bank balances and prices) and runs the incremental update;
     - `yahoo.py` for prices, splits and dividends; `nbp.py` for FX rates and the gold price (D-104); `gus.py` for the CPI (D-025);
     - `cache.py` for the covered ranges (`fetch_log`);
-    - `live.py`: live quotes in online mode (polling client, `live_quotes`); `auto.py`: the daily auto-update schedule.
+    - `live.py`: live quotes in online mode (polling client, `live_quotes`); `auto.py`: the daily auto-update schedule and
+      its thread (D-111).
     - `feed.py`: the background live price feed: polling or Yahoo's stream, in its own thread (D-069).
     - `intraday.py`: 5-minute bars and live points in `intraday_quotes` for 1D (D-070), hourly bars for 1T and 1M (D-097).
     - `hours.py`: hours, holidays and pre/post-market of the US, London, Xetra and GPW, from rules only, no network
@@ -127,8 +129,11 @@ report, never from memory.
       `theme.py` (palette, light/dark tokens), `fmt.py` (Polish number, money and date formatting),
       `glossary.py` (tooltip texts, `G[...]`);
     - `data.py`: shared guard states (`require_database`, `require_valued_data`), periods and the cached valuation;
+    - `portfolio_view.py`: the figures of Portfel, computed apart from drawing them and kept until something in their key
+      changes (D-111): a new input must join `_view_key`;
     - `manual_data.py`: CSV download, template and validated upload for the manual files (on "Importy").
-- `scripts/`: standalone tools (inspector, privacy check). Standard library plus openpyxl only.
+- `scripts/`: standalone tools (inspector, privacy check). Standard library plus openpyxl only; `bench_pages.py` (page and
+  redraw times on demo data, no network) uses the app itself.
 - `.githooks/pre-commit`: runs the privacy check; enabled by `fa init`.
 - `tests/`: pytest, synthetic data generated in code, fake network clients; Streamlit AppTest smoke tests for pages.
 - `data/` (git-ignored): `finance.db`, `raw/` (archived exports), `manual/` (CSV), `config/` (YAML), `samples/` (masked reports).

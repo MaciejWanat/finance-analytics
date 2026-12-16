@@ -11,6 +11,7 @@ from ui.components import empty_state, page_header, section, table
 from ui.data import (
     ONE_DAY,
     RANGES,
+    live_key,
     load_benchmark,
     load_intraday,
     load_valuation,
@@ -25,7 +26,7 @@ from ui.theme import ASSET_CLASS_LABELS, TOKENS
 from finance_analytics import reports
 from finance_analytics.config import get_settings
 from finance_analytics.market.intraday import coverage
-from finance_analytics.portfolio.compare import compare_parts, index_line, intraday_parts, intraday_twr
+from finance_analytics.portfolio.compare import Line, compare_parts, index_line, intraday_parts, intraday_twr
 from finance_analytics.portfolio.slicing import Slice
 
 PORTFOLIO, INDEX = "portfolio", "sp500"  # series keys; a class is "class:<asset_class>", an instrument "symbol:<s>"
@@ -37,7 +38,8 @@ TWR, VALUE = "TWR", "Wartość w zł"
 page_header("Porównanie", "Instrumenty, klasy aktywów i cały portfel obok siebie, na jednym wykresie.")
 settings = get_settings()
 require_valued_data(settings, "porównanie instrumentów i klas aktywów")
-v, _ = load_valuation(settings)
+KEY, _ = live_key(settings)
+v, _ = load_valuation(settings, key=KEY)
 total = v.total
 
 # ------------------------------------------------------------------------------------------ the series offered
@@ -53,6 +55,12 @@ labels |= {f"symbol:{s}": s if n == s else f"{s} · {n}" for s, n in names.items
 def part_of(key: str) -> Slice:
     kind, _, value = key.partition(":")
     return Slice(classes=frozenset({value})) if kind == "class" else Slice(symbols=frozenset({value}))
+
+
+@st.cache_resource(show_spinner=False, max_entries=8)
+def _lines(valuation_key: str, keys: tuple[str, ...], start: pd.Timestamp, end: pd.Timestamp, _v) -> dict[str, Line]:
+    """The chosen lines of one valuation, kept while only the measure or the theme changes (D-111). Read-only."""
+    return compare_parts(_v, {key: Slice() if key == PORTFOLIO else part_of(key) for key in keys}, start, end)
 
 
 if SERIES_KEY not in st.session_state:  # the first visit: the portfolio and every class held today
@@ -109,7 +117,7 @@ if not chosen:
 mode = current_mode()
 colors = colours(chosen, mode)
 parts = {key: (Slice() if key == PORTFOLIO else part_of(key)) for key in chosen if key != INDEX}
-lines = compare_parts(v, parts, start, end)
+lines = dict(_lines(repr(KEY), tuple(parts), start, end, v))
 if INDEX in chosen:
     index = index_line(load_benchmark(settings, total.index), start, end)
     if index is not None:

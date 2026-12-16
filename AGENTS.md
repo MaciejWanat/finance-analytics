@@ -75,7 +75,7 @@ report, never from memory.
   - `cli.py`: the `fa` command.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `refresh_minutes`, `inbox_dir`).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0009_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0012_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);

@@ -3,12 +3,18 @@
 It runs when the last update is older than 6 hours, once more after NBP publishes
 the day's table (business days, 11:45-12:15 Polish time), and once more shortly after each
 US session closes, so the day's closing prices are final for the "Dzisiaj" tile (D-067).
+
+The app runs it in its own thread (`daily_update`, D-111): it can take a minute, and pages go on meanwhile.
 """
 
 from __future__ import annotations
 
+import logging
 import sqlite3
+import threading
+import time as clock
 from contextlib import closing
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 
 from finance_analytics.config import Settings
@@ -19,6 +25,7 @@ from finance_analytics.market.update import MarketReport, update_market
 MAX_AGE = timedelta(hours=6)
 NBP_READY = time(12, 20)  # local time, after the publication window
 US_CLOSE_DELAY = timedelta(minutes=15)  # Yahoo's daily bar is final a few minutes after the close
+RETRY_SECONDS = 120.0  # after a failed update (no network)
 
 
 def last_update(db_path) -> datetime | None:
@@ -51,3 +58,64 @@ def maybe_update_market(settings: Settings, *, now_local: datetime | None = None
     if not daily_update_due(settings.db_path, now_local):
         return None
     return update_market(settings)
+
+
+@dataclass(frozen=True)
+class UpdateState:
+    running: bool = False
+    finished: int = 0  # updates done since the app started; a page that saw fewer has old data on it
+    error: str | None = None  # why the last one failed
+
+
+class DailyUpdate:
+    """The daily market update of one data directory, in its own thread and never twice at the same time, however many
+    browser tabs ask for it. The network gate is `maybe_update_market`'s: nothing runs offline (D-031)."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._lock = threading.Lock()
+        self._state = UpdateState()
+        self._retry_at = 0.0
+        self._thread: threading.Thread | None = None
+
+    def state(self) -> UpdateState:
+        with self._lock:
+            return self._state
+
+    def check(self) -> None:
+        """Start the update if it is due; returns at once."""
+        with self._lock:
+            if self._state.running or clock.monotonic() < self._retry_at:
+                return
+            if (not is_online(self.settings) or not self.settings.db_path.exists()
+                    or not daily_update_due(self.settings.db_path, datetime.now(UTC).astimezone())):
+                return
+            self._state = replace(self._state, running=True)
+            self._thread = threading.Thread(target=self._run, name="daily-update", daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        done, error = False, None
+        try:
+            done = maybe_update_market(self.settings) is not None
+        except Exception as exc:  # network trouble must never break the app; the sidebar says why
+            error = str(exc) or type(exc).__name__
+            logging.getLogger(__name__).warning("Daily market update failed: %s", error)
+        with self._lock:
+            self._retry_at = clock.monotonic() + RETRY_SECONDS if error else 0.0
+            self._state = UpdateState(False, self._state.finished + done, error)
+
+    def wait(self, timeout: float | None = None) -> None:
+        """Until the running update ends (tests)."""
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+
+_updates: dict[str, DailyUpdate] = {}
+_updates_lock = threading.Lock()
+
+
+def daily_update(settings: Settings) -> DailyUpdate:
+    """The one `DailyUpdate` of a data directory in this process."""
+    with _updates_lock:
+        return _updates.setdefault(str(settings.data_dir), DailyUpdate(settings))

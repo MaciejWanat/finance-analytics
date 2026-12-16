@@ -60,7 +60,8 @@ def position_day_returns(daily: pd.DataFrame, base: pd.Timestamp | None, day: pd
     The same day and base as the "Dzisiaj" tile (`today_result`). NaN for a position not held at `base` (bought
     since then) or without a positive unit value.
     """
-    positions = daily[daily["kind"] == "position"]
+    positions = daily[daily["date"].isin([day, base])]  # two days first: the rest of the history is not needed
+    positions = positions[positions["kind"] == "position"]
     keys = ["account", "symbol"]
 
     def unit_value(on: pd.Timestamp | None) -> pd.Series:

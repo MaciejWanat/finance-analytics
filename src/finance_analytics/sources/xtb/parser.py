@@ -14,8 +14,6 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-from openpyxl import load_workbook
-
 from finance_analytics.sources.xtb import schema
 
 PARSER_VERSION = 19  # bump when parsing or projection changes; `fa sync` then rebuilds everything
@@ -381,6 +379,8 @@ def parse_file(path: Path) -> ParsedFile:
         date_from=start,
         date_to=end,
     )
+    from openpyxl import load_workbook  # only an import needs it, and it is slow to load (D-111)
+
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
         names = [ws.title for ws in workbook.worksheets]

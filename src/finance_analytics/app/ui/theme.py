@@ -158,3 +158,9 @@ def template(mode: Mode) -> go.layout.Template:
             "bar": [go.Bar(marker={"line": {"width": 0}})],
         },
     )
+
+
+@lru_cache(maxsize=2)
+def template_json(mode: Mode) -> dict:
+    """`template` as plain JSON data, for charts written as a dict (`charts.sparkline`). Shared: never change it."""
+    return template(mode).to_plotly_json()

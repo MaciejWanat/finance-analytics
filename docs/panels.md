@@ -18,8 +18,9 @@ has a section with all five fields.
   While a fragment runs, its elements are not dimmed (CSS in `ui.components`); a full run still dims and shows
   "Przeliczam…".
 - A fragment must draw all of its elements on every run; what it does not draw disappears. So "redraw only when
-  something changed" is not possible inside a fragment. Instead, the work behind each redraw is kept small (below),
-  and live fragments slow down while markets are quiet (`ui.data.live_every`, D-071):
+  something changed" is not possible inside a fragment. But it need not *compute* them again: Portfel's figures live in
+  `ui/portfolio_view.py`, kept under a key of everything they depend on (D-111, below), and the fragments only draw
+  them. Live fragments also slow down while markets are quiet (`ui.data.live_every`, D-071):
   - the user's pace (`Preferences.redraw_seconds`: the stream setting, 1–60 s (D-077), or 30 s while polling) while any
     tracked exchange is in session, US pre-market and post-market included;
   - 60 s while only currencies trade (weekday nights), 5 min while nothing trades (weekends);
@@ -30,10 +31,24 @@ has a section with all five fields.
   (`valuation.apply_live`), number for number what a full valuation with them gives (tested). The whole history is
   valued again only when `data_version` changes (an import, a market update, a manual entry), at midnight, or where
   the shortcut could differ (`apply_live` returns None).
+- With a new price, only what it changes is worked out: whatever needs every day of the history but changes only on the
+  last one is computed once from `_history` and finished with the newest quotes (`attribution.Gains.with_last_day`,
+  `returns.ResultTrends.with_today`, D-111). That holds only while `ui.data.on_history(key)`; otherwise it is computed
+  in full.
+- While a market update saves prices (ticker by ticker, in its own thread), `data_version` keeps the market parts it
+  had at the start (`valuation.market_update`), so pages value the history again once, when the update is whole.
 - Keys used below: *data version* = `valuation.data_version(db)` + today's date + `MODEL_VERSION`; *live key* =
   the live prices and rates from `live_quotes` (today's only).
 
-Measured on the demo data (1039 days, 26 positions, 13 tickers), stream every 5 s, period "Maks.", on 2026-11-18.
+Measured on the demo data on a PC (2026-12-16, `scripts/bench_pages.py`, ms, medians, no network), before and after
+D-111. One redraw of Portfel is `headline()` + `positions()`. On a Raspberry Pi 3 every figure is many times larger.
+
+| Portfel, one redraw | 1D | 1T | 1M | 1R | Maks. |
+|---|---|---|---|---|---|
+| with a new price, before → after | 192 → 84 | 173 → 94 | 216 → 113 | 135 → 64 | 138 → 65 |
+| without one, before → after | 192 → 19 | 174 → 21 | 215 → 20 | 134 → 18 | 137 → 19 |
+
+Earlier measurement, on the demo data (1039 days, 26 positions, 13 tickers), stream every 5 s, period "Maks.", on 2026-11-18.
 Profiled times are about 1.5–2× the real ones.
 
 | | before D-071 | after D-071 |
@@ -53,40 +68,50 @@ Profiled times are about 1.5–2× the real ones.
   that finds a new day, or a change of market pace, reruns the whole page.
 - **Inputs:** `ui.data.load_valuation` (positions, cash ledger, prices, NBP rates, bonds, bank balances,
   `live_quotes`; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D every 5 minutes; 1T and 1M every hour, D-097), `config/settings.yaml` (also the period it opens on).
-- **Computed once per data version:** the valuation of the whole history (`_history`); the CPI factor; the S&P 500
-  in dollars for "Czy pobiłeś giełdę?" (`ui.data.load_benchmark(in_pln=False)`, D-090); "Alokacja dziś"
-  (`ui.data.composition` of the last day, drawn by `components.allocation`: a thin bar and each part's figures,
+- **Computed once per data version:** the valuation of the whole history (`_history`); the CPI factor
+  (`portfolio_view.price_level`); the S&P 500 in dollars for "Czy pobiłeś giełdę?"
+  (`ui.data.load_benchmark(in_pln=False)`, D-090); per filter, the currency gains and daily sources of every day but
+  the last (`portfolio_view.gains_history`), and per filter and "Po inflacji" the cost, the cost in the instrument's
+  currency and the 90-day trends of the holdings (`portfolio_view.positions_history`), D-111. "Alokacja dziś"
+  (`ui.data.composition(only_today=True)`, drawn by `components.allocation`: a thin bar and each part's figures,
   plain HTML, D-096), which is outside the fragments and so
   changes only on a full run.
-- **Computed on every redraw:**
-  - `headline()`: live valuation (`apply_live`, cached per live key, 6 entries); `total`, flows, TWR, underwater,
-    `fx_pnl` and "Dzisiaj" over the whole history, with its breakdown by source (`attribution.daily_sources`,
-    the same price and currency tables as `fx_pnl` once more, D-088) (cheap vector maths, still the largest part); the shadow S&P 500
+- **Computed on every redraw:** only the key of the figures (`portfolio_view._view_key`: the newest quotes with the
+  live S&P 500, two small queries) when nothing in it changed; then the kept tiles, chart and table are drawn again
+  (D-111, at most 8 headlines and 4 tables kept, shared by every tab, none holding a valuation). **The key must name
+  everything the figures depend on:** the data version, the live quotes, the day, the filter, "Po inflacji",
+  "Dzisiaj" by US session and the last one opened, the clock in steps of 5 minutes (the hourly axes end "now"), and for
+  `headline()` also the period, the theme, the fetches of bars (`market.intraday.version`), the live S&P 500 and, while
+  polling, the minute of the last price. When something did change:
+  - `headline()` (`portfolio_view.compute_headline`): live valuation (`apply_live`, cached per live key, 2 entries);
+    `total`, flows, TWR, underwater and "Dzisiaj" over the whole history, the last day of the currency gains and of the
+    breakdown by source (`Gains.with_last_day`, D-088); the shadow S&P 500
     portfolio of the period with the portfolio's currency mix (`benchmark.compare` with `fx_daily` from the same
     `daily_sources`, vector maths, D-090). Every tile but "Wartość portfela", and the "Wynik" chart, use the
     investments (D-102, D-103): `slicing.without_accounts` drops the bank accounts (a filter of a few thousand rows)
-    and TWR, XIRR, `fx_pnl`, `daily_sources` and "Dzisiaj" run on them instead of on the whole; the whole valuation's
+    and TWR, XIRR, the currency gains, the sources and "Dzisiaj" run on them instead of on the whole; the whole valuation's
     total stays for "Wartość portfela" and the "Wartość" chart; the 5-minute and hourly rows are split by account
     (one `isin` each); in 1D instead its 5-minute version (`benchmark.compare_day`, from the
-    S&P 500's saved quotes, `ui.data.load_index_day`, one more read of `intraday_quotes`, D-091) and the currency
+    S&P 500's saved quotes, in the same read of `intraday_quotes` as the portfolio's, D-091) and the currency
     tile from the 5-minute rows (one group-by); "Rocznie od początku" (D-095): one XIRR from the first day to
     today (two with the CPI factor), its earlier points cached per data version (`xirr_history`, a few dozen XIRR
-    solves over every flow on a full run, at most one per day of the last month in 1D); eight sparklines (one
-    Plotly constructor each); one main chart
+    solves over every flow on a full run, at most one per day of the last month in 1D); eight sparklines (plain
+    dicts, drawn on every run); one main chart, written to JSON once per view (`live_chart.ReadyFigure`)
     (D-092): "Wynik" (`charts.result_chart`) or "Wartość" (`charts.area_total`, in 1D `charts.intraday_chart`), with
     the shadow S&P 500 line when its switch is on, and each line's return since the period start in the hover (the
     TWR index already computed for the tile, the shadow's `growth`). With the
     page's filter on, the part's valuation (`slicing.slice_valuation`: one pivot of quantities and unit values per
-    position over the calendar) is cached per live key and filter (`_sliced`, 6 entries). With 1D also `one_day` and `load_intraday`
-    (`intraday_values`, every row × every 5 minutes, vectorised). With 1T and 1M (D-097) `load_span`: the quotes
-    before the current hour cached per `market.intraday.version` (one count query), the current hour read fresh,
+    position over the calendar) is cached per live key and filter (`_sliced`, 2 entries). With 1D also `day_of` and `load_intraday`
+    (`intraday_values`, every row × every 5 minutes, vectorised) on the day's quotes (`load_day_quotes`: those before
+    the current hour cached like in 1T and 1M). With 1T and 1M (D-097) `load_span`: the quotes
+    before the current hour cached per `market.intraday.version` (the number of fetches, one query), the current hour read fresh,
     then `span_values` (every daily row × its day's hours, vectorised; ~26 000 rows in 1M), the pin to the period's
     figures, `moment_index`, and the hourly shadow S&P 500 (`benchmark.compare` once more on the hourly values).
     Measured on the demo: ~35 ms (1T), ~50 ms (1M) on top of the daily work.
-  - `positions()`: holdings on the last day, cost of open lots, 90-day result trends
-    (`returns.position_result_trends`, one as-of join), "Wynik %" in the instrument's currency
-    (`returns.position_local_results`, one rate lookup per open lot), "Dzisiaj %" per position (`today_result` for
-    the day and its base close, then `today.position_day_returns`, two group-bys), the table.
+  - `positions()` (`portfolio_view.compute_positions`): holdings on the last day, the last point of the 90-day result
+    trends, "Wynik %" in the instrument's currency (the kept cost against today's value), "Dzisiaj %" per position
+    (`today_result` for the day and its base close, then `today.position_day_returns`, two group-bys). The table and
+    its search are drawn on every run.
 - **Sent to the browser:** per `headline()` run: eight KPI tiles in two rows of four (D-092, D-095), with sparklines
   (~3.5 KB each) and the main chart (~44 KB on Maks.). Per `positions()` run: the holdings table (~55 KB with 26 positions), every row shown (D-082). Whole page ~142 KB
   (Maks.), ~117 KB (1D), measured before D-092 (one chart fewer since, and the allocation is plain HTML instead of a chart, D-096). The main chart, the
@@ -123,9 +148,9 @@ Profiled times are about 1.5–2× the real ones.
 - **Inputs:** `load_valuation` (the whole portfolio), `reports.filter_options` (the
   series offered), the S&P 500 in PLN (`load_benchmark`, when chosen), `intraday_quotes` (1D).
 - **Computed once per data version:** the valuation of the history (`_history`); the S&P 500 in PLN.
-- **Computed on every redraw:** live valuation (`apply_live`); `compare.compare_parts`: the parts' flows
-  (`slicing.part_flows`) once, then per chosen series (at most 8) its daily value, TWR index, result and drawdown;
-  the S&P 500 line; 1D: `load_intraday` once for the whole portfolio, then the 5-minute values grouped per series.
+- **Computed on every redraw:** live valuation (`apply_live`); `compare.compare_parts`, kept while the quotes, the
+  period and the chosen series stay the same (`_lines`, D-111): the parts' flows (`slicing.part_flows`) once, then per
+  chosen series (at most 8) its daily value, TWR index, result and drawdown; the S&P 500 line; 1D: `load_intraday` once for the whole portfolio, then the 5-minute values grouped per series.
 - **Sent to the browser:** the whole page on each run: period control, series picker, one line chart, one table.
 
 ## Co by było, gdyby… (`views/what_if.py`)
@@ -226,7 +251,7 @@ Profiled times are about 1.5–2× the real ones.
 ## Sidebar (`main.py`)
 
 - **Refresh:** two fragments on every page: `network_status()` every 5 s, `market_clock()` every 30 s. Online,
-  `network_status()` reruns the whole app when the daily market update brought data, or (on Zwroty, Porównanie and Dywidendy)
+  `network_status()` reruns the whole app when the daily market update has finished, or (on Zwroty, Porównanie and Dywidendy)
   at most once a minute when new live quotes arrived; never while a dialog is open. The inbox check imports new
   exports at most once a minute and reruns the app if it did.
 - **Inputs:** `config/settings.yaml`, the feed status (`market.feed`), `live_quotes` (time of the last price), the
@@ -234,7 +259,9 @@ Profiled times are about 1.5–2× the real ones.
   zasobów" link to Ustawienia only while the 1-minute CPU or the memory is high.
 - **Computed once per data version:** nothing.
 - **Computed on every redraw:** the mode badge, the live lamp and text, the list of exchanges with the time to
-  their next change. The feed itself runs in its own thread and is only `touch()`ed here. With the stream on, a stream
+  their next change. The feed and the daily market update (`market.auto.DailyUpdate`, one for every tab, D-111) run in
+  their own threads: from the second run on, the feed is only `touch()`ed here and the update only checked (one query).
+  `settings.yaml` is parsed only when the file changed. With the stream on, a stream
   that sends nothing for a minute while markets trade is replaced by polling every 2 minutes ("strumień milczy",
   D-075).
 - **Sent to the browser:** a few small elements per run. With the stream on and the Ustawienia page open (no live

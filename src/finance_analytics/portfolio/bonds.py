@@ -270,6 +270,23 @@ def _value(params: SeriesParams, periods: list[Period], period: Period, days: in
     return _base(periods, period.number, params.kind) * _growth(period, params.kind.period_months, days)
 
 
+def _daily_values(params: SeriesParams, periods: list[Period], end: date) -> list[tuple[pd.Timestamp, Decimal]]:
+    """`gross_value` on every day from the first period to `end` or maturity. The same for every lot of a series bought
+    on the same day, and the base of a period the same on all its days, so neither is worked out again (D-111)."""
+    out = []
+    for period in periods:
+        days = (min(period.end - timedelta(days=1), end) - period.start).days + 1
+        if params.maturity_interest is not None:
+            values = [_value(params, periods, period, n) for n in range(days)]
+        else:
+            months = params.kind.period_months
+            base, yearly = _base(periods, period.number, params.kind), period.rate / HUNDRED * Decimal(months) / 12
+            length = Decimal(period.days)
+            values = [base * (1 + yearly * Decimal(n) / length) for n in range(days)]  # `_growth`, in its order
+        out += [(pd.Timestamp(period.start + timedelta(days=n)), _round(value)) for n, value in enumerate(values)]
+    return out
+
+
 def _current(periods: list[Period], day: date) -> Period | None:
     for period in periods:
         if period.start <= day < period.end:
@@ -386,6 +403,7 @@ def value_lots(lots: pd.DataFrame, params: dict[str, SeriesParams], data: Market
     rows: list[tuple] = []
     flows: list[tuple] = []
     warnings: set[str] = set()
+    values: dict[tuple[str, date], list[tuple[pd.Timestamp, Decimal]]] = {}
     for lot in lots.itertuples(index=False):
         series = lot.series
         p = params.get(series)
@@ -407,13 +425,10 @@ def value_lots(lots: pd.DataFrame, params: dict[str, SeriesParams], data: Market
                 continue
             net = payment.amount * quantity - tax(payment.interest, quantity, tax_free=tax_free)
             flows.append((pd.Timestamp(payment.date), lot.account_id, "WITHDRAWAL", -float(net), series))
-        for period in periods:
-            last = min(period.end - timedelta(days=1), end)
-            day = period.start
-            while day <= last:
-                value = _round(_value(p, periods, period, (day - period.start).days))
-                rows.append((pd.Timestamp(day), lot.account_id, series, quantity, float(value * quantity)))
-                day += timedelta(days=1)
+        if (series, purchase) not in values:
+            values[series, purchase] = _daily_values(p, periods, end)
+        rows += [(day, lot.account_id, series, quantity, float(value * quantity))
+                 for day, value in values[series, purchase]]
     daily = pd.DataFrame(rows, columns=["date", "account_id", "series", "qty", "value"])
     if not daily.empty:
         daily = daily.groupby(["date", "account_id", "series"], as_index=False)[["qty", "value"]].sum()

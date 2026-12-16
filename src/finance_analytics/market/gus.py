@@ -26,9 +26,9 @@ from datetime import date, datetime
 from urllib.parse import urljoin
 
 import pandas as pd
-import requests
 
 from finance_analytics.market import cache
+from finance_analytics.market.http import http_get
 
 PAGE_URL = (
     "https://stat.gov.pl/obszary-tematyczne/ceny-handel/wskazniki-cen/"
@@ -94,7 +94,7 @@ def parse_csv(text: str) -> list[CpiRow]:
     ]
 
 
-def fetch_cpi(*, get=requests.get) -> list[CpiRow]:
+def fetch_cpi(*, get=http_get) -> list[CpiRow]:
     """Download the current CPI file: page -> CSV link -> CSV. Public data, no parameters sent."""
     try:
         page = get(PAGE_URL, headers=HEADERS, timeout=30)
@@ -104,7 +104,7 @@ def fetch_cpi(*, get=requests.get) -> list[CpiRow]:
         response = get(csv_url, headers=HEADERS, timeout=60)
         if response.status_code != 200:
             raise GusError(f"GUS CSV: HTTP {response.status_code}")
-    except requests.RequestException as exc:
+    except OSError as exc:  # every error of `requests` is one
         raise GusError(f"GUS: {exc}") from exc
     return parse_csv(decode(response.content))
 
