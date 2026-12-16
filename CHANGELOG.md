@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-16
+
 ### Added
 
 - The version of the running app shows at the bottom of the sidebar on every page, and on Ustawienia.
@@ -330,6 +332,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.16.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.16.0
 [0.15.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.15.0
 [0.14.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.14.1
 [0.14.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.14.0
