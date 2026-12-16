@@ -12,7 +12,7 @@ import pandas as pd
 import streamlit as st
 from ui.components import Kpi, empty_state, kpi_row, page_header, section, table
 from ui.data import load_valuation, require_valued_data
-from ui.fmt import fmt_date, fmt_money, plural
+from ui.fmt import fmt_date, fmt_money, fmt_number, plural
 from ui.glossary import G
 
 from finance_analytics import reports
@@ -27,7 +27,7 @@ REASONS = {
     plan.LATE: "po terminie: rozliczy się już w przyszłym roku",
     plan.NO_PRICE: "brak ceny",
     plan.TOO_COSTLY: "odkupienie kosztuje więcej, niż wynosi oszczędność",
-    plan.TOO_BIG: "zysk większy niż przepadająca strata",
+    plan.TOO_BIG: "zysk większy niż przepadająca strata, a w części nie da się jej sprzedać",
     plan.NOT_NEEDED: "niepotrzebna w tym roku",
 }
 WRONG_SIGN = {plan.LOSSES: "zysk: sprzedaż zwiększyłaby podatek",
@@ -141,7 +141,16 @@ def bought(unit: plan.Unit, count: int | None = None) -> str:
 def option_label(unit_id: str) -> str:
     unit = by_id[unit_id]
     return (f"{unit.symbol} · {ACCOUNTS.get(unit.account_id, unit.account_id)} · "
-            + (f"{bought(unit)} · " if unit.whole else "") + money(possible[unit_id].gain, signed=True))
+            + (f"{bought(unit)} · " if method == plan.CHOSEN else "") + money(possible[unit_id].gain, signed=True))
+
+
+def shares(volume: float) -> str:
+    return fmt_number(volume, 4).rstrip("0").rstrip(",")
+
+
+def portion(sale: plan.Sale) -> str:
+    """How many shares to sell; "4 z 5" when some of the position stay (with FIFO: of the instrument's)."""
+    return shares(sale.volume) + (f" z {shares(sale.unit.volume)}" if sale.partial else "")
 
 
 def keep_choice() -> None:
@@ -185,6 +194,9 @@ kpi_row([
 expiring_year = YEAR - plan.LOSS_YEARS
 count = plural(len(sold), "pozycji", "pozycji", "pozycji") if method == plan.CHOSEN else \
     plural(len(sold), "instrumentu", "instrumentów", "instrumentów")
+parts = sum(s.partial for s in sold)
+if parts:
+    count = f"części {count}" if parts == len(sold) else f"{count} (w tym {parts} w części)"
 total = money(sum(s.value for s in sold))
 if not sold:
     if direction == plan.LOSSES:
@@ -212,7 +224,8 @@ section("Co sprzedać", verdict, help=G["tax_sell"])
 pick_col, reset_col = st.columns([3, 1], vertical_alignment="bottom")
 with pick_col:
     st.multiselect("Pozycje do sprzedaży" if method == plan.CHOSEN else "Instrumenty do sprzedaży", options, key=PICK,
-                   format_func=option_label, on_change=keep_choice, placeholder="Wybierz, żeby policzyć własny wariant")
+                   format_func=option_label, on_change=keep_choice, help=G["tax_pick"],
+                   placeholder="Wybierz, żeby policzyć własny wariant")
 with reset_col:
     st.button("Przywróć", icon=":material/restart_alt:", on_click=drop_choice, disabled=own is None,
               width="stretch", help=G["tax_reset"])
@@ -222,19 +235,26 @@ if sold:
         "symbol": s.unit.symbol, "account": ACCOUNTS.get(s.unit.account_id, s.unit.account_id),
         "bought": bought(s.unit, s.lots),
         "last_day": fmt_date(s.unit.last_day),
-        "volume": s.volume, "value": s.value, "gain": s.gain, "saving": saving, "cost": s.cost,
+        "portion": portion(s),
+        "value": s.value, "gain": s.gain, "saving": saving, "cost": s.cost,
     } for s, saving in zip(sold, plan.savings(year, sold), strict=True)])
     table(
         rows,
-        numbers={"volume": 4, "value": 0, "gain": 0, "saving": 0, "cost": 0},
+        numbers={"value": 0, "gain": 0, "saving": 0, "cost": 0},
         signed=["gain", "saving"],
-        labels={"symbol": "Ticker", "account": "Rachunek", "bought": "Kupiono", "volume": "Ilość",
+        labels={"symbol": "Ticker", "account": "Rachunek", "bought": "Kupiono", "portion": "Sztuk",
                 "value": "Wartość (zł)", "gain": "Wynik (zł)", "saving": "Oszczędność (zł)",
                 "cost": "Odkupienie (zł)", "last_day": "Sprzedaj do"},
-        helps={"symbol": G["ticker"], "bought": G["tax_bought"], "gain": G["tax_gain"],
+        helps={"symbol": G["ticker"], "bought": G["tax_bought"], "portion": G["tax_portion"], "gain": G["tax_gain"],
                "saving": G["tax_saving"], "cost": G["tax_fx_cost"], "last_day": G["tax_sell_by"]},
         height="content" if len(rows) <= 15 else "auto",  # "Select all" may pick hundreds: scroll then
     )
+    st.caption(":material/smartphone: **W XTB:** całe pozycje zamknij w aplikacji mobilnej, wskazując tę z podaną "
+               "datą zakupu. Potem części (np. „4 z 5”) sprzedaj zwykłym zleceniem na podaną liczbę sztuk: XTB weźmie "
+               "je z najstarszej pozycji."
+               if method == plan.CHOSEN else
+               ":material/sell: **W XTB:** złóż zwykłe zlecenie na podaną liczbę sztuk: XTB sprzeda je od najstarszej "
+               "pozycji.")
 st.caption("Jeśli po sprzedaży z zyskiem odkupisz to samo, nowy koszt zakupu będzie wyższy, więc przyszły podatek "
            "będzie niższy."
            if direction == plan.GAINS else
@@ -282,6 +302,12 @@ with st.expander(":material/rule: Założenia i zastrzeżenia"):
     st.markdown(
         "- **Termin:** sprzedaż należy do roku, w którym się rozliczy. Daty wynikają ze stałych kalendarzy giełd, "
         "więc zostaw sobie dzień lub dwa zapasu.\n"
+        "- **Sprzedaż w części:** zlecenie na liczbę sztuk może objąć część pozycji, ale XTB bierze wtedy najstarsze "
+        "sztuki tego instrumentu na rachunku. Wskazaną, nowszą pozycję zamkniesz tylko w całości i po cenie "
+        "rynkowej (tak opisuje to Stowarzyszenie Inwestorów Indywidualnych; XTB tego nie precyzuje). Dlatego strona "
+        "proponuje część tylko tam, gdzie nie zostaje nic starszego.\n"
+        "- **Ułamki sztuk:** propozycja schodzi poniżej całej sztuki tylko dla instrumentów, które masz kupione w "
+        "ułamkach.\n"
         "- **Wskazana pozycja zamiast FIFO:** XTB pozwala na to od 29.05.2026 w aplikacji mobilnej i zapowiada, że "
         "PIT-8C to uwzględni. Opiera się na własnych konsultacjach podatkowych, nie na interpretacji urzędu "
         "skarbowego. Zachowaj potwierdzenia transakcji.\n"

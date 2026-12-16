@@ -117,7 +117,8 @@ report, never from memory.
     - `scenarios.py`: "Co by było, gdyby…" section A: the same flows in other investments, per account (D-099, D-105).
     - `insights.py`: its sections B to D: sales, purchases, timing, costs, IKE/IKZE savings, curiosities (D-101).
     - `tax.py`: PIT-38 estimates: gains of each lot at NBP D-1, yearly netting, selling everything today (D-100).
-    - `tax_plan.py`: "Optymalizacja podatkowa": what to sell before the year ends, chosen positions or FIFO (D-109).
+    - `tax_plan.py`: "Optymalizacja podatkowa": what to sell before the year ends, chosen positions or FIFO (D-109),
+      only as many shares as needed and only what XTB can carry out (D-112).
 - `src/finance_analytics/app/`: thin Streamlit UI, in Polish. Shipped inside the package as data files (every file must
   match `[tool.setuptools.package-data]`, a test checks it); `fa ui` runs Streamlit from this folder so its
   `.streamlit/config.toml` (theme, privacy settings, D-011) applies. Its modules import each other as `ui.*`.

@@ -1276,7 +1276,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Testing:** with exec possible and `--no-open`, the command goes to `os.execve` with the app folder as the working directory, after the warning is printed; with a browser to open, Streamlit stays a child and the timer is set.
 
 ### D-109 "Optymalizacja podatkowa" page: what to sell before the year ends (R-019)
-- **Date:** 2026-12-16 · **Status:** Accepted (R-019)
+- **Date:** 2026-12-16 · **Status:** Accepted (R-019); selling chosen positions only whole superseded by D-112
 - **Context:** D-100 estimates PIT-38 but does not say what to do about it. At the end of a year a loss on paper can lower the tax on gains already taken, and a loss from five years ago is lost unless gains use it. The user chose: both ways of selling behind a switch, losses of earlier years worked out from the data with a manual correction, a field for other brokers, and a proposal that can be changed.
 - **Decision:**
   - **Where:** a new page in the Analiza group, after "Co by było, gdyby…". Regular accounts only: a loss on IKE or IKZE is worth nothing in PIT-38.
@@ -1323,6 +1323,22 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Result** (demo data, a PC, `scripts/bench_pages.py`): one redraw of Portfel from 135–216 ms to 64–113 ms with a new price, and to about 20 ms without one; opening Portfel again from 196 to 45 ms. The whole app with 1D open and a fake stream every second: from about 35 % to 21 % of a core. On a Raspberry Pi 3 a stream every second may still be slower than a second: the page then redraws as fast as it can, with the right numbers, and Streamlit keeps at most one redraw waiting. Not measured on a Raspberry Pi.
 - **Testing:** `tests/test_portfolio_view.py` (every new price against a full valuation, in every period, with the filter, "Po inflacji" and both kinds of "Dzisiaj"; each part of the key alone; memory), `tests/test_live_redraw.py` and `tests/test_same_results.py` (the old formulas kept as the reference), `tests/test_background_work.py`. Once, by hand: everything Portfel draws in 72 states of the settings at two times of day, the old code against the new, identical (but for bonds with "Po inflacji", where the old one failed); and the app in a browser on demo data with a fake stream every second, then polling, offline and back, without a restart.
 
+### D-112 Sell only as many shares as the tax needs, where XTB can do it
+- **Date:** 2026-12-16 · **Status:** Accepted (changes "Two ways to sell" and "Which ones" of D-109)
+- **Context:** with "Wskazane pozycje" the page always proposed whole positions, even when a few shares were enough. The user pointed out that XTB sells parts of a position too and asked to check that and rebuild the page on it.
+- **What XTB allows (checked 2026-12-16):**
+  - An order for a number of shares may close a part of a position; it always takes the oldest shares of the instrument on the account (XTB's help centre, updated 30.10.2026).
+  - A position pointed at in the mobile app closes only whole and at the market price: so writes the investors' association SII after the launch of May 2026, and a forum user describes the same. The SII page refuses automated access, so this rests on a search excerpt; XTB's own pages do not say. To be confirmed in the app (Q-011).
+  - Parts of a share: XTB offers them for many shares and ETFs, not for every instrument. The smallest step, 0,0001, is the one announced in the press and the one seen in the exports; XTB keeps it in its specification tables.
+- **Decision:**
+  - **"Wskazane pozycje":** a position can be sold in part when every older position of the same instrument on that account is sold too. Any other goes whole. So there is at most one part per instrument and account, and every proposal can be carried out: first close the whole ones by pointing at them, then order the number of shares.
+  - **How much:** a sale stops at the first share that takes the tax to zero, or at the last one whose gain still fits in the expiring loss. Whole shares, unless the instrument was bought in parts of a share: then to 0,0001.
+  - **Which ones:** still the highest loss per złoty first; the last one is the one that closes the gap with the least selling, in part where possible. When a whole position closes it with room to spare, an earlier one is cut instead.
+  - **The page:** the column "Sztuk" says "4 z 5" for a part, a line under the table says how to place the sales in XTB, and the assumptions explain the limit.
+  - **The oldest position** of one day is the one opened first: the inputs are ordered by the opening time.
+- **Not done:** typing in the number of shares by hand; the smallest order value at XTB; a guaranteed minimum of selling. Against an exhaustive search on 400 small random portfolios the tax was always as low as possible, and 19 proposals sold more than the minimum (6 % more at the median, 40 % at most).
+- **Testing:** hand-computed cases in `tests/test_tax_plan.py` and random portfolios that check every proposal against the rules above; a page test in `tests/test_analysis_pages.py`.
+
 ---
 
 ## Open questions
@@ -1339,6 +1355,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-008 | Model portfolios (R-017): which published portfolios and their exact shares (categories, ranges or fixed weights, where published, how current); how the app's classes map onto them (treasury bonds, bank cash, an emergency fund, precious metals, broker cash); whether "how much is missing" is an amount to buy or a shift between classes; whether the source author may be named in the UI and the docs. | Open (2026-12-14): a separate `/grill-me` with research, after D-092 |
 | Q-009 | Data sources for "Co by było, gdyby…" (D-099, D-101), to check before building: (a) NBP MIR statistics: which series of new household deposits (term, PLN), file format, history from when; (b) a total-return MSCI World series on Yahoo (accumulating ETF or index, currency, history); (c) WIG with dividends on Yahoo, otherwise the line is dropped; (d) the NBP gold price API: still published, from 2013; (e) commissions: the columns are in the schema, but the sample shows only zeros; confirm on a masked inspector report with a non-zero commission. | Partly resolved 2026-12-14 by D-104: (b) `IWDA.L`, (c) WIG20TR from `ETFBW20TR.WA` instead of WIG, (d) yes. Open: (a) nbp.pl refuses automated access, so the deposits line waits for a file downloaded by hand; (e) the user checks a masked inspector report. |
 | Q-010 | Closing a chosen XTB position instead of the oldest (D-109): XTB says its PIT-8C will follow the choice and relies on outside tax advice; no ruling of the tax authority (KIS) was found. Does the PIT-8C for 2026 show it? | Open: check the PIT-8C for 2026 (February 2027) |
+| Q-011 | Can a position pointed at in XTB's mobile app be closed in part (D-112)? SII says only whole (2026); XTB's pages do not say. | Open: the user looks at the closing screen of a newer position in the app. If it can, every position becomes divisible in `tax_plan.units`. |
 
 ---
 

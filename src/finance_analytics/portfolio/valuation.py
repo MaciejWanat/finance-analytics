@@ -142,6 +142,7 @@ def load_inputs(db_path: Path) -> Inputs:
                    substr(p.close_time, 1, 10) AS close_date, p.open_price, p.close_price, p.purchase_value,
                    p.sale_value, p.commission, p.position_id
             FROM positions p JOIN instruments i ON i.id = p.instrument_id
+            ORDER BY p.open_time, p.id
             """
         )
         ledger = q(

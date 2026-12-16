@@ -606,9 +606,9 @@ G: dict[str, str] = {
     ),
     # Optymalizacja podatkowa (D-109)
     "tax_method": (
-        "Wskazane pozycje: zamykasz konkretną pozycję w całości; w XTB działa to tylko w aplikacji mobilnej. Od "
-        "najstarszej (FIFO): tak XTB sprzedaje, gdy nie wskażesz pozycji, także na platformie w przeglądarce; żeby "
-        "dojść do nowszej partii ze stratą, sprzedajesz też starsze."
+        "Wskazane pozycje: najstarszą pozycję instrumentu sprzedasz w dowolnej części, a nowszą w całości, wskazując "
+        "ją w aplikacji mobilnej XTB. Od najstarszej (FIFO): same zlecenia na liczbę sztuk, także na platformie w "
+        "przeglądarce; żeby dojść do nowszej pozycji ze stratą, sprzedajesz też starsze."
     ),
     "tax_inputs": (
         "Czego nie ma w danych z XTB albo co warto poprawić: straty z lat ubiegłych, które możesz jeszcze odliczyć, i "
@@ -635,13 +635,22 @@ G: dict[str, str] = {
     ),
     "tax_sell": (
         "Aplikacja wybiera pozycje, które najmniejszą sprzedażą sprowadzają podatek do zera: najpierw te z "
-        "największą stratą na każdą sprzedaną złotówkę. Pomija te, których odkupienie kosztuje więcej, niż wynosi "
-        "oszczędność. Gdy przepada stara strata, szuka zysków, które ją wykorzystają. Listę możesz zmienić."
+        "największą stratą na każdą sprzedaną złotówkę, i tylko tyle sztuk, ile trzeba. Pomija te, których "
+        "odkupienie kosztuje więcej, niż wynosi oszczędność. Gdy przepada stara strata, szuka zysków, które ją "
+        "wykorzystają. Listę możesz zmienić."
+    ),
+    "tax_pick": (
+        "Kwota przy pozycji to wynik sprzedaży całości. Ile sztuk wystarczy sprzedać, pokazuje tabela niżej."
     ),
     "tax_reset": "Wraca do listy zaproponowanej przez aplikację i liczonej na bieżąco.",
     "tax_bought": (
         "Dzień zakupu pozycji. Przy FIFO: od najstarszej do ostatniej, na której sprzedaż się kończy; ta ostatnia "
-        "może być sprzedana tylko częściowo. Łączną liczbę sztuk podaje kolumna Ilość."
+        "może być sprzedana tylko częściowo. Łączną liczbę podaje kolumna Sztuk."
+    ),
+    "tax_portion": (
+        "Ile sztuk sprzedać. „4 z 5” to część pozycji (przy FIFO: wszystkich sztuk instrumentu na rachunku): tyle "
+        "wystarczy, a reszta zostaje u Ciebie. Nowszej pozycji XTB nie zamknie w części, dopóki masz starszą tego "
+        "samego instrumentu na tym rachunku."
     ),
     "tax_gain": (
         "Wartość dziś minus koszt zakupu z prowizją, w złotych po kursie NBP z dnia przed transakcją, jak w PIT-38."

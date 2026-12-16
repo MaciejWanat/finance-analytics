@@ -10,6 +10,12 @@ All notable changes to this project are listed here. The format follows
 
 - The version of the running app shows at the bottom of the sidebar on every page, and on Ustawienia.
 
+### Changed
+
+- **Optymalizacja podatkowa** proposes only as many shares as the tax needs ("4 z 5"), not always the whole position.
+  It follows what XTB can do: an order for a number of shares takes the oldest ones, so a newer position is still sold
+  whole unless the older ones go too. Each sale says how to place it in XTB (D-112).
+
 ## [0.15.0] - 2026-12-16
 
 ### Added

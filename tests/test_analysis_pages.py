@@ -454,8 +454,29 @@ def test_tax_plan_taxes_the_year_and_lets_the_list_be_changed(tax_page, method):
     assert list(at.multiselect[0].value) == proposal
 
 
+def test_tax_plan_proposes_a_part_of_a_position_when_that_is_enough(tax_page):
+    """A result of other brokers that half of the biggest loss covers: some of its shares, not the whole (D-112)."""
+    at = tax_page(other=0.0)
+    losing = [u for u in _units(at) if u.priced and u.divisible(()) and u.lots[0].gain < 0 and u.volume >= 3]
+    if not losing:
+        pytest.skip("the last days of December, or a synthetic market without losses")
+    biggest = min(losing, key=lambda u: u.lots[0].gain)
+    now = bill(at)["Teraz (zł)"]
+    at = tax_page(other=-now["Wynik sprzedaży w XTB"] - biggest.lots[0].gain / 2)
+    assert bill(at)["Po sprzedaży (zł)"]["Podatek 19%"] == 0
+    table = next(d.value for d in at.dataframe if "Sztuk" in d.value)
+    assert table["Sztuk"].str.fullmatch(r"[\d\xa0,]+( z [\d\xa0,]+)?").all()
+    assert table["Sztuk"].str.contains(" z ").sum() == 1
+    assert any("Sprzedaż części 1 pozycji" in c.value or "w tym 1 w części" in c.value for c in at.caption)
+
+
 def _unit_ids(at) -> list[str]:
     """The ids behind the options of the list (the widget itself carries only their labels)."""
+    return [u.id for u in _units(at)]
+
+
+def _units(at) -> list:
+    """What can still be sold this year, as the page sees it."""
     from finance_analytics import reports
     from finance_analytics.config import get_settings
     from finance_analytics.portfolio import tax, tax_plan
@@ -464,7 +485,7 @@ def _unit_ids(at) -> list[str]:
     v = value_portfolio(load_inputs(settings.db_path), date.today())
     gains = tax.lot_gains(v.lots, v.daily, v.fx, reports.tax_wrappers(settings.db_path), v.total.index[-1])
     method = tax_plan.CHOSEN if at.session_state["tax_method"] == "Wskazane pozycje" else tax_plan.FIFO
-    return [u.id for u in tax_plan.units(gains, method, date.today().year, datetime.now(UTC)) if u.possible]
+    return [u for u in tax_plan.units(gains, method, date.today().year, datetime.now(UTC)) if u.possible]
 
 
 def test_tax_plan_in_a_year_of_loss_proposes_nothing(tax_page):

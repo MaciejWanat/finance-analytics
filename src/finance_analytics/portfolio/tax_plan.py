@@ -11,8 +11,13 @@ years before it reduce a positive N, the oldest first. Then:
   of tax and their cost starts again from today's price;
 - otherwise nothing needs selling: a loss of this year waits for the next five.
 
-Two ways to sell (`CHOSEN`, `FIFO`): XTB's mobile app closes a chosen position, whole; without a choice the oldest
-shares of the instrument on that account go first.
+Never more than needed is sold: a sale stops at the share that closes the gap (D-112). An order for a number of shares
+takes the oldest ones of the instrument on that account, so which position can be sold in part depends on the way to
+sell:
+
+- `CHOSEN`: XTB's mobile app also closes a position you point at, but only whole. So a position can be sold in part
+  when every older one of the same instrument on the account is sold too; otherwise it goes whole.
+- `FIFO`: only orders for a number of shares, so the sale runs from the oldest position on and may stop anywhere.
 
 An estimate, not tax advice. Not modelled: the 50 % a year limit (a loss up to 5 mln zł may be deducted at once), the
 solidarity levy, commissions above XTB's free turnover.
@@ -21,7 +26,7 @@ solidarity levy, commissions above XTB's free turnover.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -35,6 +40,8 @@ LOSSES, GAINS, NOTHING = "losses", "gains", "nothing"  # what to look for (`need
 LOSS_YEARS = 5  # a loss can be deducted in the five tax years after its own
 FX_COST = 0.005  # XTB converts at its rate with 0.5 % on top, on the sale and again on the purchase
 EPS = 0.005  # half a grosz
+FRACTION = 1e-4  # the smallest part of a share XTB trades
+SMALL = 10.0  # zł of tax: what a sale in whole shares leaves unused below this is not worth another order
 
 # Why a position is not in the proposal (`reason`).
 LATE, NO_PRICE, WRONG_SIGN, TOO_COSTLY, TOO_BIG, NOT_NEEDED = (
@@ -141,15 +148,24 @@ class Unit:
     account_id: str
     symbol: str
     name: str
-    lots: tuple[Lot, ...]  # oldest first
+    lots: tuple[Lot, ...]  # oldest first; one with `CHOSEN`
     converted: bool  # the account's currency is not the instrument's: buying back costs two conversions
     last_day: date  # the last session whose sales settle in the year
     possible: bool  # that session has not closed yet
-    whole: bool  # sold as a whole (`CHOSEN`)
+    older: tuple[str, ...] = ()  # ids of the older positions an order for a number of shares would take first
+    fractional: bool = False  # the instrument was bought in parts of a share, so it can be sold so
 
     @property
     def priced(self) -> bool:
         return all(math.isfinite(lot.gain) and math.isfinite(lot.value) for lot in self.lots)
+
+    @property
+    def volume(self) -> float:
+        return sum(lot.volume for lot in self.lots)
+
+    def divisible(self, sold: Collection[str]) -> bool:
+        """Whether a part of it can be sold when the units `sold` are sold whole."""
+        return all(i in sold for i in self.older)
 
 
 @dataclass(frozen=True)
@@ -159,7 +175,15 @@ class Sale:
     value: float
     gain: float
     lots: int  # positions it touches
-    partial: bool = False  # the last one only in part
+
+    @property
+    def share(self) -> float:
+        """The part of the unit that is sold, 1 for all of it."""
+        return self.volume / self.unit.volume
+
+    @property
+    def partial(self) -> bool:
+        return self.share < 1 - 1e-9
 
     @property
     def cost(self) -> float:
@@ -172,13 +196,25 @@ class Sale:
 
 
 def units(gains: pd.DataFrame, method: str, year: int, now: datetime) -> list[Unit]:
-    """Everything held on regular accounts, as it can be sold with `method`; `gains`: `tax.lot_gains` of today."""
+    """Everything held on regular accounts, as it can be sold with `method`; `gains`: `tax.lot_gains` of today.
+
+    Positions of one day keep the order of `gains`, which is the order they were opened in.
+    """
     held = gains[~gains["realised"].astype(bool) & ~gains["wrapper"].map(wrapped)].sort_values("open_date",
                                                                                               kind="stable")
+    fractional = {r.symbol for r in held.itertuples(index=False) if not float(r.volume).is_integer()}
     groups: dict[str, list] = {}
+    older: dict[str, tuple[str, ...]] = {}
+    before: dict[tuple[str, str], list[str]] = {}
     for number, row in enumerate(held.itertuples(index=False)):
-        key = row.position_id if method == CHOSEN and pd.notna(row.position_id) else number
-        groups.setdefault(f"{row.account_id}|{key if method == CHOSEN else row.symbol}", []).append(row)
+        if method == FIFO:
+            key = f"{row.account_id}|{row.symbol}"
+        else:
+            key = f"{row.account_id}|{row.position_id if pd.notna(row.position_id) else number}"
+            same = before.setdefault((row.account_id, row.symbol), [])
+            older[key] = tuple(same)
+            same.append(key)
+        groups.setdefault(key, []).append(row)
     found = []
     for key, rows in groups.items():
         first = rows[0]
@@ -187,7 +223,7 @@ def units(gains: pd.DataFrame, method: str, year: int, now: datetime) -> list[Un
             lots=tuple(Lot(r.open_date, float(r.volume), float(r.revenue_pln), float(r.gain_pln)) for r in rows),
             converted=pd.notna(first.currency) and first.currency != first.account_currency,
             last_day=last_sale(first.symbol, year), possible=sale_possible(first.symbol, year, now),
-            whole=method == CHOSEN))
+            older=older.get(key, ()), fractional=first.symbol in fractional))
     return found
 
 
@@ -196,35 +232,30 @@ def _sign(direction: str) -> int:
 
 
 def sell_all(unit: Unit) -> Sale:
-    return Sale(unit, sum(lot.volume for lot in unit.lots), sum(lot.value for lot in unit.lots),
-                sum(lot.gain for lot in unit.lots), len(unit.lots))
+    return Sale(unit, unit.volume, sum(lot.value for lot in unit.lots), sum(lot.gain for lot in unit.lots),
+                len(unit.lots))
 
 
 def sell(unit: Unit, direction: str, limit: float | None = None) -> Sale | None:
     """The sale of `unit` that brings the most loss (or gain); None when none brings any.
 
-    A position goes whole. With FIFO the sale may stop anywhere: at the oldest shares after which the summed result
-    is best, or sooner, as soon as it reaches `limit`. Then the last position is sold in part, in whole shares when
-    the instrument was only ever bought in whole shares.
+    It starts with the oldest shares and stops where the summed result is best, or sooner, as soon as it reaches
+    `limit` (only for a unit that is `divisible`). There it stops at a whole share, or at XTB's smallest part of one
+    when the instrument was bought in parts: the first that covers a loss, the last that keeps a gain within it.
     """
     sign = _sign(direction)
     if not unit.priced:
         return None
-    if unit.whole:
-        sale = sell_all(unit)
-        return sale if sign * sale.gain > EPS else None
     best, running = None, (0.0, 0.0, 0.0)  # volume, value, gain of the lots before
-    whole_shares = all(float(lot.volume).is_integer() for lot in unit.lots)
+    step = FRACTION if unit.fractional else 1.0
     for count, lot in enumerate(unit.lots, start=1):
         volume, value, gain = running
         after = (volume + lot.volume, value + lot.value, gain + lot.gain)
         if limit is not None and sign * after[2] > limit + EPS:
-            part = (limit - sign * gain) / (sign * lot.gain)  # of this lot, to land on the limit
-            if whole_shares:
-                shares = part * lot.volume
-                part = (math.ceil(shares - 1e-9) if direction == LOSSES else math.floor(shares + 1e-9)) / lot.volume
-            cut = Sale(unit, volume + part * lot.volume, value + part * lot.value, gain + part * lot.gain, count,
-                       partial=part < 1)
+            steps = (volume + (limit - sign * gain) / (sign * lot.gain) * lot.volume) / step
+            target = (math.ceil(steps - 1e-6) if direction == LOSSES else math.floor(steps + 1e-6)) * step
+            part = min(1.0, (target - volume) / lot.volume)  # of this lot
+            cut = Sale(unit, volume + part * lot.volume, value + part * lot.value, gain + part * lot.gain, count)
             return cut if part > 0 and sign * cut.gain > EPS else best
         running = after
         if sign * after[2] > EPS and (best is None or sign * after[2] > sign * best.gain + EPS):
@@ -237,11 +268,12 @@ def _worth(sale: Sale, direction: str, left: float) -> bool:
 
 
 def propose(candidates: Iterable[Unit], direction: str, amount: float) -> list[str]:
-    """Ids of the units to sell so that their losses (or gains) reach `amount` with as little selling as possible.
+    """Ids of the units to sell so that their losses (or gains) reach `amount` with as little selling as possible;
+    `sales` says how much of each.
 
-    The highest loss per złoty sold first; when that one would close the gap, the cheapest that closes it. A sale
-    whose tax saving does not cover buying the position back is left out. Gains never go above `amount`: the rest of
-    them would be taxed or use up losses that can wait.
+    The highest loss per złoty sold first; when that one would close the gap, the one that closes it with the least
+    selling, in part where that is possible. A sale whose tax saving does not cover buying the position back is left
+    out. Gains never go above `amount`: the rest of them would be taxed or use up losses that can wait.
     """
     if direction == NOTHING:
         return []
@@ -250,8 +282,10 @@ def propose(candidates: Iterable[Unit], direction: str, amount: float) -> list[s
     chosen: list[Sale] = []
     left = amount
     while left > EPS:
-        taken = {s.unit.id for s in chosen}
-        options = [s for s in (sell(u, direction, left) for u in pool if u.id not in taken)
+        taken = {s.unit.id: s.partial for s in chosen}
+        gone = {i for i, partial in taken.items() if not partial}
+        options = [s for s in (sell(u, direction, left if u.divisible(gone) else None)
+                               for u in pool if u.id not in taken)
                    if s is not None and _worth(s, direction, left)]
         if direction == GAINS:
             options = [s for s in options if s.gain <= left + EPS]
@@ -262,26 +296,62 @@ def propose(candidates: Iterable[Unit], direction: str, amount: float) -> list[s
             pick = min((s for s in options if sign * s.gain >= left - EPS), key=lambda s: s.value)
         chosen.append(pick)
         left -= sign * pick.gain
-    for sale in sorted(chosen, key=lambda s: s.ratio(sign)):  # the last pick may have made an earlier one needless
-        if sum(sign * s.gain for s in chosen if s is not sale) >= amount - EPS:
-            chosen = [s for s in chosen if s is not sale]
-    return [s.unit.id for s in chosen]
+        if pick.partial and BELKA * left < SMALL:  # gains stop at the share before the limit
+            break
+    ids = [s.unit.id for s in chosen]
+    if direction == LOSSES:
+        return _needed(pool, ids, amount)
+    while sum(s.gain for s in sales(pool, ids, direction, amount)) > amount + EPS:
+        ids.pop()  # the last one left no room for a share of another
+    return ids
+
+
+def _needed(pool: list[Unit], ids: list[str], amount: float) -> list[str]:
+    """`ids` without the losses a later pick made needless, as long as the others need not sell more for it."""
+    mine = [u for u in pool if u.id in ids]
+    plan = sales(mine, ids, LOSSES, amount)
+    for sale in sorted(plan, key=lambda s: s.ratio(-1)):
+        fewer = [i for i in ids if i != sale.unit.id]
+        other = sales(mine, fewer, LOSSES, amount)
+        if (-sum(s.gain for s in other) >= amount - EPS
+                and sum(s.value for s in other) <= sum(s.value for s in plan) + EPS):
+            ids, plan = fewer, other
+    return ids
 
 
 def sales(candidates: Iterable[Unit], picked: Iterable[str], direction: str, amount: float) -> list[Sale]:
-    """The sales of the picked units. With FIFO each one stops when `amount` is reached; a unit that cannot help
-    (picked by hand) is sold whole, and what it adds to the tax is covered by the others."""
+    """The sales of the picked units, each no bigger than `amount` needs.
+
+    Those that can only go whole count first, then the divisible ones cover what is left, the most loss per złoty
+    first. A unit that cannot help (picked by hand) is sold whole, and what it adds to the tax is covered by the
+    others; one picked by hand when nothing is left to cover is sold whole too.
+    """
     sign = _sign(direction)
     wanted = set(picked)
     chosen = [u for u in candidates if u.id in wanted and u.priced]
     best = {u.id: sell(u, direction) for u in chosen} if direction != NOTHING else {}
-    done = [sell_all(u) for u in chosen if best.get(u.id) is None]
-    left = amount - sum(sign * s.gain for s in done)
+    whole = [sell_all(u) for u in chosen if best.get(u.id) is None]
     useful = sorted((s for s in best.values() if s is not None), key=lambda s: -s.ratio(sign))
+    total = sum(sign * s.gain for s in whole + useful)
+    ids = {u.id for u in chosen}
+    flexible: dict[tuple[str, str], list[Sale]] = {}
     for sale in useful:
-        done.append((sell(sale.unit, direction, left) or sale) if left > EPS else sale)
-        left -= sign * done[-1].gain
-    return done
+        if sale.unit.divisible(ids):
+            flexible.setdefault((sale.unit.account_id, sale.unit.symbol), []).append(sale)
+    cut = set()  # one per instrument and account, as the older ones have to be gone
+    for group in flexible.values():
+        enough = [s for s in group if sign * s.gain > total - amount + EPS]
+        last = enough[-1] if enough else max(group, key=lambda s: sign * s.gain)
+        cut.add(last.unit.id)  # the least loss per złoty, if selling less of it alone takes the excess away
+    left = amount - total + sum(sign * s.gain for s in useful if s.unit.id in cut)
+    done = []
+    for sale in useful:
+        if sale.unit.id in cut:
+            if left > EPS:
+                sale = sell(sale.unit, direction, left) or sale
+            left -= sign * sale.gain
+        done.append(sale)
+    return whole + done
 
 
 def savings(year: TaxYear, planned: Iterable[Sale]) -> list[float]:
@@ -303,9 +373,9 @@ def reason(unit: Unit, direction: str, amount: float) -> str:
         return LATE
     if direction == NOTHING:
         return NOT_NEEDED
-    sale = sell(unit, direction, amount)
-    if sale is None:
+    if sell(unit, direction) is None:
         return WRONG_SIGN
-    if direction == GAINS and sale.gain > amount + EPS:
+    sale = sell(unit, direction, amount if unit.divisible(()) else None)
+    if sale is None or (direction == GAINS and sale.gain > amount + EPS):
         return TOO_BIG
     return NOT_NEEDED if _worth(sale, direction, amount) else TOO_COSTLY

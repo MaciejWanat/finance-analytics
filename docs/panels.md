@@ -182,7 +182,8 @@ Profiled times are about 1.5–2× the real ones.
 - **Computed on every redraw:** the gain of every lot (`tax.lot_gains`, about 20 ms for 300 lots), the losses carried
   from earlier years, what can be sold, the proposal and the year's tax before and after (`portfolio.tax_plan`).
 - **Sent to the browser:** the whole page on each run: four tiles without charts, the list with one option per position
-  (or per instrument and account with FIFO), the table of sales, the table of the other positions and the year's bill.
+  (or per instrument and account with FIFO), the table of sales (how many shares of each, D-112), the table of the
+  other positions and the year's bill.
 
 ## Dywidendy (`views/dividends.py`)
 
