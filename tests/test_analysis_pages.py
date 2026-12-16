@@ -23,6 +23,7 @@ from finance_analytics.mock.xtb_export import write_mock_export
 from finance_analytics.portfolio.returns import period_xirr
 from finance_analytics.portfolio.slicing import without_accounts
 from finance_analytics.portfolio.valuation import load_inputs, value_portfolio
+from finance_analytics.preferences import Preferences, load_preferences, save_preferences
 from finance_analytics.sources.accounts import add_bank_account
 from finance_analytics.sources.cash import append_snapshot, cash_file
 from finance_analytics.sources.sync import import_xtb, sync
@@ -393,4 +394,124 @@ def test_what_if_ranks_every_line_and_the_portfolio_matches_its_result(data_dir,
         with closing(sqlite3.connect(data_dir.db_path)) as conn:
             conn.execute("DELETE FROM prices WHERE ticker IN ('^SP500TR', 'ETFBW20TR.WA', 'XAU.NBP')")
             conn.execute("DELETE FROM ticker_info WHERE ticker IN ('^SP500TR', 'ETFBW20TR.WA', 'XAU.NBP')")
+            conn.commit()
+
+
+# ------------------------------------------------------------------------------------- "Optymalizacja podatkowa"
+
+TAX_PLAN = str(APP_DIR / "views" / "tax_plan.py")
+
+
+@pytest.fixture
+def tax_page(data_dir, monkeypatch):
+    """The page on synthetic data with the typed-in values of the test; the preferences are restored after it."""
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    file = data_dir.preferences_file
+    before = file.read_text(encoding="utf-8") if file.exists() else None
+
+    def run(other: float | None = None, losses: dict[int, float] | None = None, method: str = "Wskazane pozycje"):
+        year = date.today().year
+        none = dict.fromkeys(range(year - 5, year), 0.0)
+        save_preferences(data_dir, Preferences(tax_other={} if other is None else {year: other},
+                                               tax_losses={year: none | (losses or {})}))
+        at = AppTest.from_file(TAX_PLAN, default_timeout=90)
+        at.session_state["tax_method"] = method
+        at.run()
+        assert not at.exception, at.exception
+        assert not at.error
+        return at
+
+    yield run
+    if before is None:
+        file.unlink(missing_ok=True)
+    else:
+        file.write_text(before, encoding="utf-8")
+
+
+def bill(at) -> pd.DataFrame:
+    return next(d.value for d in at.dataframe if "Pozycja" in d.value).set_index("Pozycja")
+
+
+@pytest.mark.parametrize("method", ["Wskazane pozycje", "Od najstarszej (FIFO)"])
+def test_tax_plan_taxes_the_year_and_lets_the_list_be_changed(tax_page, method):
+    at = tax_page(other=50_000.0, method=method)
+    assert [h.value for h in at.subheader] == ["Co sprzedać", f"Rachunek za {date.today().year}"]
+    now = bill(at)["Teraz (zł)"]
+    taxable = now["Wynik sprzedaży w XTB"] + now["Wynik u innych brokerów"]
+    assert now["Podatek 19%"] == pytest.approx(0.19 * taxable, abs=0.01)
+    assert bill(at)["Po sprzedaży (zł)"]["Podatek 19%"] <= now["Podatek 19%"]
+    pick = at.multiselect[0]
+    proposal = list(pick.value)
+    if not pick.options:  # the last days of December: no market settles a sale this year any more
+        return
+    key = next(k for k in _unit_ids(at) if k not in proposal)
+    at.multiselect[0].set_value([key]).run()
+    assert not at.exception, at.exception
+    assert list(at.multiselect[0].value) == [key]
+    assert bill(at)["Po sprzedaży (zł)"]["Wynik sprzedaży w XTB"] != now["Wynik sprzedaży w XTB"]
+    next(b for b in at.button if b.label == "Przywróć").click().run()
+    assert not at.exception, at.exception
+    assert list(at.multiselect[0].value) == proposal
+
+
+def _unit_ids(at) -> list[str]:
+    """The ids behind the options of the list (the widget itself carries only their labels)."""
+    from finance_analytics import reports
+    from finance_analytics.config import get_settings
+    from finance_analytics.portfolio import tax, tax_plan
+
+    settings = get_settings()
+    v = value_portfolio(load_inputs(settings.db_path), date.today())
+    gains = tax.lot_gains(v.lots, v.daily, v.fx, reports.tax_wrappers(settings.db_path), v.total.index[-1])
+    method = tax_plan.CHOSEN if at.session_state["tax_method"] == "Wskazane pozycje" else tax_plan.FIFO
+    return [u.id for u in tax_plan.units(gains, method, date.today().year, datetime.now(UTC)) if u.possible]
+
+
+def test_tax_plan_in_a_year_of_loss_proposes_nothing(tax_page):
+    at = tax_page(other=-900_000.0)
+    assert bill(at)["Teraz (zł)"]["Podatek 19%"] == 0
+    assert bill(at)["Teraz (zł)"]["Strata na kolejne lata"] > 0
+    assert any("nic nie musisz sprzedawać" in c.value for c in at.caption)
+    assert list(at.multiselect[0].value) == []
+
+
+def test_tax_plan_saves_the_typed_values_for_this_year_only_and_resets_them(tax_page, data_dir):
+    year = date.today().year
+    at = tax_page(losses={year - 5: 800.0})
+    at.number_input(key="tax_other_input").set_value(1234.0).run()
+    at.number_input(key=f"tax_loss_{year - 2}").set_value(50.0).run()
+    assert not at.exception, at.exception
+    saved = load_preferences(data_dir)
+    assert saved.tax_other == {year: 1234.0}
+    assert saved.tax_losses[year][year - 2] == 50.0 and saved.tax_losses[year][year - 5] == 800.0
+    assert bill(at)["Teraz (zł)"]["Wynik u innych brokerów"] == 1234.0
+    next(b for b in at.button if b.label == "Przywróć z danych").click().run()
+    assert not at.exception, at.exception
+    saved = load_preferences(data_dir)
+    assert saved.tax_other == {} and saved.tax_losses == {}
+    assert at.number_input(key="tax_other_input").value == 0
+
+
+def test_tax_plan_after_the_last_session_says_it_is_too_late(tax_page, monkeypatch):
+    """The last days of December: no market can settle a sale this year any more."""
+    monkeypatch.setattr("finance_analytics.portfolio.tax_plan.sale_possible", lambda symbol, year, now: False)
+    at = tax_page(other=50_000.0)
+    assert at.multiselect[0].options == [] and bill(at)["Po sprzedaży (zł)"]["Podatek 19%"] > 0
+    assert "minął" in [m.value for m in at.metric]
+    others = next(d.value for d in at.dataframe if "Dlaczego nie" in d.value)
+    assert others["Dlaczego nie"].str.startswith("po terminie").all()
+
+
+def test_tax_plan_without_a_regular_account_explains_itself(data_dir, tax_page):
+    """Every account an IKE: nothing to lower."""
+    with closing(sqlite3.connect(data_dir.db_path)) as conn:
+        before = conn.execute("SELECT tax_wrapper, id FROM accounts").fetchall()
+        conn.execute("UPDATE accounts SET tax_wrapper = 'IKE'")
+        conn.commit()
+    try:
+        at = tax_page()
+        assert not at.subheader and any("Nie ma czego optymalizować" in m.value for m in at.markdown)
+    finally:
+        with closing(sqlite3.connect(data_dir.db_path)) as conn:
+            conn.executemany("UPDATE accounts SET tax_wrapper = ? WHERE id = ?", before)
             conn.commit()

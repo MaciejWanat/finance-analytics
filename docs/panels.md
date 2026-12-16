@@ -146,6 +146,19 @@ Profiled times are about 1.5–2× the real ones.
 - **Sent to the browser:** the whole page on each run: one line chart of up to seven lines (one point per day), one
   table of seven rows, 10 answer cards and their expanders (the sales table, at most 10 purchases, the costs by year).
 
+## Optymalizacja podatkowa (`views/tax_plan.py`)
+
+- **Refresh:** full run on load and on any change of Sposób sprzedaży, Dane do PIT-38 or the list of positions. Live
+  quotes are read but do not rerun it: not in `main.LIVE_PAGES` and no fragments, so the proposal stays still (D-109).
+- **Inputs:** `load_valuation` (with live quotes online), `reports.tax_wrappers`, the calendars of
+  `market.settlement`, `config/settings.yaml` (`tax_losses`, `tax_other`), the clock (which markets can still settle
+  this year).
+- **Computed once per data version:** only the valuation.
+- **Computed on every redraw:** the gain of every lot (`tax.lot_gains`, about 20 ms for 300 lots), the losses carried
+  from earlier years, what can be sold, the proposal and the year's tax before and after (`portfolio.tax_plan`).
+- **Sent to the browser:** the whole page on each run: four tiles without charts, the list with one option per position
+  (or per instrument and account with FIFO), the table of sales, the table of the other positions and the year's bill.
+
 ## Dywidendy (`views/dividends.py`)
 
 - **Refresh:** full run on load and on filter changes; like Zwroty, at most once a minute in online mode when

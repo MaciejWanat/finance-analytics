@@ -7,7 +7,7 @@ The network mode lives here: "offline" (default, no network calls at all) or "on
 from __future__ import annotations
 
 import os
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -35,6 +35,10 @@ HEADER = """\
 #             the target value of the investments (zł), the monthly deposit (zł) and the annual return
 #             (0.07 = 7 %). Empty = worked out from the data (the next 100 000 zł, the average deposit of
 #             the last 12 months, the annual rate since the first deposit).
+# tax_losses, tax_other: "Optymalizacja podatkowa" (D-109), per tax year, so nothing typed for one year
+#             carries over to the next: what you can still deduct from the losses of earlier years
+#             ({2026: {2023: 1500.0}}) and your result at other brokers ({2026: -200.0}), in zł. A missing
+#             loss year is worked out from the imported history.
 """
 
 
@@ -57,6 +61,10 @@ class Preferences(BaseModel):
     goal_target: float | None = Field(default=None, gt=0)
     goal_monthly: float | None = None
     goal_rate: float | None = Field(default=None, gt=-1, lt=10)
+    # "Optymalizacja podatkowa" (D-109), by tax year: losses left to deduct by the year they come from, and the result
+    # at other brokers.
+    tax_losses: dict[int, dict[int, Annotated[float, Field(ge=0)]]] = Field(default_factory=dict)
+    tax_other: dict[int, float] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod

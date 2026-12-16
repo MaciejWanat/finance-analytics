@@ -6,6 +6,20 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Optymalizacja podatkowa page:** what is worth selling before the year ends to pay less PIT-38, and the last day to
+  do it on each exchange. It nets this year's sales with losses of the five years before (worked out from your history,
+  correctable) and your result at other brokers, then proposes the smallest sale that takes the tax to zero, or that uses
+  a loss about to expire. Choose between closing chosen positions and oldest first (FIFO), change the list and see the
+  tax at once. Positions whose repurchase would cost more than they save are left out. An estimate, not tax advice
+  (D-109).
+
+### Changed
+
+- The PIT-38 estimate counts a sale in the year it settles, not the year it was made: one in the last days of December
+  belongs to the next year (D-110).
+
 ## [0.14.1] - 2026-12-15
 
 ### Changed

@@ -35,6 +35,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | R-016 | Online/offline mode, switchable in the app settings. **Online:** live prices, FX rates and all other external data kept up to date automatically. **Offline:** the app works only on already fetched data and makes no network calls. | 2026-11-16 |
 | R-017 | Compare the portfolio's allocation with model portfolios published by a Polish personal-finance author (e.g. conservative, balanced, aggressive): which one it matches or is closest to, and how much is missing to reach each. Details open in Q-008. | 2026-12-14 |
 | R-018 | Answer interesting questions about the portfolio on one page: what the same money would have made elsewhere (S&P 500, MSCI World, WIG, gold, treasury bonds, bank deposits, cash under the mattress); the user's own decisions (sales, best and worst purchases, timing of deposits); costs and taxes (what was paid, what IKE/IKZE saved); curiosities (average earnings, the first 1 000 zł, best and worst days and months, inflation, when a target is reached). Details in D-098 to D-101. | 2026-12-14 |
+| R-019 | Near the end of the year, show what is worth selling to pay less capital-gains tax under Polish rules (PIT-38), and until when. | 2026-12-16 |
 
 ---
 
@@ -1135,7 +1136,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** more Yahoo tickers per update, one more NBP endpoint (gold), one more shipped resource (deposit rates).
 
 ### D-100 Taxes "Na rękę": an estimate of PIT-38 and the IKE/IKZE rules
-- **Date:** 2026-12-14 · **Status:** Accepted (R-018)
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the tax year of a sale superseded by D-110
 - **Context:** the app values everything before the capital-gains tax the investor pays in PIT-38, but after the tax withheld at source (dividends D-024, bond coupons and redemptions D-026). The user wants the comparisons of D-099 both ways, behind a switch.
 - **Decision:**
   - **"Rzeczywistość"** (default): as the app values today. Tax withheld at source counts: 19 % on deposit interest, the fee and tax of an early bond redemption. No tax on realised or unrealised capital gains, on any line.
@@ -1273,6 +1274,37 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a headless UI is one Python process, not two, and a stop signal reaches Streamlit directly. `fa demo --no-open` behaves the same.
 - **Testing:** with exec possible and `--no-open`, the command goes to `os.execve` with the app folder as the working directory, after the warning is printed; with a browser to open, Streamlit stays a child and the timer is set.
 
+### D-109 "Optymalizacja podatkowa" page: what to sell before the year ends (R-019)
+- **Date:** 2026-12-16 · **Status:** Accepted (R-019)
+- **Context:** D-100 estimates PIT-38 but does not say what to do about it. At the end of a year a loss on paper can lower the tax on gains already taken, and a loss from five years ago is lost unless gains use it. The user chose: both ways of selling behind a switch, losses of earlier years worked out from the data with a manual correction, a field for other brokers, and a proposal that can be changed.
+- **Decision:**
+  - **Where:** a new page in the Analiza group, after "Co by było, gdyby…". Regular accounts only: a loss on IKE or IKZE is worth nothing in PIT-38.
+  - **The year's result:** the net gain of the sales that settle in the year (D-110) plus the typed-in result at other brokers. Losses of the five years before it reduce a positive result, the oldest first.
+  - **What to look for:**
+    - tax is due: losing positions until the taxable gain is gone;
+    - no tax is due and the oldest loss expires this year: winning positions up to that loss (this year's own loss is covered first), never above;
+    - otherwise nothing: a loss of this year waits for the next five.
+  - **Which ones:** the highest loss per złoty sold first; when that one would close the gap, the cheapest one that closes it; a pick made needless by a later one is dropped. So as little as possible is sold.
+  - **Two ways to sell:** "Wskazane pozycje" (default): whole positions, as XTB's mobile app has allowed since 29.05.2026. "Od najstarszej (FIFO)": per instrument and account, up to the oldest shares after which the summed loss is largest, or sooner when it is enough.
+  - **The cost of buying back:** two currency conversions of 0,5 % when the account's currency is not the instrument's. A sale that saves less than that is not proposed (a loss under about 5,3 % of the value).
+  - **Losses of earlier years:** worked out from the imported sales, assuming every later gain was reduced by the oldest loss as far as possible. Each of the five years can be corrected. The corrections and the result at other brokers are saved per tax year in `settings.yaml` (`tax_losses`, `tax_other`), so nothing typed for one year carries over to the next.
+  - **The page says** that a sale followed by a repurchase mostly postpones the tax, that XTB's way around FIFO rests on its own tax advice (Q-010), and that this is an estimate, not tax advice.
+  - **Not live:** live prices are read, but the page redraws only on a click, so the proposal does not change while it is being read.
+  - **Module** `portfolio/tax_plan.py`, pure functions on top of `tax.lot_gains`.
+- **Not in scope:** the 50 % a year limit on a loss (a loss up to 5 mln zł may be deducted at once), the solidarity levy, treasury bonds (taxed at source), cryptocurrencies, XTB's 0,2 % commission above 100 000 EUR of monthly turnover, the PIT relief for IKZE, the new OKI accounts (from 1.01.2027), a reminder on Portfel.
+- **Testing:** hand-computed cases in `tests/test_tax_plan.py` (10 000 zł of gains with losses of 2 000 and 3 000 zł: tax from 1 900 to 950 zł; a loss not worth its conversion; FIFO over an older gain; an expiring loss not exceeded; a market past its last day) and page tests in `tests/test_analysis_pages.py`.
+
+### D-110 A sale belongs to the tax year in which it settles
+- **Date:** 2026-12-16 · **Status:** Accepted (changes the tax year of D-100)
+- **Context:** the income from selling shares arises when their ownership passes to the buyer (art. 17 ust. 1ab of the PIT act), so at settlement, not on the trade day. D-100 took the trade day for both the year and the exchange rate. For a page that gives a last day to sell, the year must be right.
+- **Decision:**
+  - `market/settlement.py`, rules only, no network: T+1 in the US (since 28.05.2024), T+2 in Warsaw, London and Germany, and T+1 there from 11.10.2027. Each market settles on its own days: KDPW not on 31 December; London and the euro system do. An unknown suffix counts as a euro market.
+  - The last sessions of 2026: Warsaw 28.12, London and Germany 29.12, USA 30.12.
+  - `tax.lot_gains` gets `tax_year`, and `realised_by_year` groups by it, so "Co by było, gdyby…" shows the same years.
+  - The exchange rate stays at D-1 of the trade day (D-100): the difference is one or two days of the NBP rate.
+- **Sources (checked 2026-12-16):** the KDPW_CCP settlement calendar lists 31 December 2026 as a day without settlement; a tax calendar for investors gives the same four dates.
+- **Consequences:** a sale in the last days of December moves to the next year's PIT-38 estimate.
+
 ---
 
 ## Open questions
@@ -1288,6 +1320,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-006 | XTB export details not yet confirmed: ~~(a) the text-only row in an empty *Closed Positions* sheet~~ resolved 2026-11-16: a `Profit/loss` total row; ~~(b) summary row before positions~~ resolved 2026-11-16: yes; (c) ~~cash operation types for sales and withdrawals~~ resolved 2026-11-17 by D-043 (`Stock sell`, `Withdrawal`, `Subaccount transfer`); still open: their comment formats, types for fees and FX conversion, and the *Closed Positions* value types, none of which appear in the sample; (d) on PLN/EUR accounts holding USD instruments, which currency `Amount`, `Value` and the profits are in. The mock assumes the account currency. | Open: needs a larger export or the user's answer |
 | Q-008 | Model portfolios (R-017): which published portfolios and their exact shares (categories, ranges or fixed weights, where published, how current); how the app's classes map onto them (treasury bonds, bank cash, an emergency fund, precious metals, broker cash); whether "how much is missing" is an amount to buy or a shift between classes; whether the source author may be named in the UI and the docs. | Open (2026-12-14): a separate `/grill-me` with research, after D-092 |
 | Q-009 | Data sources for "Co by było, gdyby…" (D-099, D-101), to check before building: (a) NBP MIR statistics: which series of new household deposits (term, PLN), file format, history from when; (b) a total-return MSCI World series on Yahoo (accumulating ETF or index, currency, history); (c) WIG with dividends on Yahoo, otherwise the line is dropped; (d) the NBP gold price API: still published, from 2013; (e) commissions: the columns are in the schema, but the sample shows only zeros; confirm on a masked inspector report with a non-zero commission. | Partly resolved 2026-12-14 by D-104: (b) `IWDA.L`, (c) WIG20TR from `ETFBW20TR.WA` instead of WIG, (d) yes. Open: (a) nbp.pl refuses automated access, so the deposits line waits for a file downloaded by hand; (e) the user checks a masked inspector report. |
+| Q-010 | Closing a chosen XTB position instead of the oldest (D-109): XTB says its PIT-8C will follow the choice and relies on outside tax advice; no ruling of the tax authority (KIS) was found. Does the PIT-8C for 2026 show it? | Open: check the PIT-8C for 2026 (February 2027) |
 
 ---
 

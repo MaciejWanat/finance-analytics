@@ -595,4 +595,59 @@ G: dict[str, str] = {
         "wpłata netto z ostatnich 12 miesięcy, a stopa to „Rocznie od początku” Twoich inwestycji (z „Po inflacji” "
         "realna). Cel i założenia zmienisz pod kartą; zapisują się lokalnie w ustawieniach."
     ),
+    # Optymalizacja podatkowa (D-109)
+    "tax_method": (
+        "Wskazane pozycje: zamykasz konkretną pozycję w całości; w XTB działa to tylko w aplikacji mobilnej. Od "
+        "najstarszej (FIFO): tak XTB sprzedaje, gdy nie wskażesz pozycji, także na platformie w przeglądarce; żeby "
+        "dojść do nowszej partii ze stratą, sprzedajesz też starsze."
+    ),
+    "tax_inputs": (
+        "Czego nie ma w danych z XTB albo co warto poprawić: straty z lat ubiegłych, które możesz jeszcze odliczyć, i "
+        "wynik u innych brokerów. Zapisują się lokalnie w ustawieniach, osobno dla każdego roku podatkowego."
+    ),
+    "tax_losses": (
+        "Ile z tej straty możesz jeszcze odliczyć w tym roku. Wyliczone z zaimportowanej historii, przy założeniu, że "
+        "późniejsze zyski zmniejszałeś najstarszą stratą. Popraw według swoich PIT-38, jeśli odliczałeś inaczej. "
+        "Stratę odlicza się przez 5 lat: po najwyżej 50% rocznie albo raz w całości, do 5 mln zł."
+    ),
+    "tax_other": (
+        "Zysk (plus) albo strata (minus) ze sprzedaży u innych brokerów w tym roku: trafia do tego samego PIT-38."
+    ),
+    "tax_net": (
+        "Zyski minus straty ze sprzedaży, które rozliczą się w tym roku, na zwykłych rachunkach i u innych brokerów, w "
+        "złotych po kursie NBP z dnia przed transakcją. Bez IKE i IKZE, dywidend i obligacji."
+    ),
+    "tax_now": "19% wyniku roku po odliczeniu strat z lat ubiegłych, jeśli do końca roku nic już nie sprzedasz.",
+    "tax_after": "Ten sam podatek po sprzedaniu pozycji z listy niżej.",
+    "tax_last_day": (
+        "Ostatnia sesja, po której sprzedaż zdąży się rozliczyć w tym roku; dla podatku liczy się dzień rozliczenia, a "
+        "nie zlecenia. USA: 1 dzień roboczy, Warszawa, Londyn i Niemcy: 2 dni. Pokazana jest najwcześniejsza data "
+        "wśród giełd, na których coś masz; każda pozycja ma swoją w tabeli. Zostaw sobie zapas."
+    ),
+    "tax_sell": (
+        "Aplikacja wybiera pozycje, które najmniejszą sprzedażą sprowadzają podatek do zera: najpierw te z największą "
+        "stratą na każdą sprzedaną złotówkę. Pomija te, których odkupienie kosztuje więcej, niż daje oszczędność. Gdy "
+        "przepada stara strata, szuka zysków, które ją wykorzystają. Listę możesz zmienić."
+    ),
+    "tax_reset": "Wraca do listy zaproponowanej przez aplikację i liczonej na bieżąco.",
+    "tax_bought": (
+        "Dzień zakupu pozycji. Przy FIFO: od najstarszej do ostatniej, na której sprzedaż się kończy; ta ostatnia może "
+        "być sprzedana w części, a ile sztuk razem, mówi kolumna Ilość."
+    ),
+    "tax_gain": (
+        "Wartość dziś minus koszt zakupu z prowizją, w złotych po kursie NBP z dnia przed transakcją, jak w PIT-38."
+    ),
+    "tax_saving": (
+        "O ile mniej podatku dzięki tej sprzedaży, licząc po kolei od góry tabeli. Przy przepadającej stracie: "
+        "podatek, którego nie zapłacisz w przyszłości. Minus oznacza, że sprzedaż podatek zwiększa."
+    ),
+    "tax_fx_cost": (
+        "Dwa przewalutowania po 0,5% (sprzedaż i ponowny zakup), gdy waluta rachunku jest inna niż instrumentu. Bez "
+        "różnicy między ceną kupna i sprzedaży oraz prowizji XTB 0,2% po przekroczeniu 100 tys. euro obrotu w miesiącu."
+    ),
+    "tax_sell_by": "Ostatnia sesja giełdy tego instrumentu, po której sprzedaż rozliczy się jeszcze w tym roku.",
+    "tax_bill": (
+        "Droga od wyniku sprzedaży do podatku, teraz i po sprzedaniu pozycji z listy. Podatek od dywidend liczy się "
+        "osobno i strata go nie zmniejsza (strona Dywidendy)."
+    ),
 }

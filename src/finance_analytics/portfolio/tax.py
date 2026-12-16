@@ -11,6 +11,9 @@ PIT-38 (the tax withheld at source is already in the values); these functions es
 - physical gold is free of tax 6 months after the end of the month of purchase; sold earlier it is taxed at the
   scale, estimated here at its first rate, 12 % (D-105).
 
+A sale belongs to the tax year in which it settles (D-110, `market.settlement`): one made in the last days of
+December counts for the next year.
+
 An estimate, not tax advice (as D-024): the trade day, not the settlement day, sets the rate.
 """
 
@@ -20,6 +23,8 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+
+from finance_analytics.market.settlement import tax_year_of
 
 BELKA = 0.19  # Polish capital income tax
 IKZE_RATE = 0.10  # the flat tax on an IKZE withdrawal after 65 (D-100)
@@ -70,7 +75,7 @@ class RatesD1:
 # --------------------------------------------------------------------------------- XTB lots
 
 LOT_COLUMNS = ["account_id", "symbol", "name", "open_date", "close_date", "volume", "cost_pln", "revenue_pln",
-               "gain_pln", "realised", "wrapper"]
+               "gain_pln", "realised", "wrapper", "position_id", "currency", "account_currency", "tax_year"]
 
 
 def lot_gains(lots: pd.DataFrame, daily: pd.DataFrame, fx: pd.DataFrame, wrappers: dict[str, str | None],
@@ -81,7 +86,8 @@ def lot_gains(lots: pd.DataFrame, daily: pd.DataFrame, fx: pd.DataFrame, wrapper
     volume_adj). `daily`: `Valuation.daily`, for each open position's price and currency on `end`. Cost: purchase
     value at the D-1 rate of the opening day plus the commission; revenue: the sale value at the D-1 rate of the sale
     day, or the position's value on `end` (in the instrument's currency) at the D-1 rate of `end`. A lot without a
-    purchase value takes the valuation's cost (the rate of its opening day).
+    purchase value takes the valuation's cost (the rate of its opening day). `tax_year`: the year the sale settles in
+    (D-110); of an open lot, the year a sale on `end` would settle in.
     """
     if lots.empty:
         return pd.DataFrame(columns=LOT_COLUMNS)
@@ -111,7 +117,9 @@ def lot_gains(lots: pd.DataFrame, daily: pd.DataFrame, fx: pd.DataFrame, wrapper
             last = price.get((lot.account_id, lot.symbol), np.nan)
             revenue = float(last) * float(lot.volume_adj) * rate(currency.get(lot.symbol), end)
         rows.append((lot.account_id, lot.symbol, lot.name, lot.open_date, lot.close_date if realised else pd.NaT,
-                     float(lot.volume_adj), cost, revenue, revenue - cost, realised, wrappers.get(lot.account_id)))
+                     float(lot.volume_adj), cost, revenue, revenue - cost, realised, wrappers.get(lot.account_id),
+                     getattr(lot, "position_id", None), currency.get(lot.symbol), account_ccy,
+                     tax_year_of(lot.symbol, (lot.close_date if realised else end).date())))
     return pd.DataFrame(rows, columns=LOT_COLUMNS)
 
 
@@ -122,11 +130,11 @@ def realised_by_year(gains: pd.DataFrame, start: pd.Timestamp | None = None,
 
     The tax is netted over the whole calendar year, as in the return: a period that cuts a year in two takes the
     year's tax in proportion to its own gain (at most all of it, none for a loss). A gain in December of a year that
-    ended at a loss pays no tax."""
+    ended at a loss pays no tax. The year is the one the sale settles in (`tax_year`, D-110)."""
     sold = gains[gains["realised"] & ~gains["wrapper"].map(wrapped)].dropna(subset=["gain_pln"])
     if sold.empty:
         return pd.DataFrame(columns=["year", "gain_pln", "tax_pln"])
-    year_of = sold["close_date"].dt.year
+    year_of = (sold["tax_year"] if "tax_year" in sold else sold["close_date"].dt.year).rename("year")
     whole = sold.groupby(year_of)["gain_pln"].sum()
     inside = pd.Series(True, index=sold.index)
     if start is not None:

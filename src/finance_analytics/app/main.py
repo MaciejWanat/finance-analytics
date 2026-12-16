@@ -34,6 +34,7 @@ pages = {
         st.Page("views/returns.py", title="Zwroty", icon=":material/trending_up:"),
         st.Page("views/compare.py", title="Porównanie", icon=":material/stacked_line_chart:"),
         st.Page("views/what_if.py", title="Co by było, gdyby…", icon=":material/alt_route:"),
+        st.Page("views/tax_plan.py", title="Optymalizacja podatkowa", icon=":material/percent:"),
         st.Page("views/dividends.py", title="Dywidendy", icon=":material/payments:"),
         st.Page("views/bonds.py", title="Obligacje", icon=":material/account_balance:"),
         st.Page("views/cash.py", title="Gotówka", icon=":material/account_balance_wallet:"),

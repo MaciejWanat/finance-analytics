@@ -75,7 +75,7 @@ report, never from memory.
   - `cli.py`: the `fa` command.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
-    `period`, the goal of "Co by było, gdyby…").
+    `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
   - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0011_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
@@ -100,6 +100,7 @@ report, never from memory.
     - `intraday.py`: 5-minute bars and live points in `intraday_quotes` for 1D (D-070), hourly bars for 1T and 1M (D-097).
     - `hours.py`: hours, holidays and pre/post-market of the US, London, Xetra and GPW, from rules only, no network
       (sidebar list D-068, session-based "Dzisiaj" D-067).
+    - `settlement.py`: when a trade settles, so its tax year and the last day to sell; rules only, no network (D-110).
   - `portfolio/`: pandas maths, pure functions of their inputs.
     - `valuation.py`: daily holdings and PLN value of positions, broker cash, bonds and bank cash (D-019, D-026, D-027); `MODEL_VERSION` keys the UI cache.
     - `returns.py`: TWR, XIRR, drawdown, monthly returns (D-022).
@@ -114,10 +115,11 @@ report, never from memory.
     - `scenarios.py`: "Co by było, gdyby…" section A: the same flows in other investments, per account (D-099, D-105).
     - `insights.py`: its sections B to D: sales, purchases, timing, costs, IKE/IKZE savings, curiosities (D-101).
     - `tax.py`: PIT-38 estimates: gains of each lot at NBP D-1, yearly netting, selling everything today (D-100).
+    - `tax_plan.py`: "Optymalizacja podatkowa": what to sell before the year ends, chosen positions or FIFO (D-109).
 - `src/finance_analytics/app/`: thin Streamlit UI, in Polish. Shipped inside the package as data files (every file must
   match `[tool.setuptools.package-data]`, a test checks it); `fa ui` runs Streamlit from this folder so its
   `.streamlit/config.toml` (theme, privacy settings, D-011) applies. Its modules import each other as `ui.*`.
-  - `main.py`: navigation (Analiza: Portfel, Zwroty, Porównanie, Co by było, gdyby…, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
+  - `main.py`: navigation (Analiza: Portfel, Zwroty, Porównanie, Co by było, gdyby…, Optymalizacja podatkowa, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
     Aplikacja: Ustawienia; Deweloper with `--dev`) and the sidebar fragment (inbox check, online refresh, mode badge).
   - `views/`: one page per file.
   - `ui/`: the design layer. Pages build everything through it:
