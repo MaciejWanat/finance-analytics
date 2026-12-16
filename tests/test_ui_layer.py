@@ -483,3 +483,19 @@ def test_answer_cards_draw_a_question_an_answer_and_details():
     assert [m.value for m in at.markdown if m.value.startswith("**")] == ["**Ile?**", "**Kiedy?**", "**Co jeszcze?**",
                                                                          "**Czwarte?**"]
     assert len(at.expander) == 1 and at.caption[0].value == "Tyle."
+
+
+def test_the_app_version_shows_in_the_sidebar_and_on_settings(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    from finance_analytics import __version__
+    from finance_analytics.config import APP_DIR, DATA_DIR_ENV
+
+    monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP_DIR / "main.py"), default_timeout=60).run()
+    assert not at.exception, at.exception
+    footer = at.sidebar.caption[-1].value.splitlines()  # drawn by main.py, so on every page
+    assert "Dane zostają na tym komputerze" in footer[0] and footer[1].endswith(f"Wersja {__version__}")
+    at = AppTest.from_file(str(APP_DIR / "views" / "settings.py"), default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert any(f"Wersja aplikacji: {__version__}" in c.value for c in at.caption)

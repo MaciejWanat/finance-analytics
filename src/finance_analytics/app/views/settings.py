@@ -12,6 +12,7 @@ from ui.fmt import fmt_number, interval_text, plural
 from ui.glossary import G
 from ui.health import HealthTile, fmt_bytes, fmt_cpu, health_tiles
 
+from finance_analytics import __version__
 from finance_analytics.config import get_settings
 from finance_analytics.diagnostics import advice, cpu_level, get_monitor
 from finance_analytics.preferences import load_preferences, save_preferences
@@ -171,7 +172,7 @@ if st.button("Zapisz", type="primary", icon=":material/save:", disabled=not chan
     st.toast("Zapisano ustawienia.", icon=":material/check_circle:")
     st.rerun()
 
-st.caption(f"Plik ustawień: `{settings.preferences_file}`")
+st.caption(f"Plik ustawień: `{settings.preferences_file}`  \nWersja aplikacji: {__version__}")
 
 section(
     "Resetowanie danych",

@@ -244,8 +244,8 @@ Profiled times are about 1.5–2× the real ones.
 - **Inputs:** `config/settings.yaml`, the list of files in the data directory (reset), the resource monitor's
   samples (`diagnostics.get_monitor`, sampled in its own thread every 5 s, from one minute after start-up).
 - **Computed once per data version:** nothing.
-- **Computed on every redraw:** the form state; in the fragment only the 1- and 5-minute averages of at most
-  60 samples and four small tiles.
+- **Computed on every redraw:** the form state, the settings file path and the app version (a constant); in the fragment
+  only the 1- and 5-minute averages of at most 60 samples and four small tiles.
 - **Sent to the browser:** the whole page on each run (small).
 
 ## Sidebar (`main.py`)
@@ -258,6 +258,7 @@ Profiled times are about 1.5–2× the real ones.
   inbox folder, market hours (rules only, no network), the resource monitor (D-073): a red "Wysokie zużycie
   zasobów" link to Ustawienia only while the 1-minute CPU or the memory is high.
 - **Computed once per data version:** nothing.
+- **Drawn outside the fragments, on a full run only:** the privacy line and the version of the running app.
 - **Computed on every redraw:** the mode badge, the live lamp and text, the list of exchanges with the time to
   their next change. The feed and the daily market update (`market.auto.DailyUpdate`, one for every tab, D-111) run in
   their own threads: from the second run on, the feed is only `touch()`ed here and the update only checked (one query).

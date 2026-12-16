@@ -6,6 +6,10 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The version of the running app shows at the bottom of the sidebar on every page, and on Ustawienia.
+
 ## [0.15.0] - 2026-12-16
 
 ### Added

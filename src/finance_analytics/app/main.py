@@ -12,6 +12,7 @@ from ui.data import FULL_RUN
 from ui.fmt import market_text, plural
 from ui.glossary import G
 
+from finance_analytics import __version__
 from finance_analytics.config import get_settings
 from finance_analytics.diagnostics import get_monitor
 from finance_analytics.market.auto import daily_update
@@ -192,7 +193,7 @@ try:
     with st.sidebar:
         network_status()
         market_clock()
-        st.caption(":material/lock: Dane zostają na tym komputerze.")
+        st.caption(f":material/lock: Dane zostają na tym komputerze.  \n:material/info: Wersja {__version__}")
     navigation.run()
     run_end_marker()
 finally:  # also after st.stop() in a page
