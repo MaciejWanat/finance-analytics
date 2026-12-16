@@ -304,7 +304,7 @@ def load_valuation(
         st.stop()
     if valuation.total.empty and stop_if_empty:
         if any(w.startswith(NO_RATES) for w in valuation.warnings):
-            st.info("Nie da się jeszcze nic wycenić: brakuje kursów NBP dla walut Twoich kont. Pobierz je na "
+            st.info("Nie da się jeszcze niczego wycenić: brakuje kursów NBP dla walut Twoich kont. Pobierz je na "
                     "stronie Dane rynkowe.", icon=":material/currency_exchange:")
         else:
             st.info("Brak pozycji i operacji do wyceny.")

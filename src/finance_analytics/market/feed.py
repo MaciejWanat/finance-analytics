@@ -405,7 +405,8 @@ class LiveFeed:
         if moment < self._next_mute_poll:
             return
         self._next_mute_poll = moment + MUTE_POLL_EVERY
-        message = "Strumień Yahoo nie przysyła cen; pobieram je co 2 minuty i co 5 minut próbuję strumienia ponownie."
+        message = ("Strumień Yahoo nie przysyła cen; pobieram je co 2 minuty, a co 5 minut ponownie próbuję połączyć "
+                   "się ze strumieniem.")
         try:
             report = update_live(self.settings, now=now, client=self.poll_client)
         except YahooRateLimitError:

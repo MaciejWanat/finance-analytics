@@ -43,14 +43,14 @@ with left, st.container(border=True, height="stretch"):
     st.markdown(
         "- Aplikacja **sama nie łączy się** z internetem: nic nie odświeża się w tle.\n"
         "- Dane rynkowe pobierasz tylko wtedy, gdy sam klikniesz przycisk na stronie Dane rynkowe.\n"
-        "- Wyceny liczone są na już pobranych cenach i kursach.\n"
+        "- Wyceny liczone są na podstawie już pobranych cen i kursów.\n"
         "- Wszystko działa lokalnie: import, wykresy, raporty."
     )
 with right, st.container(border=True, height="stretch"):
     st.markdown("#### :material/cloud_sync: Online")
     st.markdown(
         "- Ceny posiadanych instrumentów na bieżąco (Yahoo Finance), także z pre-market i post-market w USA.\n"
-        "- Kursy NBP dociągane codziennie po publikacji tabeli (ok. 12:15), inflacja z GUS raz dziennie.\n"
+        "- Kursy NBP pobierane codziennie po publikacji tabeli (ok. 12:15), inflacja z GUS raz dziennie.\n"
         "- Wysyłane są **wyłącznie** tickery (np. `NVDA`), kody walut i daty. "
         "Nigdy salda, ilości, kwoty ani numery rachunków."
     )
@@ -81,7 +81,7 @@ with refresh_col:
 st.caption(
     "Ceny przychodzą same, gdy giełda działa; tu ustawiasz, co ile odświeża się strona Portfel."
     if live_source == "stream" else
-    "Najczęściej co 2 minuty, żeby Yahoo nie odrzucało zapytań; przy zamkniętych giełdach najwyżej co 5 minut."
+    "Nie częściej niż co 2 minuty, żeby Yahoo nie odrzucało zapytań; przy zamkniętych giełdach co 5 minut."
 )
 
 section(
@@ -100,7 +100,7 @@ def resource_usage() -> None:
     health_tiles([
         HealthTile(
             "Procesor (1 rdzeń)", fmt_cpu(snapshot.cpu_1min),
-            f"średnio 1 min · 5 min: {fmt_cpu(snapshot.cpu_5min)} · całość: {machine}",
+            f"średnia z 1 min · z 5 min: {fmt_cpu(snapshot.cpu_5min)} · cały procesor: {machine}",
             snapshot.cpu_level if current else "info", hover=G["resources_cpu"],
         ),
         HealthTile(
@@ -110,7 +110,7 @@ def resource_usage() -> None:
         ),
         HealthTile(
             "Wątek cen na żywo", fmt_cpu(snapshot.feed_cpu_1min),
-            "średnio 1 min" if preferences.online else "wyłączony (offline)",
+            "średnia z 1 min" if preferences.online else "wyłączony (offline)",
             cpu_level(snapshot.feed_cpu_1min) if current else "info", hover=G["resources_feed"],
         ),
         HealthTile("Wątki", fmt_number(current.threads) if current else "–", "wszystkie wątki aplikacji"),
@@ -118,8 +118,8 @@ def resource_usage() -> None:
     hint = advice(snapshot.level, preferences.live_source, preferences.stream_seconds, preferences.online)
     # Always one line under the tiles, so the page does not jump when the level changes.
     if current is None and snapshot.warmup_left > 0:  # start-up is always heavy and is not measured (D-073)
-        st.info(f"Aplikacja się uruchamia. Pomiar zacznie się za {snapshot.warmup_left:.0f} s, start go nie zawyża.",
-                icon=":material/hourglass_top:")
+        st.info(f"Aplikacja się uruchamia. Pomiar zacznie się za {snapshot.warmup_left:.0f} s, żeby start go nie "
+                "zawyżał.", icon=":material/hourglass_top:")
     elif current is None:
         st.info("Zbieram pierwsze pomiary…", icon=":material/hourglass_top:")
     elif snapshot.level == "high":
@@ -152,7 +152,7 @@ today_tile = st.radio(
     "Kafelek „Dzisiaj”",
     ["calendar_day", "us_session"],
     index=0 if preferences.today_tile == "calendar_day" else 1,
-    format_func={"calendar_day": "Od północy", "us_session": "Sesjami giełdy w USA"}.get,
+    format_func={"calendar_day": "Od północy", "us_session": "Według sesji giełdy w USA"}.get,
     label_visibility="collapsed",
     horizontal=True,
     help=G["today_tile"],
@@ -183,7 +183,8 @@ if message := st.session_state.pop("reset_done", None):
 with st.container(border=True):
     st.markdown("##### Co usunąć")
     reset_choice = ResetChoice(
-        exports=st.checkbox("Zaimportowane eksporty XTB", value=True, help="Pliki .xlsx w `raw/` katalogu danych."),
+        exports=st.checkbox("Zaimportowane eksporty XTB", value=True,
+                            help="Pliki .xlsx w folderze `raw/` katalogu danych."),
         manual=st.checkbox("Wpisy ręczne: obligacje i salda gotówki", value=True,
                            help="`manual/bonds.csv` i `manual/cash_balances.csv`."),
         accounts=st.checkbox("Rachunki (nazwy i ustawienia rachunków)", value=True,

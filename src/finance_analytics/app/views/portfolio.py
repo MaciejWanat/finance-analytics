@@ -62,7 +62,7 @@ from finance_analytics.preferences import Preferences, PreferencesError, load_pr
 RESULT, VALUE = "Wynik", "Wartość"
 INDEX_NAME = "S&P 500 za te same wpłaty"
 
-page_header("Portfel", "Jak radzi sobie Twój portfel, na tle S&P 500, i w co masz pieniądze.")
+page_header("Portfel", "Jak radzi sobie Twój portfel na tle S&P 500 i z czego się składa.")
 settings = get_settings()
 require_valued_data(settings, "wartość portfela w czasie, podział na rachunki i klasy aktywów oraz bieżące pozycje")
 try:
@@ -107,7 +107,7 @@ with controls:
     # The note on estimated months lives in the help, not on the page: a line that comes and goes with
     # the switch would move everything below it (D-060).
     real_help = G["real_view_no_cpi"] if daily_cpi is None else G["real_view"] + (
-        " Ostatnie miesiące bez opublikowanego CPI liczone z ostatniej inflacji r/r."
+        " Ostatnie miesiące, bez opublikowanego CPI, są liczone z ostatniej inflacji r/r."
         if daily_cpi["estimated"].iloc[-1] else "")
     real_view = st.toggle("Po inflacji", key="real_view", disabled=daily_cpi is None, help=real_help,
                           width="content")
@@ -200,7 +200,7 @@ def fetch_hours_button() -> None:
 def fetch_today_button() -> None:
     """Offline the 1D quotes come only on request (D-031): a two-run button with a spinner (ui-guidelines §6)."""
     busy = st.session_state.get("intraday_fetching", False)
-    if st.button("Pobierz notowania z dziś", icon="spinner" if busy else ":material/download:", disabled=busy,
+    if st.button("Pobierz dzisiejsze notowania", icon="spinner" if busy else ":material/download:", disabled=busy,
                  help=G["intraday_fetch"], key="intraday_fetch"):
         st.session_state["intraday_fetching"] = True
         st.rerun(scope="fragment")
@@ -489,8 +489,8 @@ def headline() -> None:
             + f". Dziś Twój portfel bez wpływu walut zarobił {fmt_pct(own, 2)}, a S&P 500 "
               f"{fmt_pct(vs_day.index_return, 2)} w dolarach. " + G["beat_market_day"],
             trend=trend(gap), trend_water=True, series=gap,
-            series_note="Twój wynik z dziś minus wynik portfela-cienia w S&P 500 w tych samych walutach co Ty, co 5 "
-                        "minut. Powyżej zera wygrywasz z indeksem, poniżej przegrywasz.")
+            series_note="Twój dzisiejszy wynik minus wynik portfela-cienia w S&P 500 w tych samych walutach co Ty, co "
+                        "5 minut. Powyżej zera wygrywasz z indeksem, poniżej przegrywasz.")
     elif vs is not None and len(vs.gap) > 1:
         gap = vs.gap * factor.reindex(vs.gap.index).fillna(1.0) if factor is not None else vs.gap
         gap_now = float(gap.iloc[-1])
@@ -559,7 +559,7 @@ def headline() -> None:
             delta=fmt_money_compact(wealth.iloc[-1] - wealth_window.iloc[0]).replace("−", "-"),
             help="Wartość wszystkich rachunków, razem z gotówką w bankach. Pod spodem przyrost wartości w wybranym "
                  "okresie, razem z wpłatami i zmianami sald w bankach (procent byłby mylący przy małej wartości "
-                 "startowej). Pozostałe kafelki liczą tylko inwestycje, bez kont bankowych.",
+                 "początkowej). Pozostałe kafelki liczą tylko inwestycje, bez kont bankowych.",
             trend=trend(curve_all if curve_all is not None else hcurve_all if hcurve_all is not None else wealth),
             series=curve_all if curve_all is not None else wealth, series_start=start,
             series_today=from_today(lambda c: c.total, hcurve_all),
@@ -674,7 +674,7 @@ def headline() -> None:
             shadow_value = shadow + (curve_all - curve)
             shadow_result = shadow - base - in_window
             shadow_pct = shadow_result / base if base else None
-    missing_index = (" Brak notowań S&P 500 z dziś: pobierają się razem z notowaniami Twoich instrumentów."
+    missing_index = (" Brak dzisiejszych notowań S&P 500: pobierają się razem z notowaniami Twoich instrumentów."
                      if day is not None else
                      " Brak notowań S&P 500 w tym okresie; pobierz je na stronie Dane rynkowe.")
     # Both controls stay in every period and state, so the chart never moves (D-060).
@@ -687,7 +687,8 @@ def headline() -> None:
     view = f"{CHART_VIEW}|{measure}|{with_index}"
     if day is not None and coverage(settings.db_path, day.start, day.end) is None:
         if preferences.online:
-            st.info("Notowania z dziś pobierają się w tle; wykres pojawi się za chwilę.", icon=":material/schedule:")
+            st.info("Dzisiejsze notowania pobierają się w tle; wykres pojawi się za chwilę.",
+                    icon=":material/schedule:")
         else:
             st.info("Brak notowań z tego dnia. W trybie offline aplikacja sama ich nie pobiera; możesz pobrać je "
                     "jednorazowo przyciskiem.", icon=":material/cloud_off:")
@@ -778,7 +779,7 @@ def positions() -> None:
         trends=["trend"],
         search="positions",
         height="content",  # every position at once, no scrolling inside the table (D-082)
-        missing_labels={"cost": "unknown"},
+        missing_labels={"cost": "nieznany"},
         labels={
             "account": "Rachunek", "symbol": "Ticker", "name": "Instrument", "asset_class": "Klasa", "qty": "Ilość",
             "price": "Kurs",

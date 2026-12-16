@@ -176,7 +176,7 @@ def priced_shadow(price: pd.Series, values: pd.DataFrame, flows: pd.DataFrame, w
     expected = max(start, pd.Timestamp(listed)) if listed is not None else None
     missing = expected is not None and first_day > expected + MISSING_AFTER
     note = None if first_day <= start else (f"od {first_day:%d.%m.%Y}, brak starszych notowań w danych" if missing
-                                            else f"od {first_day:%d.%m.%Y}, pierwszego notowania")
+                                            else f"od {first_day:%d.%m.%Y}, czyli od pierwszego notowania")
     window = calendar[calendar >= first_day]
     p = price.reindex(window).to_numpy()
     starts = _start_values(values, first_day)

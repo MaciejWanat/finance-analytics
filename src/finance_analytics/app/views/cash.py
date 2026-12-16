@@ -10,7 +10,7 @@ import streamlit as st
 from ui.charts import area_total, category_bars, current_mode, line_chart, show
 from ui.components import Kpi, empty_state, kpi_row, page_header, section, table
 from ui.data import load_valuation, require_database
-from ui.fmt import fmt_date, fmt_money_compact
+from ui.fmt import fmt_date, fmt_money_compact, plural
 from ui.glossary import G
 from ui.theme import color_map
 
@@ -128,7 +128,7 @@ v, _ = load_valuation(settings, stop_if_empty=False)
 bank = v.daily[(v.daily["kind"] == "cash") & v.daily["account_id"].isin(accounts["id"])]
 if bank.empty:
     st.warning("Nie da się wycenić sald: brakuje kursów NBP dla walut kont. Pobierz je na stronie Dane rynkowe "
-               "(tryb online) albo wpisz saldo konta w PLN.", icon=":material/currency_exchange:")
+               "albo wpisz saldo konta w PLN.", icon=":material/currency_exchange:")
     account_form()
     balance_form(accounts)
     st.stop()
@@ -158,7 +158,8 @@ kpi_row(
                    else "waluty: " + ", ".join(currencies)),
             delta_color="off", help=G["bank_account"], trend=weekly(total)),
         Kpi("Ostatnia aktualizacja", fmt_date(newest),
-            delta=f"{int((today - newest).days)} dni temu" if newest < today else "dziś", delta_color="off",
+            delta=f"{plural((today - newest).days, 'dzień', 'dni', 'dni')} temu" if newest < today else "dziś",
+            delta_color="off",
             help=G["balance_snapshot"], trend=weekly(total)),
     ]
 )
@@ -211,8 +212,8 @@ if not stale.empty:
     st.warning(f"Saldo starsze niż {STALE_DAYS} dni: {names}. Dopisz nowe, żeby wartość portfela była aktualna.",
                icon=":material/schedule:")
 st.caption(":material/info: Zmiany salda między wpisami liczą się jak wpłaty i wypłaty, więc gotówka nie pokazuje "
-           "zwrotu (odsetki z konta też nie). Zmienia ją tylko kurs walut przy kontach w obcej walucie. Na Portfelu "
-           "salda banków nie wchodzą do wpłaconego kapitału ani do porównania z S&P 500.")
+           "zwrotu (odsetki z konta też nie). Wyjątkiem są konta w obcej walucie: tam liczy się zmiana kursu. Na "
+           "stronie Portfel salda kont bankowych nie wliczają się do wpłaconego kapitału ani do porównania z S&P 500.")
 
 # ------------------------------------------------------------------------------------------ add / edit
 account_form()
@@ -220,7 +221,7 @@ balance_form(accounts)
 st.caption(":material/table_view: Salda możesz też pobrać i wgrać jako plik CSV na stronie **Importy**.")
 
 section("Zapisane salda", "Kliknij komórkę, żeby ją zmienić. Wiersz dodasz na dole tabeli, a usuniesz, zaznaczając "
-        "go i klikając ikonę kosza. Potem „Zapisz zmiany”.", help=G["balance_edit"])
+        "go i klikając ikonę kosza. Na koniec kliknij „Zapisz zmiany”.", help=G["balance_edit"])
 options = dict(zip(accounts["alias"] + " (" + accounts["currency"] + ")", accounts["id"], strict=True))
 names = {v: k for k, v in options.items()}
 original = snapshots.sort_values(["date", "account"]).assign(
@@ -260,7 +261,7 @@ if save:
     else:
         cash_files.write_snapshots(csv_path, clean)
         st.session_state["cash_edit_round"] = edit_round + 1
-        run_sync(f"Zapisano salda: {len(clean)} {'wiersz' if len(clean) == 1 else 'wierszy'}.")
+        run_sync(f"Zapisano salda: {plural(len(clean), 'wiersz', 'wiersze', 'wierszy')}.")
 if undo:
     st.session_state["cash_edit_round"] = edit_round + 1
     st.rerun()

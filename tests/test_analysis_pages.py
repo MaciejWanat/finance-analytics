@@ -238,7 +238,7 @@ def test_one_day_offline_without_quotes_offers_a_fetch(tmp_path, monkeypatch, da
         at.session_state["period"] = "1D"
         at.run()
         assert not at.exception
-        assert any(b.label == "Pobierz notowania z dziś" for b in at.button)
+        assert any(b.label == "Pobierz dzisiejsze notowania" for b in at.button)
     finally:
         with closing(sqlite3.connect(data_dir.db_path)) as conn:
             conn.executemany("INSERT INTO intraday_quotes (ticker, ts, price) VALUES (?, ?, ?)", saved)
@@ -497,7 +497,7 @@ def test_tax_plan_after_the_last_session_says_it_is_too_late(tax_page, monkeypat
     monkeypatch.setattr("finance_analytics.portfolio.tax_plan.sale_possible", lambda symbol, year, now: False)
     at = tax_page(other=50_000.0)
     assert at.multiselect[0].options == [] and bill(at)["Po sprzedaży (zł)"]["Podatek 19%"] > 0
-    assert "minął" in [m.value for m in at.metric]
+    assert "po terminie" in [m.value for m in at.metric]
     others = next(d.value for d in at.dataframe if "Dlaczego nie" in d.value)
     assert others["Dlaczego nie"].str.startswith("po terminie").all()
 

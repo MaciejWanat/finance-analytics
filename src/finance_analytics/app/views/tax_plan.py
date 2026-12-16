@@ -26,16 +26,17 @@ METHODS = {"Wskazane pozycje": plan.CHOSEN, "Od najstarszej (FIFO)": plan.FIFO}
 REASONS = {
     plan.LATE: "po terminie: rozliczy się już w przyszłym roku",
     plan.NO_PRICE: "brak ceny",
-    plan.TOO_COSTLY: "odkupienie kosztuje więcej niż oszczędność",
+    plan.TOO_COSTLY: "odkupienie kosztuje więcej, niż wynosi oszczędność",
     plan.TOO_BIG: "zysk większy niż przepadająca strata",
     plan.NOT_NEEDED: "niepotrzebna w tym roku",
 }
-WRONG_SIGN = {plan.LOSSES: "zysk: sprzedaż zwiększyłaby podatek", plan.GAINS: "strata: nie wykorzysta starej straty"}
+WRONG_SIGN = {plan.LOSSES: "zysk: sprzedaż zwiększyłaby podatek",
+              plan.GAINS: "strata: nie pomoże wykorzystać starej straty"}
 
-page_header("Optymalizacja podatkowa", "Co warto sprzedać przed końcem roku, żeby zapłacić mniejszy podatek w PIT-38, "
-            "i do kiedy.")
+page_header("Optymalizacja podatkowa", "Co i do kiedy warto sprzedać przed końcem roku, żeby zapłacić mniejszy podatek "
+            "w PIT-38.")
 settings = get_settings()
-require_valued_data(settings, "podatek od sprzedaży za ten rok i co go zmniejszy")
+require_valued_data(settings, "podatek od sprzedaży za ten rok i to, co go zmniejszy")
 try:
     preferences = load_preferences(settings)
 except PreferencesError:  # the sidebar reports a broken settings file
@@ -112,7 +113,7 @@ with inputs_col, st.popover("Dane do PIT-38", icon=":material/edit_note:", type=
         last_time = " · ostatni raz w tym roku" if loss_year == YEAR - plan.LOSS_YEARS else ""
         st.number_input(f"Z roku {loss_year}{last_time}", min_value=0.0, step=100.0, format="%.2f",
                         key=loss_key(loss_year), on_change=save_loss, args=(loss_year,))
-    st.number_input(f"Wynik u innych brokerów w {YEAR} (zł)", step=100.0, format="%.2f", key=OTHER,
+    st.number_input(f"Wynik u innych brokerów w {YEAR} r. (zł)", step=100.0, format="%.2f", key=OTHER,
                     on_change=save_other, help=G["tax_other"])
     st.button("Przywróć z danych", icon=":material/restart_alt:", type="tertiary", on_click=reset_inputs,
               disabled=not changed)
@@ -166,12 +167,12 @@ if deadlines:
                    delta=f"{market} · " + ("dziś" if left <= 0 else "jutro" if left == 1
                                            else f"za {plural(left, 'dzień', 'dni', 'dni')}"))
 else:
-    last_day = Kpi("Sprzedaj do", "minął" if units else "–", delta_color="off", help=G["tax_last_day"],
-                   delta=f"sprzedaż liczy się już do {YEAR + 1}" if units else "brak pozycji")
+    last_day = Kpi("Sprzedaj do", "po terminie" if units else "–", delta_color="off", help=G["tax_last_day"],
+                   delta=f"sprzedaż rozliczy się w {YEAR + 1} r." if units else "brak pozycji")
 tax_change = after.tax - now.tax
 kpi_row([
     Kpi(f"Wynik roku {YEAR}", money(year.net, signed=True), delta_color="off", help=G["tax_net"],
-        delta=f"w tym inni {money(other, signed=True)}" if other else "zwykłe rachunki"),
+        delta=f"w tym inni brokerzy {money(other, signed=True)}" if other else "zwykłe rachunki"),
     Kpi("Podatek teraz", money(now.tax), delta_color="off", help=G["tax_now"],
         delta=f"po odliczeniu {money(now.deducted)} strat" if now.deducted else "bez strat z lat ubiegłych"),
     Kpi("Podatek po sprzedaży", money(after.tax), help=G["tax_after"],
@@ -187,23 +188,23 @@ count = plural(len(sold), "pozycji", "pozycji", "pozycji") if method == plan.CHO
 total = money(sum(s.value for s in sold))
 if not sold:
     if direction == plan.LOSSES:
-        verdict = (f"Podatek za {YEAR}: {money(now.tax)}. " + (
+        verdict = (f"Podatek za {YEAR} r.: {money(now.tax)}. " + (
             "Nie wybrano nic do sprzedaży." if proposal else
             "Nie masz pozycji, której sprzedaż zmniejszyłaby go o więcej, niż kosztuje odkupienie."))
     elif direction == plan.GAINS:
-        verdict = (f"Z końcem {YEAR} przepada {money(now.lost)} straty z {expiring_year}. " + (
+        verdict = (f"Z końcem {YEAR} r. przepada {money(now.lost)} straty z {expiring_year} r. " + (
             "Nie wybrano nic do sprzedaży." if proposal else
-            "Nie masz pozycji z zyskiem, która by ją wykorzystała i pokryła koszt odkupienia."))
+            "Nie masz pozycji z zyskiem, której sprzedaż by ją wykorzystała i pokryła koszt odkupienia."))
     else:
-        verdict = f"W {YEAR} nic nie musisz sprzedawać: podatek od sprzedaży wynosi 0 zł." + (
+        verdict = f"W {YEAR} r. nic nie musisz sprzedawać: podatek od sprzedaży wynosi 0 zł." + (
             f" {money(now.carried)} straty możesz odliczyć w kolejnych latach." if now.carried >= 0.5 else "")
 elif direction == plan.GAINS and after.lost < now.lost and after.tax < 0.5:
-    verdict = (f"Sprzedaż {count} za {total} wykorzysta {money(now.lost - after.lost)} straty z {expiring_year}, która "
-               "inaczej przepadnie. Zysk będzie bez podatku.")
+    verdict = (f"Sprzedaż {count} za {total} wykorzysta {money(now.lost - after.lost)} straty z {expiring_year} r., "
+               "która inaczej by przepadła. Zysk będzie bez podatku.")
 else:
     verb = "obniży" if tax_change < 0 else "podniesie"
-    effect = (f"nie zmieni podatku za {YEAR}: {money(now.tax)}" if abs(tax_change) < 0.5 else
-              f"{verb} podatek za {YEAR} z {money(now.tax)} do {money(after.tax)}")
+    effect = (f"nie zmieni podatku za {YEAR} r. ({money(now.tax)})" if abs(tax_change) < 0.5 else
+              f"{verb} podatek za {YEAR} r. z {money(now.tax)} do {money(after.tax)}")
     verdict = (f"Sprzedaż {count} za {total} {effect}."
                + (f" {money(after.carried)} straty przejdzie na kolejne lata." if after.carried >= 0.5 else ""))
 section("Co sprzedać", verdict, help=G["tax_sell"])
@@ -235,14 +236,14 @@ if sold:
         height="content" if len(rows) <= 15 else "auto",  # "Select all" may pick hundreds: scroll then
     )
 st.caption("Jeśli po sprzedaży z zyskiem odkupisz to samo, nowy koszt zakupu będzie wyższy, więc przyszły podatek "
-           "niższy."
+           "będzie niższy."
            if direction == plan.GAINS else
-           "Jeśli po sprzedaży ze stratą odkupisz to samo, podatek głównie się odracza: nowy koszt zakupu jest niższy, "
-           "więc przyszły zysk będzie wyższy o tę samą kwotę.")
+           "Jeśli po sprzedaży ze stratą odkupisz to samo, podatek głównie odkładasz na później: nowy koszt zakupu "
+           "będzie niższy, więc przyszły zysk wzrośnie o tę samą kwotę.")
 
 taken = {s.unit.id for s in sold}
 rest = [u for u in units if u.id not in taken]
-with st.expander(f":material/list: Pozostałe, na zwykłych rachunkach ({len(rest)})"):
+with st.expander(f":material/list: Pozostałe na zwykłych rachunkach ({len(rest)})"):
     if rest:
         others = []
         for unit in rest:
@@ -270,7 +271,7 @@ bill = [
     ("Dochód do opodatkowania", now.taxable, after.taxable),
     ("Podatek 19%", now.tax, after.tax),
     ("Strata na kolejne lata", now.carried, after.carried),
-    (f"Strata z {expiring_year}, która przepada", now.lost, after.lost),
+    (f"Strata z {expiring_year} r., która przepada", now.lost, after.lost),
 ]
 table(pd.DataFrame(bill, columns=["step", "now", "after"]), numbers={"now": 2, "after": 2}, height="content",
       labels={"step": "Pozycja", "now": "Teraz (zł)", "after": "Po sprzedaży (zł)"})
@@ -282,11 +283,11 @@ with st.expander(":material/rule: Założenia i zastrzeżenia"):
         "- **Termin:** sprzedaż należy do roku, w którym się rozliczy. Daty wynikają ze stałych kalendarzy giełd, "
         "więc zostaw sobie dzień lub dwa zapasu.\n"
         "- **Wskazana pozycja zamiast FIFO:** XTB pozwala na to od 29.05.2026 w aplikacji mobilnej i zapowiada, że "
-        "PIT-8C to uwzględni. Opiera się na własnych konsultacjach podatkowych, nie na interpretacji skarbówki. "
-        "Zachowaj potwierdzenia transakcji.\n"
-        "- **Odkupienie:** w Polsce nie ma przepisu, który zakazuje odliczyć stratę po odkupieniu tych samych akcji, "
+        "PIT-8C to uwzględni. Opiera się na własnych konsultacjach podatkowych, nie na interpretacji urzędu "
+        "skarbowego. Zachowaj potwierdzenia transakcji.\n"
+        "- **Odkupienie:** w Polsce żaden przepis nie zakazuje odliczenia straty po odkupieniu tych samych akcji, "
         "ale istnieje ogólna klauzula przeciw unikaniu opodatkowania.\n"
-        "- **Kursy:** koszt i przychód po kursie NBP z dnia przed transakcją; broker może liczyć od dnia rozliczenia, "
-        "stąd drobne różnice.\n"
+        "- **Kursy:** koszt i przychód po kursie NBP z dnia przed transakcją; broker może liczyć kurs od dnia "
+        "rozliczenia, stąd drobne różnice.\n"
         "- **Poza rachunkiem:** IKE i IKZE, dywidendy, obligacje skarbowe, kryptowaluty i danina solidarnościowa."
     )

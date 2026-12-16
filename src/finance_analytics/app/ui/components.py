@@ -374,7 +374,7 @@ def _open_detail(kpi: Kpi, today: pd.Series | None = None) -> None:
             st.caption(kpi.series_note)
         hourly = today is not None and is_hourly(today.index)
         st.caption("Przybliżaj kółkiem myszy albo zaznaczając obszar; dwuklik przywraca cały widok."
-                   + (" Wybrany okres jest co godzinę, bez weekendów." if hourly
+                   + (" Wybrany okres ma punkty co godzinę, bez weekendów." if hourly
                       else " „1D” pokazuje dzisiejszy dzień co 5 minut." if today is not None else ""))
         show_detail(detail_chart(kpi.series, name=kpi.label, mode=current_mode(), kind=kpi.trend_kind,
                                  start=kpi.series_start, today=today), key=f"kpi_detail_{kpi.label}",

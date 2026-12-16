@@ -27,7 +27,7 @@ LEDGER_LABELS = {
 }
 ACCOUNT_KIND = {"IKE": "IKE", "IKZE": "IKZE", None: "zwykły"}
 
-page_header("Importy", "Eksporty z XTB, pliki CSV z ręcznymi danymi i to, co z nich trafiło do lokalnej bazy.")
+page_header("Importy", "Eksporty z XTB, pliki CSV z danymi wpisanymi ręcznie i to, co z nich trafiło do lokalnej bazy.")
 settings = get_settings()
 
 require_database(settings)
@@ -227,7 +227,7 @@ with open_tab:
         datetimes=["open_time"],
         labels=position_labels,
         helps={"symbol": G["ticker"], "purchase_value": G["cost"]},
-        missing_labels={"purchase_value": "unknown"},
+        missing_labels={"purchase_value": "nieznany"},
         search="open_positions",
     )
 with closed_tab:

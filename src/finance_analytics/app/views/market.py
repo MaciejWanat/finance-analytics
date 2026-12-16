@@ -10,6 +10,7 @@ import streamlit as st
 from ui.charts import current_mode, line_chart, show
 from ui.components import empty_state, page_header, section, table
 from ui.data import require_database
+from ui.fmt import plural
 from ui.glossary import G
 
 from finance_analytics import reports
@@ -87,12 +88,15 @@ with st.container(border=True):
     report = st.session_state.pop("market_report", None)
     if report is not None:
         prices, fx = sum(report.prices.fetched.values()), sum(report.fx.fetched.values())
-        cpi_note = f" oraz {report.cpi.fetched} miesięcy inflacji (GUS)" if report.cpi.fetched else ""
+        cpi_note = (f" oraz inflację za {plural(report.cpi.fetched, 'miesiąc', 'miesiące', 'miesięcy')} (GUS)"
+                    if report.cpi.fetched else "")
         if report.gold.fetched:
-            cpi_note = f", {report.gold.fetched} cen złota (NBP)" + cpi_note
+            cpi_note = f", {plural(report.gold.fetched, 'cenę', 'ceny', 'cen')} złota (NBP)" + cpi_note
         st.success(
-            f"Zapisano {prices} notowań dla {len(report.prices.fetched)} instrumentów "
-            f"i {fx} kursów dla {len(report.fx.fetched)} walut{cpi_note}.",
+            f"Zapisano {plural(prices, 'notowanie', 'notowania', 'notowań')} dla "
+            f"{plural(len(report.prices.fetched), 'instrumentu', 'instrumentów', 'instrumentów')} i "
+            f"{plural(fx, 'kurs', 'kursy', 'kursów')} dla "
+            f"{plural(len(report.fx.fetched), 'waluty', 'walut', 'walut')}{cpi_note}.",
             icon=":material/check_circle:",
         )
         for key, message in report.errors.items():
@@ -131,7 +135,7 @@ cpi = reports.cpi_monthly(settings.db_path)
 section("Inflacja GUS (CPI)", "Miesięczny wskaźnik cen towarów i usług konsumpcyjnych dla Polski, od 1982 roku.",
         help=G["cpi"])
 if cpi.empty:
-    st.caption("Brak danych o inflacji. Użyj przycisku „Pobierz brakujące dane” w trybie online.")
+    st.caption("Brak danych o inflacji. Użyj przycisku „Pobierz brakujące dane”.")
 else:
     levels = inflation.price_level_index(cpi.set_index("month")["mom"])
     missing_months = inflation.estimated_months(levels, pd.Timestamp.today())
@@ -143,7 +147,7 @@ else:
         }]),
         numbers={"months": 0, "estimated": 0},
         percents=["last_yoy"],
-        labels={"first": "Od", "last": "Ostatni opublikowany miesiąc", "months": "Miesięcy",
+        labels={"first": "Od", "last": "Ostatni opublikowany miesiąc", "months": "Liczba miesięcy",
                 "last_yoy": "Inflacja r/r w tym miesiącu", "estimated": "Miesiące szacowane"},
         helps={"last_yoy": G["inflation"], "estimated": G["cpi_estimated"]},
     )

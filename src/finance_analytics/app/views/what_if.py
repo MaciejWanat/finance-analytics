@@ -42,8 +42,8 @@ MONTHS = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec"
           "październik", "listopad", "grudzień"]
 DAYS_PER_MONTH = 365.25 / 12
 
-page_header("Co by było, gdyby…", "Ile dałyby te same pieniądze gdzie indziej, co zmieniły Twoje decyzje, ile "
-            "kosztowały podatki i opłaty, i kilka ciekawostek o Twoich inwestycjach.")
+page_header("Co by było, gdyby…", "Ile dałyby te same pieniądze gdzie indziej, co zmieniły Twoje decyzje i ile "
+            "kosztowały podatki i opłaty. Do tego kilka ciekawostek o Twoich inwestycjach.")
 settings = get_settings()
 require_valued_data(settings, "odpowiedzi na pytania o Twoje inwestycje")
 try:
@@ -146,8 +146,8 @@ def answers(key: tuple, start: pd.Timestamp, from_first: bool, _vi) -> dict:
 
 # ------------------------------------------------------------------------------- A: the same money elsewhere
 section("Gdybym zrobił inaczej",
-        f"Te same wpłaty i wypłaty od {fmt_date(start)} do {fmt_date(end)} w innych inwestycjach, {UNIT}, z kursem "
-        "walut.", help=G["whatif_shadow"] + " " + G["whatif_lines"])
+        f"Te same wpłaty i wypłaty od {fmt_date(start)} do {fmt_date(end)} w innych inwestycjach, {UNIT}, razem ze "
+        "zmianami kursów walut.", help=G["whatif_shadow"] + " " + G["whatif_lines"])
 bond_inputs = load_bond_inputs(settings.db_path)
 bond_kinds = [k for k in bond_math.TYPES if scenarios.first_sale(k, bond_inputs.params()) is not None]
 unit_col, bond_col = st.columns([3, 1], vertical_alignment="bottom")
@@ -191,10 +191,10 @@ for key in scenarios.LINES:
         gaps.append(f"{label} od {fmt_date(shadow.start)}")
     elif shadow.note:
         note.append(shadow.note.split(",")[0])  # "od 07.01.2019"; the caption says why
-        notes.append(f"{label} {shadow.note}: wcześniej linia idzie razem z Twoim portfelem.")
+        notes.append(f"{label}: {shadow.note}; wcześniej linia pokrywa się z Twoim portfelem.")
     if shadow.max_debt > 0.5:
-        note.append(f"najwięcej brakowało {fmt_money(shadow.max_debt, decimals=0)}")
-        notes.append(f"{label} schodzi poniżej zera: na Twoje wypłaty brakowałoby najwięcej "
+        note.append(f"zabrakłoby nawet {fmt_money(shadow.max_debt, decimals=0)}")
+        notes.append(f"{label} schodzi poniżej zera: w najgorszym momencie na Twoje wypłaty zabrakłoby "
                      f"{fmt_money(shadow.max_debt, decimals=0)} (dług bez odsetek, spłacany z kolejnych wpłat).")
     rows.append({"name": label, "value": end_value, "tax": round(shadow.tax, 2),
                  "result": round(end_value - paid_in, 2),
@@ -208,11 +208,12 @@ show(line_chart(frame, mode=mode, colors={c: colors[c] for c in frame.columns}, 
 captions = [*notes]
 if gaps:
     captions.append(f"{', '.join(gaps)}: w danych nie ma starszych notowań, choć ta seria jest starsza, więc do tego "
-                    "dnia linia idzie razem z Twoim portfelem. Pobierz je na stronie Dane rynkowe.")
+                    "dnia linia pokrywa się z Twoim portfelem. Pobierz je na stronie Dane rynkowe.")
 if missing:
     captions.append(f"{', '.join(missing)}: brak notowań w danych. Pobierz je na stronie Dane rynkowe.")
 if after_tax:
-    captions.append("Wykres pokazuje wartości przed podatkiem od zysków; tabela niżej po sprzedaży wszystkiego dziś.")
+    captions.append("Wykres pokazuje wartości przed podatkiem od zysków, a tabela niżej po podatku od sprzedaży "
+                    "wszystkiego dziś.")
 for text in captions:
     st.caption(text)
 
@@ -223,7 +224,7 @@ table(
     percents=["xirr"],
     signed=["result", "gap", "fx", "xirr"],
     labels={"name": "Linia", "value": "Na koniec (zł)", "tax": "Podatek (zł)", "result": "Wynik (zł)",
-            "gap": "Różnica do portfela (zł)",
+            "gap": "Różnica wobec portfela (zł)",
             "xirr": "Rocznie (XIRR)", "fx": "W tym kurs walut (zł)", "note": "Uwagi"},
     helps={"value": G["whatif_end_value"], "tax": G["whatif_tax"], "result": G["whatif_result"],
            "gap": G["whatif_gap"],
@@ -260,16 +261,16 @@ else:
               numbers={"quantity": 4, "proceeds": 0, "grown": 0, "value_today": 0, "dividends": 0, "effect": 0},
               signed=["effect"],
               labels={"date": "Sprzedaż", "account": "Rachunek", "symbol": "Symbol", "name": "Nazwa",
-                      "quantity": "Ilość", "proceeds": "Dostałeś (zł)", "grown": "Urosłoby z portfelem (zł)",
+                      "quantity": "Ilość", "proceeds": "Dostałeś (zł)", "grown": "Dziś przy zwrocie portfela (zł)",
                       "value_today": "Akcje dziś (zł)", "dividends": "Dywidendy (zł)", "effect": "Sprzedaż dała (zł)"})
 
     unsold_card = Answer(
         "Gdybym niczego nie sprzedawał?", signed(effect),
-        (f"{plural(len(sales), 'sprzedaż dała', 'sprzedaże dały', 'sprzedaży dało')} tyle względem trzymania "
-         "sprzedanych akcji do dziś, z dywidendami." if effect >= 0 else
-         f"Tyle kosztowały Cię {plural(len(sales), 'sprzedaż', 'sprzedaże', 'sprzedaży')} względem trzymania "
-         "sprzedanych akcji do dziś, z dywidendami."),
-        G["whatif_unsold"], tone=tone(effect), details=sales_table, details_label="Sprzedaże: co byłoby dziś warte")
+        f"Tyle {'zyskałeś' if effect >= 0 else 'straciłeś'} na "
+        f"{plural(len(sales), 'sprzedaży', 'sprzedażach', 'sprzedażach')} w porównaniu z trzymaniem tych akcji do "
+        "dziś, razem z dywidendami.",
+        G["whatif_unsold"], tone=tone(effect), details=sales_table,
+        details_label="Sprzedaże: ile te akcje byłyby dziś warte")
 
 buys = data["buys"].copy()
 if buys.empty:
@@ -302,26 +303,26 @@ else:
 
 timing = data["timing"]
 if timing is None:
-    timing_card = Answer("Czy wyczucie czasu wpłat Ci pomogło?", "–",
-                         "W tym okresie nie było wpłat albo jest krótszy niż miesiąc.", G["whatif_timing"])
+    timing_card = Answer("Czy dobrze wybierałeś terminy wpłat?", "–",
+                         "W tym okresie nie było wpłat albo okres jest krótszy niż miesiąc.", G["whatif_timing"])
 else:
     helped = -timing.difference
     timing_card = Answer(
-        "Czy wyczucie czasu wpłat Ci pomogło?", ("Tak, " if helped >= 0 else "Nie, ") + signed(helped),
-        f"Wpłacając te same {fmt_money(timing.deposited, decimals=0)} w "
+        "Czy dobrze wybierałeś terminy wpłat?", ("Tak, " if helped >= 0 else "Nie, ") + signed(helped),
+        f"Gdybyś wpłacił te same {fmt_money(timing.deposited, decimals=0)} w "
         f"{plural(timing.installments, 'racie', 'równych ratach', 'równych ratach')} na początku miesiąca, miałbyś "
         f"dziś {fmt_money(timing.even, decimals=0)} zamiast {fmt_money(timing.real, decimals=0)}.",
         G["whatif_timing"], tone=tone(helped))
 answer_cards([unsold_card, buys_card, timing_card])
 
 # ------------------------------------------------------------------------------------ C: costs and taxes
-section("Koszty i podatki", "Co zabrały podatki i opłaty, i ile zostawiły Ci w kieszeni IKE oraz IKZE.")
+section("Koszty i podatki", "Ile zabrały podatki i opłaty, a ile zostało Ci w kieszeni dzięki IKE i IKZE.")
 costs = data["costs"].copy()
 if factor is not None and not costs.empty:
     costs["amount"] = [on_day(a, d) for a, d in zip(costs["amount"], costs["date"], strict=True)]
 if costs.empty:
     costs_card = Answer("Ile oddałem w podatkach i opłatach?", "0 zł",
-                        "W tym okresie nie pobrano podatków ani opłat, a sprzedaże nie dały zysku do PIT-38.",
+                        "W tym okresie nie pobrano podatków ani opłat, a ze sprzedaży nie było zysku do PIT-38.",
                         G["whatif_costs"])
 else:
     by_kind = costs.assign(year=costs["date"].dt.year).groupby(["kind", "year"], as_index=False)["amount"].sum()
@@ -350,11 +351,11 @@ if not any(tax_rules.wrapped(wrappers.get(a)) for a in set(vi.daily["account_id"
 else:
     saved = insights.wrapper_savings(data["gains"], data["paid"], start, end, after_tax=after_tax,
                                      ikze_value=data["ikze_value"])
-    parts = [f"zyski ze sprzedaży {fmt_money(saved.realised, decimals=0)}",
-             f"dywidendy {fmt_money(saved.dividends, decimals=0)}"]
+    parts = [f"{fmt_money(saved.realised, decimals=0)} od zysków ze sprzedaży",
+             f"{fmt_money(saved.dividends, decimals=0)} od dywidend"]
     if after_tax:
-        parts += [f"zyski, które wciąż masz {fmt_money(saved.unrealised, decimals=0)}",
-                  f"minus 10% IKZE {fmt_money(saved.ikze_tax, decimals=0)}"]
+        parts += [f"{fmt_money(saved.unrealised, decimals=0)} od zysków, które wciąż masz",
+                  f"minus {fmt_money(saved.ikze_tax, decimals=0)} podatku od wypłaty z IKZE (10%)"]
     wrapper_card = Answer("Ile zaoszczędziłem dzięki IKE/IKZE?", signed(saved.total),
                           "Podatek, którego nie zapłaciłeś: " + ", ".join(parts) + ".", G["whatif_wrappers"],
                           tone=tone(saved.total))
@@ -365,13 +366,13 @@ section("Ciekawostki", f"Twoje inwestycje w liczbach, {UNIT}.")
 days = max((end - start).days, 1)
 average_card = Answer(
     "Ile średnio zarabiam?", f"{signed(result_now / days)} dziennie",
-    f"Wynik {signed(result_now)} w {plural(days, 'dniu', 'dniach', 'dniach')} okresu.", G["whatif_average"],
+    f"Wynik {signed(result_now)} w ciągu {plural(days, 'dnia', 'dni', 'dni')}.", G["whatif_average"],
     tone=tone(result_now), sub=f"{signed(result_now / days * DAYS_PER_MONTH)} miesięcznie")
 
 twr = period_return(twr_index(values_shown, scaled(flows)), start, end)
 first_card = Answer(
-    "Ile jest dziś warte moje pierwsze 1 000 zł?", fmt_money(1000 * (1 + twr), decimals=0),
-    f"Tyle miałbyś z 1 000 zł wpłaconych {fmt_date(start)} i niczego nie wypłacając ({fmt_pct(twr)} TWR"
+    "Ile jest dziś wart mój pierwszy tysiąc złotych?", fmt_money(1000 * (1 + twr), decimals=0),
+    f"Tyle miałbyś, gdybyś {fmt_date(start)} wpłacił 1 000 zł i niczego nie wypłacał ({fmt_pct(twr)} TWR"
     + (" realnie)." if real_view else ")."), G["whatif_first_1000"], tone=tone(1000 * twr))
 
 days_table = insights.daily_results(values_shown, scaled(flows))
@@ -463,7 +464,7 @@ def goal_inputs() -> None:
                             on_change=save_goal, args=("goal_target",))
     monthly_col.number_input("Wpłata co miesiąc (zł)", step=100.0, format="%.0f", key="whatif_goal_monthly",
                              on_change=save_goal, args=("goal_monthly",))
-    rate_col.number_input("Zwrot rocznie (%)", min_value=-50.0, max_value=100.0, step=0.5, format="%.1f",
+    rate_col.number_input("Zwrot roczny (%)", min_value=-50.0, max_value=100.0, step=0.5, format="%.1f",
                           key="whatif_goal_rate", on_change=save_goal, args=("goal_rate",))
     st.button("Przywróć wartości z danych", on_click=reset_goal, type="tertiary", icon=":material/restart_alt:",
               disabled=all(getattr(preferences, f) is None for f in GOAL_WIDGETS))
@@ -472,10 +473,10 @@ def goal_inputs() -> None:
 plan = insights.projection(value_now, goal["goal_target"], goal["goal_monthly"], goal["goal_rate"],
                            pd.Timestamp(date.today()))
 target_text = fmt_money(goal["goal_target"], decimals=0)
-assumptions = (f"Przy {fmt_money(goal['goal_monthly'], decimals=0)} wpłaty co miesiąc i "
-               f"{fmt_pct(goal['goal_rate'], signed=False)} rocznie" + (" realnie" if real_view else "") + ".")
+assumptions = (f"Przy wpłacie {fmt_money(goal['goal_monthly'], decimals=0)} co miesiąc i "
+               f"{'realnym ' if real_view else ''}zwrocie {fmt_pct(goal['goal_rate'], signed=False)} rocznie.")
 if plan.reached:
-    goal_answer, goal_sub = "już jesteś", f"masz {fmt_money(value_now, decimals=0)}"
+    goal_answer, goal_sub = "cel osiągnięty", f"masz {fmt_money(value_now, decimals=0)}"
 elif plan.month is None:
     goal_answer, goal_sub = "nie w tym stuleciu", None
 else:
@@ -484,7 +485,7 @@ else:
     goal_sub = "za " + " i ".join(p for p in (plural(years, "rok", "lata", "lat") if years else "",
                                                plural(months_left, "miesiąc", "miesiące", "miesięcy")
                                                if months_left else "") if p)
-goal_card = Answer(f"Kiedy dojdę do {target_text}?", goal_answer, assumptions + " To rachunek, nie prognoza.",
+goal_card = Answer(f"Kiedy dojdę do {target_text}?", goal_answer, assumptions + " To wyliczenie, nie prognoza.",
                    G["whatif_goal"], sub=goal_sub, details=goal_inputs,
                    details_label="Kiedy dojdę do celu: zmień cel i założenia")
 answer_cards([average_card, first_card, extremes_card, inflation_card, goal_card])

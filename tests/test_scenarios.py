@@ -53,7 +53,7 @@ def test_a_line_whose_prices_start_later_starts_with_the_value_on_its_first_day(
     values.loc[DAYS[2], "A"] = 1500.0  # the investments' value when the series starts
     shadow = S.priced_shadow(price, values, flows(("2025-01-02", "A", 500.0), ("2025-01-06", "A", 100.0)), {},
                              DAYS[0])
-    assert shadow.start == DAYS[2] and shadow.note == "od 03.01.2025, pierwszego notowania"
+    assert shadow.start == DAYS[2] and shadow.note == "od 03.01.2025, czyli od pierwszego notowania"
     assert shadow.value.iloc[0] == 1500 and shadow.value.iloc[-1] == pytest.approx(3100)  # 150 u x 20 + 100
     assert not shadow.history_missing
 
@@ -67,7 +67,7 @@ def test_a_series_older_than_its_local_prices_lacks_history_rather_than_starts_l
     gap = S.priced_shadow(price, values, money, {}, days[0], listed=date(2009, 9, 25))
     assert gap.history_missing and gap.note == "od 13.01.2025, brak starszych notowań w danych"
     later = S.priced_shadow(price, values, money, {}, days[0], listed=date(2025, 1, 13))
-    assert not later.history_missing and later.note == "od 13.01.2025, pierwszego notowania"
+    assert not later.history_missing and later.note == "od 13.01.2025, czyli od pierwszego notowania"
     week = pd.Series([np.nan] * 7 + [20.0] * 23, index=days)
     assert not S.priced_shadow(week, values, money, {}, days[0], listed=date(2009, 9, 25)).history_missing
 

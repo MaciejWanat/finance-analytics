@@ -207,7 +207,8 @@ if cpi.empty:
         "Brak danych o inflacji",
         "Do zwrotu realnego potrzebny jest indeks CPI z GUS. "
         + ("Pobierz go razem z cenami na stronie Dane rynkowe." if online else
-           "Aplikacja jest w trybie offline, więc go nie pobiera. Włącz tryb online w Ustawieniach."),
+           "W trybie offline aplikacja sama go nie pobiera. Pobierz go na stronie Dane rynkowe albo włącz tryb online "
+           "w Ustawieniach."),
         icon=":material/trending_up:",
     )
     if online:
@@ -215,10 +216,11 @@ if cpi.empty:
     else:
         st.page_link("views/settings.py", label="Przejdź do ustawień", icon=":material/arrow_forward:")
 elif intra is not None or period == ONE_DAY:
-    st.caption("Przez jeden dzień ceny w sklepach praktycznie stoją, więc zwrot realny pokazujemy od okresu 1M.")
+    st.caption("W ciągu jednego dnia ceny w sklepach praktycznie się nie zmieniają, więc zwrot realny pokazujemy tylko "
+               "dla dłuższych okresów.")
 else:
     if period_inflation is None:
-        st.caption(f"CPI zaczyna się od {fmt_date(levels.index[0])}, więc dla tego okresu nie ma inflacji.")
+        st.caption(f"Dane CPI zaczynają się {fmt_date(levels.index[0])}, więc brakuje inflacji za ten okres.")
     else:
         real = inflation.real_return(portfolio.twr, period_inflation)
         real_annual = inflation.real_annual(real, days)
@@ -312,7 +314,7 @@ else:
                "price_change": G["price_change"], "fx_change": G["fx_change"]},
     )
 
-section("Spadki od szczytu", "Jak daleko cały portfel był pod swoim poprzednim maksimum (indeks TWR)"
+section("Spadki od szczytu", "O ile cały portfel był poniżej swojego poprzedniego maksimum (indeks TWR)"
         + (", co 5 minut." if intra is not None else ", co godzinę." if hours is not None else "."),
         help=G["drawdown"])
 show(drawdown_chart(dd.series, mode=mode), key="drawdown")

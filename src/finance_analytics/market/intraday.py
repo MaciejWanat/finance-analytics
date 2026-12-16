@@ -5,7 +5,7 @@ Three sources fill `intraday_quotes`:
   pre-market and post-market included, over the last
   5 days (so Monday morning still has Friday's last price). Online, the live feed (`market.feed`) fetches them
   when it starts and every 15 minutes while some market trades; offline only on an explicit request (the
-  "Pobierz notowania z dziś" button, D-031);
+  "Pobierz dzisiejsze notowania" button, D-031);
 - hourly bars of the same symbols over the last 40 days (D-097), for 1T and 1M: online when the feed starts and
   every 6 hours, offline on request. Each is saved at the moment its hour ends and never replaces a finer row;
 - every live quote (`live.store_quotes`), at most one row per ticker and minute, so the chart reaches "now".

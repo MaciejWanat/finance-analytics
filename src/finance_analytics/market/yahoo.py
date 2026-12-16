@@ -56,7 +56,7 @@ def no_history_message(ticker: str, start: date, end: date) -> str:
     """Starts with NO_QUOTES_PREFIX, so the ticker is not asked again for NO_QUOTES_RETRY_DAYS."""
     return (f"{NO_QUOTES_PREFIX} {ticker} w okresie {start:%d.%m.%Y}–{end:%d.%m.%Y} — Yahoo nie ma historii "
             "tego instrumentu (np. spółka zeszła z giełdy, a symbol dostała inna). W te dni pozycja jest wyceniana "
-            "z cen Twoich transakcji (zakup, sprzedaż i wartości pośrednie). Jeśli Yahoo zna go pod innym "
+            "na podstawie cen Twoich transakcji (zakup, sprzedaż i wartości pośrednie). Jeśli Yahoo zna go pod innym "
             "symbolem, wpisz go w config/yahoo_tickers.yaml.")
 
 

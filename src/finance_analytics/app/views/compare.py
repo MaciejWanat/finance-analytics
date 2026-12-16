@@ -151,7 +151,7 @@ if INDEX in chosen and INDEX not in lines:
     st.caption("Brak notowań S&P 500 w tym okresie; pobierzesz je na stronie Dane rynkowe.")
 
 # ------------------------------------------------------------------------------------------------ the table
-section("W okresie", "Każda linia liczona z własnymi zakupami i sprzedażami, w PLN.")
+section("Wyniki w okresie", "Każda linia liczona z własnymi zakupami i sprzedażami, w PLN.")
 rows = pd.DataFrame([
     {"name": labels[key], "twr": lines[key].total_twr, "result": lines[key].result,
      "max_dd": lines[key].max_drawdown, "value": lines[key].end_value}

@@ -152,7 +152,7 @@ class Timing:
 
 
 def timing(values: pd.Series, flows: pd.Series, start: pd.Timestamp, end: pd.Timestamp) -> Timing | None:
-    """"Czy wyczucie czasu wpłat Ci pomogło?" (D-101): the period's deposits spread into equal amounts on the 1st of
+    """"Czy dobrze wybierałeś terminy wpłat?" (D-101): the period's deposits spread into equal amounts on the 1st of
     each of its months, at the investments' own daily returns (TWR); withdrawals stay on their days; below zero the
     money owed earns nothing (D-099). None without deposits or without a 1st of a month in the period."""
     flows = flows.groupby(level=0).sum()

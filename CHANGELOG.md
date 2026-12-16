@@ -19,6 +19,8 @@ All notable changes to this project are listed here. The format follows
 
 - The PIT-38 estimate counts a sale in the year it settles, not the year it was made: one in the last days of December
   belongs to the next year (D-110).
+- **Clearer Polish across the app:** page descriptions, tooltips, tile captions and messages were reviewed and the
+  awkward, ungrammatical or outdated ones rewritten. Counts now use the right form ("1 dzień temu", "2 wiersze").
 
 ## [0.14.1] - 2026-12-15
 

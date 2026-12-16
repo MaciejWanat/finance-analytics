@@ -146,7 +146,7 @@ kpi_row(
             " od wartości nominalnej", delta_color="off", help=G["bond_accrued"],
             trend=weekly(by_day["value"] - 100 * by_day["qty"])),
         Kpi("Do wypłaty dziś", fmt_money_compact(payout), delta=fmt_money(payout - gross, decimals=0, signed=True)
-            + " podatek i opłaty", delta_color="off", help=G["bond_payout"], trend=trend),
+            + " podatku i opłat", delta_color="off", help=G["bond_payout"], trend=trend),
         Kpi("Średnie oprocentowanie", fmt_pct(avg_rate, 2, signed=False), delta="w bieżących okresach",
             delta_color="off", help=G["bond_avg_rate"], trend=trend),
     ]
@@ -160,7 +160,8 @@ section("Wartość obligacji", "Wartość brutto wszystkich obligacji w PLN, dzi
 show(area_total(total, name="Obligacje", mode=mode, height=300), key="bonds_value")
 
 # ------------------------------------------------------------------------------------ per purchase
-section("Twoje obligacje", "Jeden wiersz na zakup. Wartości na dziś, po zamknięciu poprzedniego dnia.",
+section("Twoje obligacje", "Jeden wiersz to jeden zakup. Wartości na dziś, z odsetkami naliczonymi do końca "
+        "poprzedniego dnia.",
         help=G["bond_types"])
 
 # Do the bonds beat inflation? Value plus coupons against the purchase, all in today's złoty (D-041).
@@ -191,11 +192,11 @@ if known:
     total_real = sum(r * weights[k] for k, r in known.items()) / sum(weights[k] for k in known)
     st.markdown(
         f"Średnio od zakupu, po inflacji: **{fmt_pct(total_real)}** "
-        + ("(obligacje pobijają inflację)." if total_real >= 0 else "(obligacje przegrywają z inflacją)."),
+        + ("(obligacje wygrywają z inflacją)." if total_real >= 0 else "(obligacje przegrywają z inflacją)."),
         help=G["bond_real"],
     )
 elif cpi.empty:
-    st.caption("Wynik po inflacji pojawi się po pobraniu CPI z GUS (strona Dane rynkowe, w trybie online).")
+    st.caption("Wynik po inflacji pojawi się po pobraniu CPI z GUS na stronie Dane rynkowe.")
 rows = pd.DataFrame([
     {
         "series": s.series, "type": s.type, "account": lot.account, "quantity": s.quantity,
@@ -278,7 +279,7 @@ with st.expander(f":material/list: Zapisane zakupy ({len(lots)})"):
         st.session_state["bond_delete"] = chosen
     pending = st.session_state.get("bond_delete")
     if pending is not None and pending in labels:
-        st.warning(f"Usunąć {labels[pending]} z pliku bonds.csv? Tego nie da się cofnąć z poziomu aplikacji.",
+        st.warning(f"Usunąć {labels[pending]} z pliku bonds.csv? Tego nie da się cofnąć w aplikacji.",
                    icon=":material/warning:")
         yes, no, _ = st.columns([1, 1, 4])
         if yes.button("Tak, usuń", type="primary"):

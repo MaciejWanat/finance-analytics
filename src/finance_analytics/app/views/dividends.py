@@ -17,9 +17,9 @@ from finance_analytics.portfolio.valuation import data_version
 
 MAX_COMPANIES = 8
 
-page_header("Dywidendy", "Ile wypłaciły Ci spółki: brutto, podatek u źródła i na rękę, w złotych.")
+page_header("Dywidendy", "Ile wypłaciły Ci spółki: kwota brutto, podatek u źródła i kwota na rękę, w złotych.")
 settings = get_settings()
-require_valued_data(settings, "wypłacone dywidendy, podatek i ich historię")
+require_valued_data(settings, "wypłacone dywidendy, podatek od nich i historię wypłat")
 
 
 @st.cache_data(show_spinner=False)
@@ -35,8 +35,8 @@ paid = dividend_payments(str(settings.db_path), data_version(settings.db_path))
 if paid.empty:
     empty_state(
         "Nie ma jeszcze dywidend",
-        "W zaimportowanych operacjach nie ma wypłat dywidend. Pojawią się tu po imporcie eksportu, "
-        "który je obejmuje.",
+        "W zaimportowanych operacjach nie ma wypłat dywidend. Pojawią się tu, gdy zaimportujesz "
+        "eksport, który je obejmuje.",
         icon=":material/payments:",
     )
     st.stop()
@@ -49,7 +49,7 @@ start = period_start(period, min(paid["date"].min(), v.total.index[0]), end, day
 window = paid[(paid["date"] > start) & (paid["date"] <= end)] if period != "Maks." else paid
 
 if paid["rate"].isna().any():
-    st.warning("Brakuje kursów NBP dla części wypłat; przelicz je po pobraniu danych rynkowych.",
+    st.warning("Brakuje kursów NBP dla części wypłat; przeliczą się po pobraniu danych rynkowych.",
                icon=":material/warning:")
 
 # ------------------------------------------------------------------------------------------- KPIs
@@ -69,7 +69,7 @@ kpi_row(
             delta=plural(len(window), "wypłata", "wypłaty", "wypłat"), help=G["dividend_net"],
             trend=running("net_pln")),
         Kpi("Podatek u źródła", fmt_money(window["wht_pln"].sum(), decimals=0), delta_color="off",
-            delta=f"{fmt_pct(window['wht_pln'].sum() / window['gross_pln'].sum(), 1, signed=False)} brutto"
+            delta=f"{fmt_pct(window['wht_pln'].sum() / window['gross_pln'].sum(), 1, signed=False)} kwoty brutto"
             if window["gross_pln"].sum() else None,
             help=G["wht"], trend=running("wht_pln")),
         Kpi("Do dopłaty w PIT-38 (szac.)", fmt_money(window["tax_due_pln"].sum(), decimals=0), delta_color="off",
@@ -83,7 +83,7 @@ kpi_row(
 mode = current_mode()
 
 # --------------------------------------------------------------------------------- over time
-section("Dywidendy w czasie", "Netto w PLN, suma w każdym miesiącu, według spółki.", help=G["dividend_net"])
+section("Dywidendy w czasie", "Suma netto w PLN w każdym miesiącu, w podziale na spółki.", help=G["dividend_net"])
 if window.empty:  # a short period (1D, 1M) often has no payment
     st.caption("W wybranym okresie nie było wypłat dywidend.")
 else:

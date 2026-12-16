@@ -234,7 +234,7 @@ def _adjust_for_splits(lots: pd.DataFrame, inputs: Inputs, warnings: list[str]) 
         series = inputs.prices[inputs.prices["ticker"] == lot["ticker"]].set_index("date")["close"].sort_index()
         before = series[series.index <= lot["open_date"]]
         if before.empty:
-            warnings.append(f"{lot['symbol']}: split po otwarciu pozycji, ale brak ceny, żeby go sprawdzić")
+            warnings.append(f"{lot['symbol']}: split po otwarciu pozycji, ale brakuje ceny, żeby go sprawdzić")
             continue
         observed = lot["open_price"] / before.iloc[-1]
         if abs(observed / ratio - 1) <= SPLIT_TOLERANCE:
@@ -436,15 +436,15 @@ def value_portfolio(
         held.loc[by_trade, "price"] = [p for (p, _), ok in zip(from_trades, usable, strict=True) if ok]
         held.loc[by_trade, "currency"] = [c for (_, c), ok in zip(from_trades, usable, strict=True) if ok]
         for symbol in sorted(held.loc[by_trade, "symbol"].unique()):
-            warnings.append(f"{symbol}: brak ceny rynkowej w części dni; w te dni wyceniony z cen Twoich transakcji "
-                            "(zakup, sprzedaż i wartości pośrednie)")
+            warnings.append(f"{symbol}: brak ceny rynkowej w części dni; wycena w te dni na podstawie cen Twoich "
+                            "transakcji (zakup, sprzedaż i wartości pośrednie)")
         at_cost = idx[[not ok for ok in usable]]
         if len(at_cost):
             unit_cost = lots.groupby(["account_id", "instrument_id"]).apply(
                 lambda g: g["purchase_value"].sum() / g["volume_adj"].sum(), include_groups=False
             )
             for symbol in sorted(held.loc[at_cost, "symbol"].unique()):
-                warnings.append(f"{symbol}: brak ceny rynkowej w części dni; w te dni wyceniony po koszcie zakupu")
+                warnings.append(f"{symbol}: brak ceny rynkowej w części dni; wycena w te dni po koszcie zakupu")
             keys = list(zip(held.loc[at_cost, "account_id"], held.loc[at_cost, "instrument_id"], strict=True))
             held.loc[at_cost, "price"] = [unit_cost.get(k, np.nan) for k in keys]
             held.loc[at_cost, "currency"] = held.loc[at_cost, "account_id"].map(accounts["currency"])

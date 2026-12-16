@@ -313,7 +313,7 @@ def test_symbol_without_history_for_the_period_is_reported_in_polish_and_not_ask
     needed = {"OLD": date(2022, 8, 16)}
     report = yahoo.update_prices(conn, needed, TODAY, client=client, until={"OLD": sold})
     assert report.errors["OLD"].startswith("Brak notowań w Yahoo dla OLD w okresie 09.08.2022–10.11.2022 — ")
-    assert "z cen Twoich transakcji" in report.errors["OLD"]
+    assert "na podstawie cen Twoich transakcji" in report.errors["OLD"]
     again = yahoo.update_prices(conn, needed, TODAY, client=client, until={"OLD": sold})
     assert len(client.calls) == 1 and again.errors["OLD"] == report.errors["OLD"]
 
