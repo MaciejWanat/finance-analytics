@@ -1,8 +1,8 @@
 """Intraday quotes for the "1D", "1T" and "1M" ranges (D-070, D-097).
 
 Three sources fill `intraday_quotes`:
-- 5-minute bars from Yahoo for the held tickers, FX pairs and the S&P 500 (`live.live_symbols`, D-091),
-  pre-market and post-market included, over the last
+- 5-minute bars from Yahoo for the held tickers, FX pairs, the S&P 500 and the US twins of European ETFs
+  (`live.live_symbols`, D-091, D-113), pre-market and post-market included, over the last
   5 days (so Monday morning still has Friday's last price). Online, the live feed (`market.feed`) fetches them
   when it starts and every 15 minutes while some market trades; offline only on an explicit request (the
   "Pobierz dzisiejsze notowania" button, D-031);
@@ -17,9 +17,9 @@ read.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -39,6 +39,7 @@ HOURLY_DAYS = 40
 COARSE_MINUTES = ("00", "30")  # what stays of the fine rows past KEEP_FINE, and all that 1T and 1M read
 
 Bar = tuple[datetime, float]  # (moment in UTC, price in the main currency unit)
+Lookup = Callable[[str, datetime], Bar | None]  # (ticker, moment) -> its last quote at or before the moment
 
 
 class BarClient(Protocol):
@@ -183,6 +184,27 @@ def read_intraday(db_path, start: datetime, end: datetime, *, coarse_before: dat
         return pd.DataFrame()
     frame["ts"] = pd.to_datetime(frame["ts"], utc=True)
     return frame.pivot_table(index="ts", columns="ticker", values="price", aggfunc="last").sort_index()
+
+
+@contextmanager
+def quote_lookup(db_path) -> Iterator[Lookup]:
+    """Single saved quotes by ticker and moment, each read once: a few index lookups instead of a frame of everything
+    (the estimate of D-113 needs the price at each European and US close)."""
+    with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as conn:
+        read: dict[tuple[str, str], Bar | None] = {}
+
+        def lookup(ticker: str, moment: datetime) -> Bar | None:
+            key = ticker, _minute(moment)
+            if key not in read:
+                try:
+                    row = conn.execute("SELECT ts, price FROM intraday_quotes WHERE ticker = ? AND ts <= ? "
+                                       "ORDER BY ts DESC LIMIT 1", key).fetchone()
+                except sqlite3.OperationalError:  # table not there yet
+                    row = None
+                read[key] = (datetime.fromisoformat(row[0]), float(row[1])) if row else None
+            return read[key]
+
+        yield lookup
 
 
 def version(db_path, before: datetime) -> tuple[int, str | None]:

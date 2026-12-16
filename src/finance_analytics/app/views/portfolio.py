@@ -24,7 +24,9 @@ from ui.data import (
     load_valuation,
     period_start,
     portfolio_filter,
+    portfolio_twins,
     require_valued_data,
+    twins_quoted,
 )
 from ui.glossary import G
 from ui.portfolio_view import RESULT, VALUE, PageState, headline_view, positions_view, price_level, scaled
@@ -46,7 +48,7 @@ except PreferencesError:  # the sidebar reports a broken settings file
 LIVE_EVERY = live_every(preferences)
 
 
-# ------------------------------------- period, portfolio filter and inflation switch (scope the whole page)
+# ------------------------- period, portfolio filter, estimate and inflation switches (scope the whole page)
 def remember_period() -> None:
     """Portfel opens on the last period chosen (D-093): saved with the other preferences. Not over a broken settings
     file (the sidebar reports it, and saving would overwrite what the user wrote), and a failed write only loses the
@@ -59,25 +61,39 @@ def remember_period() -> None:
         pass
 
 
-period_col, controls_col = st.columns([3, 2], vertical_alignment="bottom")
+# The widths let all the buttons of Okres and the three controls stand in one row from about 1360 px of the window.
+period_col, controls_col = st.columns([11, 10], vertical_alignment="bottom")
 with period_col:
     period = st.segmented_control("Okres", RANGES, default=preferences.period if preferences.period in RANGES
                                   else "Maks.", key="period", required=True, on_change=remember_period,
                                   help=G["periods"] + " " + G["period_remembered"])
-# Filtr and Po inflacji side by side at the right edge, centred on one line; the switch is drawn below, once the CPI
-# is known, into the same row.
+# Filtr, Estymacja z USA and Po inflacji side by side at the right edge, centred on one line. In a narrow window the
+# two switches go below Filtr together. The last one is drawn later, once the CPI is known, into the same place.
 controls = controls_col.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center",
                                   gap="medium", key="page_controls")
 with controls:
     PART = portfolio_filter(settings)  # D-085, D-087: only this page is filtered
-KEY, live_at = live_key(settings)
+    switches = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content")
+with switches:
+    # European ETFs moved by their US twins after Europe closes, or reality (D-113): only this page too.
+    TWINS = portfolio_twins(settings)
+    quoted = bool(TWINS.held) and twins_quoted(settings, TWINS)
+    if quoted:
+        estimate_help = (G["us_estimate"] + " Odpowiedniki: " + ", ".join(f"{t.symbol} → {t.twin}" for t in TWINS.held)
+                         + "." + (f" Bez odpowiednika: {', '.join(TWINS.without)}." if TWINS.without else ""))
+    else:
+        estimate_help = G["us_estimate_no_twins" if not TWINS.held else "us_estimate_no_quotes_online"
+                          if preferences.online else "us_estimate_no_quotes_offline"]
+    ESTIMATE = st.toggle("Estymacja z USA", key="us_estimate", disabled=not quoted, help=estimate_help,
+                         width="content") and quoted
+KEY, live_at = live_key(settings, estimate=ESTIMATE)
 v, _ = load_valuation(settings, part=PART, key=KEY)
 total = v.total
 
 # Inflation (D-025, D-058): the price level per day, from the saved GUS CPI; nothing without it.
 LEVEL = price_level(KEY, total.index)
 
-with controls:
+with switches:
     # The note on estimated months lives in the help, not on the page: a line that comes and goes with
     # the switch would move everything below it (D-060).
     real_help = G["real_view_no_cpi"] if LEVEL is None else G["real_view"] + (
@@ -143,7 +159,7 @@ def live_now():
     open."""
     if st.session_state.get(FULL_RUN, True):
         return KEY, live_at
-    key, fresh_at = live_key(settings)
+    key, fresh_at = live_key(settings, estimate=ESTIMATE)
     if key.today != KEY.today:
         st.rerun(scope="app")
     if live_every(preferences) != LIVE_EVERY and not st.session_state.get(DIALOG_OPEN):
@@ -203,7 +219,8 @@ allocation(parts.today, parts.colors)
 
 # ------------------------------------------------------------------------------- current holdings
 section("Bieżące pozycje", "Wartość po ostatniej cenie i kursie waluty (w trybie online na żywo); koszt po kursie NBP "
-        "z dnia zakupu" + (", przeliczony na dzisiejsze złote." if real_view else "."), help=G["position"])
+        "z dnia zakupu" + (", przeliczony na dzisiejsze złote." if real_view else ".")
+        + (" Kursy ETF-ów z odpowiednikiem w USA są szacowane." if ESTIMATE else ""), help=G["position"])
 
 
 @st.fragment(run_every=LIVE_EVERY)

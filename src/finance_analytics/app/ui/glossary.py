@@ -59,6 +59,26 @@ G: dict[str, str] = {
         "GUS od swojego dnia do dziś. Wynik, TWR i zysk do wpłat są wtedy realne, czyli po odjęciu inflacji."
     ),
     "real_view_no_cpi": "Brak danych o inflacji (CPI z GUS): pobierz je na stronie Dane rynkowe.",
+    "us_estimate": (
+        "Wyłączone: ceny z giełd. Włączone: ETF-y kupione w Europie po zamknięciu swojej giełdy (zwykle 17:30) "
+        "zmieniają się dalej tak jak ETF z USA na ten sam indeks, razem z kursem dolara, więc wieczorna sesja w USA "
+        "liczy się od razu, a nie dopiero rano. Gdy giełda w Europie jest otwarta, liczy się prawdziwa cena. To "
+        "szacunek: xStation pokazuje wartość bez niego. Dotyczy całej strony i ostatnich 40 dni."
+    ),
+    "us_estimate_on": (
+        "Estymacja z USA jest włączona: ETF-y z Europy po zamknięciu swojej giełdy zmieniają się jak ich odpowiedniki "
+        "w USA."
+    ),
+    "us_estimate_no_twins": (
+        "Nie masz ETF-a z giełdy w Europie, dla którego aplikacja zna odpowiednik w USA (np. na S&P 500 albo MSCI "
+        "World). Możesz wskazać go w pliku config/instruments.yaml, np. twin: VOO."
+    ),
+    "us_estimate_no_quotes_online": (
+        "Brak notowań odpowiedników z USA. Pobierają się w tle; przełącznik włączy się po odświeżeniu strony."
+    ),
+    "us_estimate_no_quotes_offline": (
+        "Brak notowań odpowiedników z USA: pobierz je przyciskiem „Pobierz brakujące dane” na stronie Dane rynkowe."
+    ),
     "underwater": (
         "Jak głęboko portfel był pod kreską względem wpłaconych pieniędzy: najniższa wartość "
         "(wartość portfela − wpłaty) / wpłaty w wybranym okresie. Np. wpłaciłeś 1000 zł, najmniej miałeś 800 zł, "

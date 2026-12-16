@@ -292,7 +292,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
 
     def day_values(valuation: Valuation, window, quotes: pd.DataFrame) -> Intraday:
         """The 1D rows of a valuation, in today's złoty with "Po inflacji" (the factor of that day)."""
-        values = load_intraday(settings, valuation, window, quotes)
+        values = load_intraday(settings, valuation, window, quotes, key.estimate)
         if factor is not None and len(values.rows):
             values.rows[MOVES] *= float(factor.get(window.day, 1.0))
         return values
@@ -300,7 +300,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
     def hour_values(valuation: Valuation):
         """The 1T or 1M rows of a valuation every hour (D-097), in today's złoty with "Po inflacji" (each moment by the
         factor of its day). None until the saved quotes reach back to the period start."""
-        quotes, values = load_span(settings, valuation, start, now)
+        quotes, values = load_span(settings, valuation, start, now, key.estimate)
         if not quotes.ready or len(values.rows) == 0:
             return quotes, None
         if factor is not None:
@@ -440,7 +440,8 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
                   + (" Ceny na żywo ze strumienia." if live_at and state.streaming
                      else f" Ceny na żywo z {live_at.astimezone():%H:%M}." if live_at
                      else " Ceny z ostatnich pobranych notowań.")
-                  + (" Kwota w dzisiejszych złotych." if state.real else ""))
+                  + (" Kwota w dzisiejszych złotych." if state.real else "")
+                  + (" " + G["us_estimate_on"] if key.estimate else ""))
     today_note = ("Wynik każdej sesji giełdy w USA w procentach (TWR), razem z ruchami walut i innych giełd od "
                   "poprzedniej sesji, bez wpłat i wypłat. Na kafelku: ostatni miesiąc." if state.by_us_session else
                   "Wynik każdej sesji w procentach (TWR dnia), bez wpłat i wypłat. Dni bez notowań (weekendy, święta) "
@@ -594,7 +595,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
              if hcurve is not None else "dzień po dniu.")
     # The daily check (D-092): value, today, the period's result and the S&P 500; then currencies, the money put in,
     # profit vs deposits and the annual rate from the first day (D-095). Two rows of four, so every label stays
-    # readable; "Dzisiaj (model USA)" (D-094) will go after "Dzisiaj".
+    # readable.
     tiles = [
         Kpi("Wartość portfela", fmt_money_compact(wealth.iloc[-1]),
             delta=fmt_money_compact(wealth.iloc[-1] - wealth_window.iloc[0]).replace("−", "-"),
@@ -657,6 +658,8 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
     in_unit = unit[0].upper() + unit[1:]
     live_note = (" Dzisiejsza wartość na żywo." if live_at and state.streaming
                  else f" Dzisiejsza wartość na żywo: ceny z {live_at.astimezone():%H:%M}." if live_at else "")
+    if key.estimate:
+        live_note += " ETF-y z Europy po zamknięciu giełdy szacowane z USA."
     if day is None:
         span = f"od {window.index[0]:%d.%m.%Y} do {end:%d.%m.%Y}" + (" co godzinę" if hcurve is not None else "")
         hourly_help = " " + G["hourly"] if hcurve is not None else ""

@@ -435,7 +435,7 @@ def _write(conn, settings: Settings, accounts, parsed, result: SyncResult) -> No
         overrides = instrument_files.load_overrides(overrides_path)
     except instrument_files.InstrumentsFileError as exc:
         overrides = {}
-        issue(None, None, "error", f"{exc}; the class overrides are ignored until the file is fixed")
+        issue(None, None, "error", f"{exc}; the overrides are ignored until the file is fixed")
 
     # Merge all files; later exports (by end date) win for the state of a position.
     instruments: dict[str, dict] = {}
@@ -504,9 +504,11 @@ def _write(conn, settings: Settings, accounts, parsed, result: SyncResult) -> No
         category = info["category"]
         ticker = yahoo_ticker(symbol, ticker_overrides)
         asset_class = instrument_files.classify(symbol, info["name"], category, overrides)
+        twin = instrument_files.us_twin(symbol, info["name"], category, overrides)
         instrument_ids[symbol] = conn.execute(
-            "INSERT INTO instruments (xtb_symbol, name, category, asset_class, yahoo_ticker) VALUES (?, ?, ?, ?, ?)",
-            (symbol, info["name"], category, asset_class, ticker),
+            "INSERT INTO instruments (xtb_symbol, name, category, asset_class, yahoo_ticker, twin) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (symbol, info["name"], category, asset_class, ticker, twin),
         ).lastrowid
         if ticker is None:
             issue(None, None, "warning", f"{symbol}: no rule maps this ticker to Yahoo yet (YAHOO_SUFFIX in "

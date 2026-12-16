@@ -18,7 +18,7 @@ from typing import Protocol
 
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
-from finance_analytics.market.intraday import store_bars
+from finance_analytics.market.intraday import BarClient, IntradayReport, store_bars, update_intraday
 from finance_analytics.market.network import require_online
 from finance_analytics.market.yahoo import MINOR_UNITS, YahooRateLimitError
 from finance_analytics.portfolio.benchmark import INTRADAY_TICKER
@@ -137,13 +137,33 @@ def needed_fx(conn: sqlite3.Connection) -> list[str]:
     return sorted({r[0] for r in rows} - {"PLN"})
 
 
+def twin_tickers(conn: sqlite3.Connection) -> list[str]:
+    """The US twins of the held European ETFs (D-113)."""
+    rows = conn.execute(
+        "SELECT DISTINCT i.twin FROM positions p JOIN instruments i ON i.id = p.instrument_id "
+        "WHERE p.close_time IS NULL AND i.twin IS NOT NULL ORDER BY 1"
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
 def live_symbols(settings: Settings) -> list[str]:
-    """Every symbol that values the current day: held tickers, then FX pairs (`USDPLN=X`), then the S&P 500 for the
-    1D comparison (D-091), only when there is something else to follow."""
+    """Every symbol that values the current day: held tickers, then FX pairs (`USDPLN=X`); and what is followed only
+    for a comparison or an estimate: the US twins (D-113, always with the dollar) and the S&P 500 of 1D (D-091), only
+    when there is something else to follow."""
     with closing(connect(settings.db_path)) as conn:
         migrate(conn)
-        symbols = [*held_tickers(conn), *(FX_TICKER.format(currency=c) for c in needed_fx(conn))]
+        held, twins = held_tickers(conn), twin_tickers(conn)
+        currencies = sorted({*needed_fx(conn), *(["USD"] if twins else [])})
+    symbols = [*held, *(t for t in twins if t not in held), *(FX_TICKER.format(currency=c) for c in currencies)]
     return [*symbols, INTRADAY_TICKER] if symbols else []
+
+
+def _value_nothing(conn: sqlite3.Connection) -> set[str]:
+    """Followed symbols that are not held: the S&P 500 (D-091) and the US twins (D-113)."""
+    try:
+        return {INTRADAY_TICKER, *(set(twin_tickers(conn)) - set(held_tickers(conn)))}
+    except sqlite3.OperationalError:  # an older database, not migrated yet
+        return {INTRADAY_TICKER}
 
 
 def last_fetch(conn: sqlite3.Connection) -> datetime | None:
@@ -188,30 +208,52 @@ def update_live(
     return LiveReport(updated=bool(quotes), quotes=len(quotes), missing=sorted(set(symbols) - set(quotes)))
 
 
+def update_twins(settings: Settings, *, client: BarClient | None = None) -> IntradayReport | None:
+    """The user's explicit request for market data (D-031) also brings what "Estymacja z USA" needs (D-113): the bars
+    of every followed symbol. Online the live feed does it. None without a European ETF that has a twin."""
+    with closing(connect(settings.db_path)) as conn:
+        migrate(conn)
+        if not twin_tickers(conn):
+            return None
+    return update_intraday(settings, live_symbols(settings), manual=True, hourly=True, client=client)
+
+
+# A live quote gives way to a bar saved for a later moment: the app was closed in between, and a poll brings nothing for
+# a market that has closed since (D-114). Both times are ISO in UTC, so they compare as text.
+_LATEST = """
+    SELECT l.ticker, l.fetched_at, COALESCE(
+        (SELECT q.price FROM intraday_quotes q
+         WHERE q.ticker = l.ticker AND q.ts > l.fetched_at AND q.ts <= ? ORDER BY q.ts DESC LIMIT 1), l.price)
+    FROM live_quotes l
+"""
+
+
 def read_live(db_path, now: datetime | None = None) -> tuple[dict, dict, datetime | None]:
     """Today's live quotes as ({ticker: price}, {currency: PLN per unit}, newest fetched_at).
 
     Only quotes received on today's local date count (D-069): yesterday's evening quotes (post-market until
-    2:00) do not move the new day, which starts from the daily closes. The S&P 500 of the 1D comparison is left
-    out: it values nothing.
+    2:00) do not move the new day, which starts from the daily closes. The price of such a ticker is its newest saved
+    one: the quote, or a bar from later that day (D-114). The S&P 500 of the 1D comparison and the US
+    twins (D-113) are left out: they value nothing.
     """
     now = now or datetime.now(UTC)
     today = now.astimezone().date()
     with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as conn:
         try:
-            rows = conn.execute("SELECT ticker, price, fetched_at FROM live_quotes").fetchall()
+            rows = conn.execute(_LATEST, (now.astimezone(UTC).replace(microsecond=0).isoformat(),)).fetchall()
         except sqlite3.OperationalError:  # table not there yet
             return {}, {}, None
+        followed_only = _value_nothing(conn)
     prices, fx, newest = {}, {}, None
-    for ticker, price, fetched_at in rows:
+    for ticker, fetched_at, price in rows:
         moment = datetime.fromisoformat(fetched_at)
         if moment.astimezone().date() != today or moment > now + timedelta(minutes=1):
             continue
         newest = max(newest, moment) if newest else moment
         if ticker.endswith("PLN=X"):
             fx[ticker.removesuffix("PLN=X")] = price
-        elif ticker == INTRADAY_TICKER:
-            continue  # followed for the 1D comparison only, it values nothing (D-091)
+        elif ticker in followed_only:
+            continue
         else:
             prices[ticker] = price
     return prices, fx, newest

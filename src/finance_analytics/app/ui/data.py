@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import streamlit as st
 from finance_analytics import reports
 from finance_analytics.config import Settings
 from finance_analytics.market.feed import fx_trading, markets_active
-from finance_analytics.market.intraday import read_intraday
+from finance_analytics.market.intraday import quote_lookup, read_intraday
 from finance_analytics.market.intraday import version as intraday_version
 from finance_analytics.market.live import read_live
 from finance_analytics.portfolio.benchmark import (
@@ -23,6 +24,14 @@ from finance_analytics.portfolio.benchmark import (
     INTRADAY_TICKER,
     index_in_own_currency,
     index_in_pln,
+)
+from finance_analytics.portfolio.estimate import (
+    KEPT_DAYS,
+    Twin,
+    apply_factors,
+    estimated_quotes,
+    past_factors,
+    prices_now,
 )
 from finance_analytics.portfolio.intraday import (
     DayWindow,
@@ -46,6 +55,7 @@ from finance_analytics.portfolio.valuation import (
     value_portfolio,
 )
 from finance_analytics.preferences import Preferences, PreferencesError, load_preferences
+from finance_analytics.sources.instruments import is_hedged
 from ui.components import empty_state
 from ui.glossary import G
 from ui.theme import ASSET_CLASS_LABELS, OTHER_LABEL, Mode, color_map
@@ -213,16 +223,42 @@ def _history(db_path: str, version: tuple, today: date, model: int) -> Valuation
     return value_portfolio(load_inputs(Path(db_path)), today)
 
 
+@dataclass(frozen=True)
+class Estimate:
+    """"Estymacja z USA" (D-113) as a part of the key: the past days' factors, named by their digest. Today's estimated
+    prices are among the key's live prices."""
+
+    digest: str
+    factors: pd.DataFrame = field(repr=False, compare=False)  # day x ticker (`estimate.past_factors`)
+    twins: tuple[Twin, ...] = field(repr=False, compare=False)
+
+
+# The history with the past days corrected (D-113); read-only like the real one.
+@st.cache_resource(show_spinner=False, max_entries=1)
+def _estimated_history(db_path: str, version: tuple, today: date, model: int, digest: str,
+                       _estimate: Estimate) -> Valuation:
+    return apply_factors(_history(db_path, version, today, model), _estimate.factors)
+
+
+def _base(db_path: str, version: tuple, today: date, model: int, estimate: Estimate | None) -> Valuation:
+    """What live quotes are put on: the history, as it was or estimated."""
+    if estimate is None:
+        return _history(db_path, version, today, model)
+    return _estimated_history(db_path, version, today, model, estimate.digest, estimate)
+
+
 # Live quotes change the key every few seconds (D-069): keep only the latest valuations in memory, shared and read-only
 # like the history (D-111). Each one is the cached history with the quotes put on its last day (D-071); only where that
 # shortcut could differ is the whole history valued again.
 @st.cache_resource(show_spinner=False, max_entries=2)
-def _valuation(db_path: str, version: tuple, today: date, live: tuple, model: int) -> Valuation:
+def _valuation(db_path: str, version: tuple, today: date, live: tuple, model: int, digest: str | None,
+               _estimate: Estimate | None) -> Valuation:
     live_prices, live_fx = (dict(part) for part in live)
-    fast = apply_live(_history(db_path, version, today, model), live_prices, live_fx)
+    fast = apply_live(_base(db_path, version, today, model, _estimate), live_prices, live_fx)
     if fast is not None:
         return fast
-    return value_portfolio(load_inputs(Path(db_path)), today, live_prices=live_prices, live_fx=live_fx)
+    whole = value_portfolio(load_inputs(Path(db_path)), today, live_prices=live_prices, live_fx=live_fx)
+    return apply_factors(whole, _estimate.factors) if _estimate else whole
 
 
 def _keep(key: str) -> None:
@@ -275,9 +311,9 @@ def portfolio_filter(settings: Settings) -> Slice:
 
 
 @st.cache_resource(show_spinner=False, max_entries=2)
-def _sliced(db_path: str, version: tuple, today: date, live: tuple, model: int, classes: tuple,
-            symbols: tuple) -> Valuation:
-    whole = _valuation(db_path, version, today, live, model)
+def _sliced(db_path: str, version: tuple, today: date, live: tuple, model: int, digest: str | None, classes: tuple,
+            symbols: tuple, _estimate: Estimate | None) -> Valuation:
+    whole = _valuation(db_path, version, today, live, model, digest, _estimate)
     return slice_valuation(whole, Slice(frozenset(classes), frozenset(symbols)))
 
 
@@ -290,40 +326,111 @@ class LiveKey:
     today: date
     live: tuple  # the live prices and rates used, sorted
     model: int = MODEL_VERSION
+    estimate: Estimate | None = None  # "Estymacja z USA" (D-113); None: reality
+
+    @property
+    def digest(self) -> str | None:
+        return self.estimate.digest if self.estimate else None
 
     @property
     def history(self) -> tuple:
         """The key of what live quotes do not change."""
-        return self.db_path, self.version, self.today, self.model
+        return self.db_path, self.version, self.today, self.model, self.digest
 
 
-def live_key(settings: Settings, *, live: bool = True) -> tuple[LiveKey, datetime | None]:
-    """The key of the valuation as of now, and when its newest live quote came (None without live quotes)."""
+def live_key(settings: Settings, *, live: bool = True, estimate: bool = False) -> tuple[LiveKey, datetime | None]:
+    """The key of the valuation as of now, and when its newest live quote came (None without live quotes). `estimate`:
+    with the European ETFs moved by their US twins after Europe closes (D-113)."""
     live_prices, live_fx, live_at = {}, {}, None
     if live and load_preferences(settings).online:
         live_prices, live_fx, live_at = read_live(settings.db_path)
+    version, today, layer = data_version(settings.db_path), date.today(), None
+    if estimate:
+        layer, prices = _estimate(settings, version, today, live_prices)
+        live_prices = {**live_prices, **prices}
     quotes = (tuple(sorted(live_prices.items())), tuple(sorted(live_fx.items())))
-    return LiveKey(str(settings.db_path), data_version(settings.db_path), date.today(), quotes), live_at
+    return LiveKey(str(settings.db_path), version, today, quotes, estimate=layer), live_at
+
+
+@dataclass(frozen=True)
+class Twins:
+    """The European ETFs of the portfolio and what "Estymacja z USA" can do with them (D-113)."""
+
+    pairs: tuple[Twin, ...]  # with a twin and a known price currency, ever held
+    held: tuple[Twin, ...]  # of them, those held now
+    without: tuple[str, ...]  # held ETFs listed in Europe without a twin
+    closes: dict[str, pd.Series] = field(repr=False, compare=False)  # ticker -> its saved closes of the last weeks
+
+
+@st.cache_resource(show_spinner=False, max_entries=2)
+def _twins(db_path: str, version: tuple, today: date) -> Twins:
+    etfs = reports.european_etfs(Path(db_path))
+    known = etfs[etfs["twin"].notna() & etfs["ticker"].notna() & etfs["currency"].notna()]
+    pairs = {row.symbol: Twin(row.symbol, row.ticker, row.currency, row.twin, is_hedged(row.symbol, row.name))
+             for row in known.itertuples(index=False)}
+    held = set(etfs.loc[etfs["held"] == 1, "symbol"])
+    closes = reports.saved_closes(Path(db_path), sorted({t.ticker for t in pairs.values()}),
+                                  today - timedelta(days=KEPT_DAYS + 14))
+    return Twins(
+        pairs=tuple(pairs.values()), held=tuple(t for s, t in pairs.items() if s in held),
+        without=tuple(etfs.loc[(etfs["held"] == 1) & etfs["twin"].isna(), "symbol"]),
+        closes={ticker: group.set_index("date")["close"] for ticker, group in closes.groupby("ticker")},
+    )
+
+
+def portfolio_twins(settings: Settings) -> Twins:
+    """The ETFs "Estymacja z USA" is about, once per data version."""
+    return _twins(str(settings.db_path), data_version(settings.db_path), date.today())
+
+
+def twins_quoted(settings: Settings, twins: Twins) -> bool:
+    """Whether any US twin has a saved quote to estimate from."""
+    now = datetime.now(UTC)
+    with quote_lookup(settings.db_path) as lookup:
+        return any(lookup(twin.twin, now) is not None for twin in twins.held)
+
+
+# Past days change only with a fetch of bars or new closes; `quotes` (`intraday.version`) and `version` say so.
+@st.cache_resource(show_spinner=False, max_entries=2)
+def _past_estimate(db_path: str, version: tuple, today: date, quotes: tuple) -> Estimate:
+    twins = _twins(db_path, version, today)
+    days = pd.date_range(end=pd.Timestamp(today) - pd.Timedelta(days=1), periods=KEPT_DAYS, freq="D")
+    with quote_lookup(Path(db_path)) as lookup:
+        factors = past_factors(twins.pairs, days, {t: s.index for t, s in twins.closes.items()},
+                               datetime.now().astimezone().tzinfo, lookup)
+    named = repr((list(factors.columns), factors.index.tolist(), factors.to_numpy().tolist()))
+    return Estimate(hashlib.sha256(named.encode()).hexdigest(), factors, twins.pairs)
+
+
+def _estimate(settings: Settings, version: tuple, today: date, live_prices: dict) -> tuple[Estimate, dict[str, float]]:
+    """The estimate of the past days, and today's estimated prices."""
+    db_path, now = str(settings.db_path), datetime.now(UTC)
+    past = _past_estimate(db_path, version, today, intraday_version(settings.db_path, settled(now)))
+    last = {ticker: (closes.index[-1], float(closes.iloc[-1]))
+            for ticker, closes in _twins(db_path, version, today).closes.items()}
+    with quote_lookup(settings.db_path) as lookup:
+        return past, prices_now(past.twins, now, live_prices, last, lookup)
 
 
 def cached_valuation(key: LiveKey, part: Slice) -> Valuation:
     """The valuation of `part` under `key`. Shared between pages and sessions: never change it in place."""
-    args = (key.db_path, key.version, key.today, key.live, key.model)
+    args = (key.db_path, key.version, key.today, key.live, key.model, key.digest)
     if part.active:
-        return _sliced(*args, tuple(sorted(part.classes)), tuple(sorted(part.symbols)))
-    return _valuation(*args)
+        return _sliced(*args, tuple(sorted(part.classes)), tuple(sorted(part.symbols)), key.estimate)
+    return _valuation(*args, key.estimate)
 
 
 def history_valuation(key: LiveKey, part: Slice) -> Valuation:
     """The valuation of `part` without live quotes. With `on_history(key)`, `cached_valuation` is the same on every
     day but the last."""
-    return slice_valuation(_history(*key.history), part)
+    return slice_valuation(_base(key.db_path, key.version, key.today, key.model, key.estimate), part)
 
 
 def on_history(key: LiveKey) -> bool:
     """Whether the valuation under `key` is the history with the quotes put on its last day (`apply_live`), not a
     new one of the whole history. Only then may figures computed once from the history be reused."""
-    return _valuation(key.db_path, key.version, key.today, key.live, key.model).lots is _history(*key.history).lots
+    base = _base(key.db_path, key.version, key.today, key.model, key.estimate)
+    return cached_valuation(key, Slice()).lots is base.lots
 
 
 def load_valuation(
@@ -427,9 +534,12 @@ def index_day(quotes: pd.DataFrame) -> pd.Series:
     return quotes[INTRADAY_TICKER] if INTRADAY_TICKER in quotes.columns else pd.Series(dtype=float)
 
 
-def load_intraday(settings: Settings, v: Valuation, window: DayWindow, quotes: pd.DataFrame | None = None) -> Intraday:
-    """The portfolio every 5 minutes within `window`, from the saved intraday quotes (D-070)."""
-    return intraday_values(v, window, quotes if quotes is not None else load_day_quotes(settings, window))
+def load_intraday(settings: Settings, v: Valuation, window: DayWindow, quotes: pd.DataFrame | None = None,
+                  estimate: Estimate | None = None) -> Intraday:
+    """The portfolio every 5 minutes within `window`, from the saved intraday quotes (D-070); with the `estimate` that
+    `v` was valued with (D-113)."""
+    quotes = quotes if quotes is not None else load_day_quotes(settings, window)
+    return intraday_values(v, window, estimated_quotes(quotes, estimate.twins) if estimate else quotes)
 
 
 @dataclass(frozen=True)
@@ -459,8 +569,9 @@ def load_span_quotes(settings: Settings, v: Valuation, first: pd.Timestamp, now:
     return SpanQuotes(span, quotes, oldest is not None and oldest <= pd.Timestamp(span.start) + SPAN_SLACK)
 
 
-def load_span(settings: Settings, v: Valuation, first: pd.Timestamp, now: datetime | None = None
-              ) -> tuple[SpanQuotes, Intraday]:
-    """The portfolio every hour from the end of `first` to now (1T, 1M, D-097)."""
+def load_span(settings: Settings, v: Valuation, first: pd.Timestamp, now: datetime | None = None,
+              estimate: Estimate | None = None) -> tuple[SpanQuotes, Intraday]:
+    """The portfolio every hour from the end of `first` to now (1T, 1M, D-097); with the `estimate` that `v` was valued
+    with (D-113)."""
     sq = load_span_quotes(settings, v, first, now)
-    return sq, span_values(v, sq.span, sq.quotes)
+    return sq, span_values(v, sq.span, estimated_quotes(sq.quotes, estimate.twins) if estimate else sq.quotes)

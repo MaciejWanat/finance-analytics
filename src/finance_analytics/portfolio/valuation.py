@@ -595,7 +595,7 @@ def apply_live(
     rows = np.flatnonzero((daily["date"] == day).to_numpy())
     last = daily.iloc[rows].copy()  # a few dozen rows; the history is not touched (D-111)
     position = last["kind"] == "position"
-    tickers = last["symbol"].map(_symbol_tickers(v)) if position.any() else pd.Series(index=last.index, dtype=object)
+    tickers = last["symbol"].map(symbol_tickers(v)) if position.any() else pd.Series(index=last.index, dtype=object)
     live_rows = position & tickers.isin(list(live_prices))
     if (~last.loc[live_rows, "priced"].astype(bool)).any():
         return None
@@ -630,7 +630,7 @@ def _with_last_row(table: pd.DataFrame, day: pd.Timestamp, values: dict[str, flo
     return table
 
 
-def _symbol_tickers(v: Valuation) -> dict[str, str]:
+def symbol_tickers(v: Valuation) -> dict[str, str]:
     """Symbol -> Yahoo ticker of the valued positions (from the lots)."""
     lots = v.lots.dropna(subset=["ticker"]) if "ticker" in v.lots.columns else v.lots.iloc[0:0]
     return dict(zip(lots["symbol"], lots["ticker"], strict=True))

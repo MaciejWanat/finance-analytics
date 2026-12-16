@@ -15,6 +15,7 @@ from ui.glossary import G
 
 from finance_analytics import reports
 from finance_analytics.config import get_settings
+from finance_analytics.market.live import update_twins
 from finance_analytics.market.update import update_market
 from finance_analytics.portfolio import inflation
 from finance_analytics.preferences import load_preferences
@@ -81,6 +82,11 @@ with st.container(border=True):
         try:
             # Explicit click (D-031).
             st.session_state["market_report"] = update_market(settings, manual=True, progress=_progress)
+            bar.progress(1.0, text="Notowania z ostatnich dni dla estymacji z USA")
+            try:
+                update_twins(settings)  # D-113
+            except Exception as exc:  # the rest is saved; only the estimate waits
+                st.session_state["twins_error"] = str(exc)
         finally:
             st.session_state["market_updating"] = False
         st.rerun()
@@ -101,6 +107,9 @@ with st.container(border=True):
         )
         for key, message in report.errors.items():
             st.warning(f"{key}: {message}", icon=":material/warning:")
+
+    if error := st.session_state.pop("twins_error", None):
+        st.warning(f"Nie udało się pobrać notowań dla estymacji z USA: {error}", icon=":material/warning:")
 
 coverage = reports.price_coverage(settings.db_path)
 section("Instrumenty", "Ticker w Yahoo powstaje z tickera XTB (.US → bez sufiksu, .UK → .L).")

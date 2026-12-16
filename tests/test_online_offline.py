@@ -13,6 +13,7 @@ from test_valuation import FX, PRICES, D, lot, make_inputs
 
 from finance_analytics.config import Settings
 from finance_analytics.market import auto, live
+from finance_analytics.market.intraday import store_bars
 from finance_analytics.market.network import OfflineError
 from finance_analytics.market.update import update_market
 from finance_analytics.mock.xtb_export import write_mock_export
@@ -154,6 +155,36 @@ def test_live_quotes_count_only_on_the_day_they_arrived(imported):
     assert live.read_live(imported.db_path, now=evening + timedelta(minutes=20))[0] == {"NVDA": 130.0}
     after_midnight = evening + timedelta(hours=1)
     assert live.read_live(imported.db_path, now=after_midnight) == ({}, {}, None)
+
+
+def test_a_newer_saved_bar_replaces_the_mornings_live_quote(imported):
+    """D-114: the app was open in the morning and again in the evening. Europe is closed, so the evening's poll brings
+    nothing for its ETFs, but the 5-minute bars fetched at the start hold the prices up to the close."""
+    noon = datetime.now(UTC).astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+    evening = noon + timedelta(hours=8)
+
+    def bar(ticker, moment, price):
+        with closing(sqlite3.connect(imported.db_path)) as conn:
+            store_bars(conn, [(ticker, moment, price)], evening)
+
+    def prices(now):
+        return live.read_live(imported.db_path, now=now)
+
+    live.store_quotes(imported, {"VUAA.L": (100.0, "USD"), "NVDA": (120.0, "USD"), "USDPLN=X": (4.0, "PLN")}, noon)
+    bar("VUAA.L", noon - timedelta(minutes=10), 99.0)  # older than the quote: the quote stays
+    assert prices(noon) == ({"VUAA.L": 100.0, "NVDA": 120.0}, {"USD": 4.0}, noon.astimezone(UTC))
+
+    bar("VUAA.L", noon + timedelta(hours=5), 101.0)
+    bar("VUAA.L", noon + timedelta(hours=5, minutes=25), 101.5)
+    bar("USDPLN=X", evening - timedelta(minutes=5), 4.1)
+    live.store_quotes(imported, {"NVDA": (125.0, "USD")}, evening)
+    assert prices(evening) == ({"VUAA.L": 101.5, "NVDA": 125.0}, {"USD": 4.1}, evening.astimezone(UTC))
+    assert prices(noon + timedelta(hours=5, minutes=10))[0]["VUAA.L"] == 101.0  # nothing from after `now`
+
+    # A ticker without a live quote today still starts from its daily close: a post-market bar from just after
+    # midnight must not move the new day (D-069).
+    bar("MSFT", noon.replace(hour=1), 500.0)
+    assert "MSFT" not in prices(evening)[0]
 
 
 def test_quotes_in_pence_are_stored_in_pounds():

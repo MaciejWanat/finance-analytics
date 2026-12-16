@@ -200,6 +200,17 @@ class Exchange:
     def _at(self, day: date, moment: time) -> datetime:
         return datetime.combine(day, moment, tzinfo=self.tz)
 
+    def session_close(self, moment: datetime) -> datetime:
+        """The close of the last regular session that opened at or before `moment`, so it lies after `moment` during
+        a session: until when a price seen at `moment` was the market's (D-113)."""
+        local = moment.astimezone(self.tz)
+        day = local.date()
+        if not self.is_trading_day(day) or local < self._at(day, self.opens):
+            day -= timedelta(days=1)
+            while not self.is_trading_day(day):
+                day -= timedelta(days=1)
+        return self._at(day, self.closes(day))
+
     def _next_open(self, day: date) -> datetime:
         while not self.is_trading_day(day):
             day += timedelta(days=1)

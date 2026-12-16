@@ -6,6 +6,19 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **"Estymacja z USA" switch on Portfel**, next to "Po inflacji" and off by default. ETFs bought in Europe stop trading
+  at 17:30 while the US session runs until 22:00, so "Dzisiaj" could stay almost flat on a day when the S&P 500 rose.
+  With the switch on they go on moving like a US ETF on the same index (S&P 500 → VOO, MSCI World → URTH, …), together
+  with the dollar; while Europe trades, the real price counts. It covers the whole page and the last 40 days. Its
+  tooltip lists your ETFs and their twins; `twin:` in `config/instruments.yaml` adds or changes one (D-113).
+
+### Fixed
+
+- With the app opened in the morning, closed, and opened again in the evening, ETFs listed in Europe kept the morning's
+  price for the rest of the day, so "Dzisiaj" missed their afternoon. The newest saved price of the day counts now (D-114).
+
 ## [0.16.0] - 2026-12-16
 
 ### Added

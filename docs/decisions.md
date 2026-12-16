@@ -778,7 +778,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** special one-off closures and changed hours (a royal funeral, a jubilee holiday) are not in the rules.
 
 ### D-069 Live prices every few seconds: polling or a stream, in a background feed
-- **Date:** 2026-11-18 · **Status:** Accepted (supersedes the live-price part of D-021)
+- **Date:** 2026-11-18 · **Status:** Accepted (supersedes the live-price part of D-021); which of the day's prices counts refined by D-114
 - **Context:** the user wants prices to move like in a stock app, e.g. every 5 seconds, and to choose in the settings between polling at an interval and a streaming connection, with a slowly blinking lamp showing that the app is live. US pre-market and post-market prices should count too. D-021 polled every 1-60 minutes from a sidebar fragment, one request per ticker in turn, and reran the whole app on new data; it rejected the stream as unnecessary.
 - **Decision:**
   - **Preferences:** `live_source: poll | stream` (default `poll`) and one interval per source, each with its own range: `poll_seconds` (120-3600, default 300: never more often than every 2 minutes, so Yahoo does not refuse) and `stream_seconds` (5-60, default 5: how often Portfel redraws with the streamed prices). They replace `refresh_minutes`; an older file's `refresh_minutes` (or the short-lived `refresh_seconds`) becomes `poll_seconds`, raised to 2 minutes if lower. `fa settings --live poll|stream --refresh 2m|5s` sets the interval of the chosen source and checks its range (a bare number still means minutes). On Ustawienia, section "Ceny na żywo": "Odpytywanie" with "Co ile pobierać ceny" (2 min to 1 h) or "Strumień" with "Co ile odświeżać stronę" (5 to 60 s).
@@ -1035,7 +1035,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** one more key in `settings.yaml`, written locally; nothing leaves the machine (R-015).
 
 ### D-094 "Dzisiaj (model USA)" tile: European ETFs moved by their US twins
-- **Date:** 2026-12-14 · **Status:** Accepted
+- **Date:** 2026-12-14 · **Status:** Superseded by D-113 before it was built (a switch for the whole page instead of a ninth tile)
 - **Context:** much of the user's portfolio is in ETFs listed in Europe (Xetra, London) on US or global indices. Their price stands still from the European close (17:30) while the US market moves until 22:00, and catches up at the next European open. So "Dzisiaj" jumps at 9:00 with yesterday's US move, although the money was made or lost during the US session. The real valuation must stay equal to xStation's (European prices); the user wants a modelled result next to it.
 - **Decision:**
   - **Tile** "Dzisiaj (model USA)" right after "Dzisiaj", in the same form (percentage, amount badge, sparkline of the last month's results, "Pełny wykres" of every day). It is shown only while some held ETF has a twin.
@@ -1338,6 +1338,28 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - **The oldest position** of one day is the one opened first: the inputs are ordered by the opening time.
 - **Not done:** typing in the number of shares by hand; the smallest order value at XTB; a guaranteed minimum of selling. Against an exhaustive search on 400 small random portfolios the tax was always as low as possible, and 19 proposals sold more than the minimum (6 % more at the median, 40 % at most).
 - **Testing:** hand-computed cases in `tests/test_tax_plan.py` and random portfolios that check every proposal against the rules above; a page test in `tests/test_analysis_pages.py`.
+
+### D-113 "Estymacja z USA": a switch that moves European ETFs by their US twins after Europe closes
+- **Date:** 2026-12-16 · **Status:** Accepted (supersedes D-094, which was never built)
+- **Context:** on a day when the S&P 500 rose strongly, "Dzisiaj" barely moved: ETFs on US indices bought in London or on Xetra stop trading at 17:30, and the rest of the US session reaches them at the next morning's open. D-094 planned a ninth tile for it. The user wants no more tiles, but a switch like "Po inflacji": either the US twins are taken into account, or the page shows reality.
+- **Decision:**
+  - **Switch** "Estymacja z USA" on Portfel, next to "Po inflacji", off by default and kept for the session like it. It changes the whole page: tiles, main chart, "Alokacja dziś" and "Bieżące pozycje". Other pages always show reality. Its tooltip names each held ETF's twin and the ETFs without one. Disabled, with the reason, when no held ETF has a twin or the twins have no quotes yet.
+  - **Model:** while the ETF's own exchange is open, its real price. From the close of the session its last price comes from: `last price × twin now / twin at the close × (USD/PLN now / at the close) / (the ETF's currency in PLN now / at the close)`. The currency part is left out for an ETF hedged to its currency (by its name or symbol) and for one priced in dollars. So the estimate and reality meet again at every open, and errors do not add up.
+  - **Past days** are corrected the same way, up to the US close of that day, so "Dzisiaj" is the whole US day and is not given yesterday evening's move a second time. It needs the twin's quote at the European close, which the app keeps for 40 days (D-097); older days stay real. A period that starts earlier compares a real start with an estimated end, one evening's move apart.
+  - **Today** the twin counts like a held US instrument (D-069): its quotes of today, pre-market and post-market included; before the first one, its last regular close. With the exchange closed, the ETF's own price is the newest saved one of today.
+  - **Twins:** an ETF listed in Europe whose name contains a known index gets a US ETF on it, or close to it, from a short list in `sources/instruments.py` (S&P 500 → VOO, Nasdaq 100 → QQQ, MSCI World → URTH, FTSE All-World → VT, MSCI ACWI → ACWI, emerging markets → IEMG or VWO and a few more). Sectors, styles, small caps, leveraged and inverse funds get none: a wrong twin is worse than no twin. The Warsaw funds ETFBNDXPL (Nasdaq-100, QQQ) and ETFBSPXPL (S&P 500, VOO), both hedged to the złoty, are known by their symbol, as the export's name may leave out the index or the hedge. `data/config/instruments.yaml` overrides it for any instrument not listed in the US: `twin: GLD`, or `twin: none`. Stored at sync in `instruments.twin` (migration 0013), like the asset class (D-040).
+  - **Quotes:** the twins join the live feed (live quotes, 5-minute and hourly bars) and USD/PLN is always followed with them. They value nothing by themselves. Offline they come with "Pobierz brakujące dane" and `fa update-market` (D-031). Only tickers are sent (R-009).
+- **Why not D-094's formula** (twin's return since its last close before the window, with the ETF's own price ignored): it only fits one tile. A corrected price per day flows through the whole page, and during European hours the real price is better than any model.
+- **Implementation:** `portfolio/estimate.py` (pure functions). The estimate is one more layer on the valuation, like the live quotes (D-071): past days get a factor per ETF, today's price is handed over as a live price, and the quotes of the 1D, 1T and 1M curves are corrected by the same rule. It is part of `LiveKey`, so kept figures (D-111) never mix the two.
+- **Simplifications:** auctions of a few minutes after the close are left out; a twin's dividend falls within the correction only when Europe is closed on its ex-date; Euronext and other euro markets use Xetra's hours and holidays.
+- **Testing:** hand-computed cases in `tests/test_estimate.py`: an ETF in euro with the twin +1,0 % and USD/PLN +0,2 % after the close; a hedged one; holidays on one side only; the open; a page run with the switch on and off.
+
+### D-114 Today's price is the newest saved one, not always the last live quote
+- **Date:** 2026-12-16 · **Status:** Accepted (refines D-069)
+- **Context:** found while building D-113. With the app open in the morning, closed, and open again in the evening, ETFs listed in Europe kept the morning's price until midnight. A poll asks for the last hour only, so after the close it brings nothing for them, and the quote of the morning still counted because it came today. It won even over the day's final close from the daily update, so "Dzisiaj" and the value missed the afternoon.
+- **Decision:** `live.read_live` takes, for each ticker with a live quote of today, the newer of that quote and the saved bars (`intraday_quotes`). The feed fetches the bars when it starts (D-070), so nothing more is requested. A ticker without a live quote today still starts from its daily close: a US post-market bar from just after midnight must not move the new day (D-069).
+- **Consequences:** the value, "Dzisiaj" and the end of the 1D curve use the same price. If Yahoo returns no bars for a ticker, the old quote stays until they come. The 5-minute bars end a moment before the closing auction, so the evening's price can differ slightly from the official close, as it does when the app stays open.
+- **Testing:** `test_a_newer_saved_bar_replaces_the_mornings_live_quote`, and the scenario replayed on a copy of the demo data with a fake client.
 
 ---
 

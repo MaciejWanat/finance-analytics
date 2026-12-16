@@ -195,6 +195,7 @@ def update_market_command() -> None:
     An explicit request, so it works in offline mode too (D-031): offline only stops the
     app from going online on its own.
     """
+    from finance_analytics.market.live import update_twins
     from finance_analytics.market.update import update_market
     from finance_analytics.preferences import load_preferences
 
@@ -216,6 +217,13 @@ def update_market_command() -> None:
         click.secho(f"  no Yahoo ticker for {symbol} (add a mapping rule)", fg="yellow")
     for key, message in report.errors.items():
         click.secho(f"  ERROR {key}: {message}", fg="red")
+    try:
+        twins = update_twins(settings)  # what "Estymacja z USA" needs (D-113)
+    except Exception as exc:  # the rest is saved; only the estimate waits
+        click.secho(f"  ERROR quotes for the US estimate: {exc}", fg="red")
+    else:
+        if twins is not None:
+            click.echo(f"Quotes within the last days for the US estimate: {twins.rows} rows.")
 
 
 @main.group("import")

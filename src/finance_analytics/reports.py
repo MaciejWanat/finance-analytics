@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -115,6 +117,31 @@ def holds_us_listed(db_path: Path) -> bool:
         except sqlite3.OperationalError:  # tables not there yet
             return False
     return row is not None
+
+
+def european_etfs(db_path: Path) -> pd.DataFrame:
+    """Every instrument with a US twin, and every other ETF listed outside the US, ever held (D-113): symbol, name,
+    ticker, currency (NULL before the first prices), twin (NULL without one), held (still open)."""
+    return _query(
+        db_path,
+        """
+        SELECT i.xtb_symbol AS symbol, i.name, i.yahoo_ticker AS ticker, t.currency, i.twin,
+               MAX(p.close_time IS NULL) AS held
+        FROM positions p JOIN instruments i ON i.id = p.instrument_id
+        LEFT JOIN ticker_info t ON t.ticker = i.yahoo_ticker
+        WHERE i.twin IS NOT NULL OR (i.category = 'ETF' AND i.xtb_symbol NOT LIKE '%.US')
+        GROUP BY i.id ORDER BY i.xtb_symbol
+        """,
+    )
+
+
+def saved_closes(db_path: Path, tickers: Sequence[str], since: date) -> pd.DataFrame:
+    """The saved daily closes of `tickers` from `since` on: ticker, date, close, oldest first."""
+    marks = ", ".join("?" * len(tickers))
+    frame = _query(db_path, f"SELECT ticker, date, close FROM prices WHERE ticker IN ({marks}) AND date >= ? "
+                            "ORDER BY date", (*tickers, since.isoformat()))
+    frame["date"] = pd.to_datetime(frame["date"])
+    return frame
 
 
 def price_coverage(db_path: Path) -> pd.DataFrame:

@@ -77,13 +77,14 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0012_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0013_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
     - `bonds.py` for `manual/bonds.csv`, `config/bond_series.yaml` and the shipped series files (D-026);
     - `cash.py` for `manual/cash_balances.csv` (bank balances, D-027);
-    - `instruments.py`: asset class of an instrument (rules plus `config/instruments.yaml` overrides, D-040);
+    - `instruments.py`: asset class of an instrument (D-040) and its US twin (D-113): rules plus `config/instruments.yaml`
+      overrides;
     - `manual_csv.py`: shared helpers for the hand-edited CSV files (separator, append, delete, templates);
     - `inbox.py`: the XTB inbox folder (D-028);
     - `sync.py` for import, rebuild (fingerprint of every source file) and reconciliation.
@@ -107,6 +108,8 @@ report, never from memory.
     - `valuation.py`: daily holdings and PLN value of positions, broker cash, bonds and bank cash (D-019, D-026, D-027); `MODEL_VERSION` keys the UI cache.
     - `returns.py`: TWR, XIRR, drawdown, monthly returns (D-022).
     - `today.py`: the "Dzisiaj" tile: which day or US session it shows and its result (D-063, D-067).
+    - `estimate.py`: "Estymacja z USA" on Portfel: European ETFs moved by their US twins after Europe closes, a layer on
+      the valuation like live quotes (D-113).
     - `intraday.py`: the portfolio within one day every 5 minutes (D-070) and over 1T / 1M every hour (D-097),
       anchored to the daily valuation.
     - `attribution.py`: the PLN return split into prices × currencies × other (D-023).

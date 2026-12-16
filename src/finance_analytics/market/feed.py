@@ -6,8 +6,8 @@ delays a page, and writes to `live_quotes`; pages only read the database. Two so
 - **poll**: `live.update_live` every `poll_seconds` (2 minutes at least) while some exchange is in session
   (US pre-market and post-market included), every 5 minutes while only currencies trade, not at all at the
   weekend; after a Yahoo rate limit it pauses for 2 minutes;
-- **stream**: one connection to Yahoo's streaming service, subscribed to the held tickers and FX pairs; Yahoo
-  pushes every new price. Ticks are saved at most once a second; the connection is rebuilt after a drop
+- **stream**: one connection to Yahoo's streaming service, subscribed to every followed symbol (`live.live_symbols`);
+  Yahoo pushes every new price. Ticks are saved at most once a second; the connection is rebuilt after a drop
   (5 s, then longer pauses up to a minute), the subscription follows the holdings every 5 minutes, and tickers
   the stream stays silent about while a market trades are polled every 5 minutes instead.
 

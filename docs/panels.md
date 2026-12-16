@@ -38,7 +38,7 @@ has a section with all five fields.
 - While a market update saves prices (ticker by ticker, in its own thread), `data_version` keeps the market parts it
   had at the start (`valuation.market_update`), so pages value the history again once, when the update is whole.
 - Keys used below: *data version* = `valuation.data_version(db)` + today's date + `MODEL_VERSION`; *live key* =
-  the live prices and rates from `live_quotes` (today's only).
+  the live prices and rates from `live_quotes` (today's only; a newer saved bar of the day replaces one, D-114).
 
 Measured on the demo data on a PC (2026-12-16, `scripts/bench_pages.py`, ms, medians, no network), before and after
 D-111. One redraw of Portfel is `headline()` + `positions()`. On a Raspberry Pi 3 every figure is many times larger.
@@ -61,13 +61,21 @@ Profiled times are about 1.5–2× the real ones.
 
 ## Portfel (`views/portfolio.py`)
 
-- **Refresh:** full run on load and on any filter change (Okres, Filtr, Po inflacji, Podział). A change of Okres
+- **Refresh:** full run on load and on any filter change (Okres, Filtr, Estymacja z USA, Po inflacji, Podział). A change of Okres
   also saves it to `config/settings.yaml` (D-093). The main chart's "Pokaż" (Wynik / Wartość) and
   "S&P 500 dla porównania" rerun only `headline()` (D-092). Two live fragments in
   online mode, `headline()` and `positions()`, every `live_every(preferences)`. Offline: no timer. A fragment run
   that finds a new day, or a change of market pace, reruns the whole page.
 - **Inputs:** `ui.data.load_valuation` (positions, cash ledger, prices, NBP rates, bonds, bank balances,
-  `live_quotes`; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D every 5 minutes; 1T and 1M every hour, D-097), `config/settings.yaml` (also the period it opens on).
+  `live_quotes`, or a newer bar of the day from `intraday_quotes`, D-114; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D every 5 minutes; 1T and 1M every hour, D-097), `config/settings.yaml` (also the period it opens on).
+- **"Estymacja z USA"** (D-113), off by default: one more layer on the valuation, part of `LiveKey` (`estimate`), so
+  every figure kept under that key is either real or estimated, never mixed. A full run reads the portfolio's ETFs, their
+  twins and recent closes once per data version (`ui.data.portfolio_twins`) and checks that some twin has a quote. With
+  the switch on: the factors of the past 40 days (`estimate.past_factors`, about 200 index lookups) once per fetch of
+  bars, hour and data version (`_past_estimate`); the corrected history (`_estimated_history`, 1 entry) once per new set
+  of factors; on every redraw today's estimated prices (`estimate.prices_now`, a few index lookups per ETF), which go
+  in with the live prices; in 1D, 1T and 1M the ETFs' quotes corrected before the curves (`estimate.estimated_quotes`,
+  vector maths over the saved moments). Switched off it costs nothing but the two checks of the full run.
 - **Computed once per data version:** the valuation of the whole history (`_history`); the CPI factor
   (`portfolio_view.price_level`); the S&P 500 in dollars for "Czy pobiłeś giełdę?"
   (`ui.data.load_benchmark(in_pln=False)`, D-090); per filter, the currency gains and daily sources of every day but
@@ -79,7 +87,7 @@ Profiled times are about 1.5–2× the real ones.
 - **Computed on every redraw:** only the key of the figures (`portfolio_view._view_key`: the newest quotes with the
   live S&P 500, two small queries) when nothing in it changed; then the kept tiles, chart and table are drawn again
   (D-111, at most 8 headlines and 4 tables kept, shared by every tab, none holding a valuation). **The key must name
-  everything the figures depend on:** the data version, the live quotes, the day, the filter, "Po inflacji",
+  everything the figures depend on:** the data version, the live quotes, the estimate, the day, the filter, "Po inflacji",
   "Dzisiaj" by US session and the last one opened, the clock in steps of 5 minutes (the hourly axes end "now"), and for
   `headline()` also the period, the theme, the fetches of bars (`market.intraday.version`), the live S&P 500 and, while
   polling, the minute of the last price. When something did change:
@@ -231,7 +239,8 @@ Profiled times are about 1.5–2× the real ones.
 
 ## Dane rynkowe (`views/market.py`)
 
-- **Refresh:** full run on load and after "Pobierz brakujące dane" (`update_market`, then `st.rerun()`). No timer.
+- **Refresh:** full run on load and after "Pobierz brakujące dane" (`update_market`, then `market.live.update_twins` for
+  "Estymacja z USA", D-113, then `st.rerun()`). No timer.
 - **Inputs:** `prices`, `fx_rates`, `cpi_monthly`, `fetch_log` (via `reports`).
 - **Computed once per data version:** nothing cached.
 - **Computed on every redraw:** coverage tables and the price or rate chart of the chosen ticker or currency.
