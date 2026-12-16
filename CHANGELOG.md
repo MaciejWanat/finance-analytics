@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-16
+
 ### Added
 
 - **Optymalizacja podatkowa page:** what is worth selling before the year ends to pay less PIT-38, and the last day to
@@ -14,6 +16,8 @@ All notable changes to this project are listed here. The format follows
   a loss about to expire. Choose between closing chosen positions and oldest first (FIFO), change the list and see the
   tax at once. Positions whose repurchase would cost more than they save are left out. An estimate, not tax advice
   (D-109).
+- Treasury bond series sold in December 2026 (OTS0327, ROR1227, DOR1228, TOS1229, COI1230, EDO1236, ROS1232, ROD1238),
+  so they no longer need an entry in `bond_series.yaml` (D-026).
 
 ### Changed
 
@@ -316,6 +320,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.15.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.15.0
 [0.14.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.14.1
 [0.14.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.14.0
 [0.13.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.13.0
