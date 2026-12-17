@@ -62,13 +62,13 @@ Profiled times are about 1.5–2× the real ones.
 ## Portfel (`views/portfolio.py`)
 
 - **Refresh:** full run on load and on any filter change (Okres, Filtr, Estymacja z USA, Po inflacji, Podział). A change of Okres
-  also saves it to `config/settings.yaml` (D-093). The main chart's "Pokaż" (Wynik / Wartość) and
+  or of Estymacja z USA also saves it to `config/settings.yaml` (D-093, D-115). The main chart's "Pokaż" (Wynik / Wartość) and
   "S&P 500 dla porównania" rerun only `headline()` (D-092). Two live fragments in
   online mode, `headline()` and `positions()`, every `live_every(preferences)`. Offline: no timer. A fragment run
   that finds a new day, or a change of market pace, reruns the whole page.
 - **Inputs:** `ui.data.load_valuation` (positions, cash ledger, prices, NBP rates, bonds, bank balances,
-  `live_quotes`, or a newer bar of the day from `intraday_quotes`, D-114; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D every 5 minutes; 1T and 1M every hour, D-097), `config/settings.yaml` (also the period it opens on).
-- **"Estymacja z USA"** (D-113), off by default: one more layer on the valuation, part of `LiveKey` (`estimate`), so
+  `live_quotes`, or a newer bar of the day from `intraday_quotes`, D-114; the filtered part when the page's "Filtr" is on, D-085, D-087), `reports.filter_options` (the filter's choices), `cpi_monthly` (Po inflacji), `intraday_quotes` (1D every 5 minutes; 1T and 1M every hour, D-097), `config/settings.yaml` (also the period it opens on and the state of Estymacja z USA).
+- **"Estymacja z USA"** (D-113), off by default, then as last left (D-115): one more layer on the valuation, part of `LiveKey` (`estimate`), so
   every figure kept under that key is either real or estimated, never mixed. A full run reads the portfolio's ETFs, their
   twins and recent closes once per data version (`ui.data.portfolio_twins`) and checks that some twin has a quote. With
   the switch on: the factors of the past 40 days (`estimate.past_factors`, about 200 index lookups) once per fetch of

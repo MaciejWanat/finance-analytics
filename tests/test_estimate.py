@@ -29,7 +29,7 @@ from finance_analytics.portfolio.estimate import (
     prices_now,
 )
 from finance_analytics.portfolio.valuation import load_inputs, value_portfolio
-from finance_analytics.preferences import Preferences, save_preferences
+from finance_analytics.preferences import Preferences, load_preferences, save_preferences
 from finance_analytics.sources.instruments import is_hedged, us_twin
 
 WARSAW = ZoneInfo("Europe/Warsaw")
@@ -356,7 +356,7 @@ def open_page(settings, monkeypatch, **state) -> AppTest:
 
 
 def switch(page: AppTest):
-    return next(t for t in page.toggle if t.key == "us_estimate")
+    return next(t for t in page.toggle if t.label == "Estymacja z USA")
 
 
 def test_the_switch_changes_the_page_and_back(portfolio, monkeypatch):
@@ -378,11 +378,35 @@ def test_the_switch_changes_the_page_and_back(portfolio, monkeypatch):
     assert [m.value for m in page.metric] == tiles
 
 
+def test_the_switch_is_remembered(portfolio, monkeypatch):
+    """D-115: the switch is saved in settings.yaml when changed, and the next session opens with it as it was left."""
+    from test_portfolio_view import base_quotes
+
+    store_quotes(portfolio, base_quotes(portfolio), datetime.now(UTC))
+    before = load_preferences(portfolio)
+    try:
+        page = open_page(portfolio, monkeypatch, period="1M")
+        switch(page).set_value(True).run()
+        assert not page.exception, page.exception
+        saved = load_preferences(portfolio)
+        assert saved.us_estimate and saved.model_copy(update={"us_estimate": False}) == before  # nothing else
+        again = open_page(portfolio, monkeypatch, period="1M")
+        assert switch(again).value is True and "szacowane z USA" in " ".join(c.value for c in again.caption)
+        switch(again).set_value(False).run()
+        assert not load_preferences(portfolio).us_estimate
+        assert switch(open_page(portfolio, monkeypatch, period="1M")).value is False
+    finally:
+        save_preferences(portfolio, before)
+
+
 def test_without_twins_or_their_quotes_the_switch_says_why(tmp_path, data_dir, monkeypatch):  # noqa: F811
     settings = Settings(data_dir=tmp_path / "data")
     shutil.copytree(data_dir.data_dir, settings.data_dir)
-    toggle = switch(open_page(settings, monkeypatch, us_estimate=True))
+    save_preferences(settings, Preferences(us_estimate=True))
+    toggle = switch(open_page(settings, monkeypatch))
     assert toggle.disabled and "Pobierz brakujące dane" in toggle.help  # offline, the twins were never fetched
+    # Off while it cannot work, and the choice saved on (D-115) waits for the quotes.
+    assert toggle.value is False and load_preferences(settings).us_estimate
     with closing(sqlite3.connect(settings.db_path)) as conn:
         conn.execute("UPDATE instruments SET twin = NULL")
         conn.execute("UPDATE source_files SET imported_at = 'later'")

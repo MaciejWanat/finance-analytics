@@ -63,7 +63,8 @@ G: dict[str, str] = {
         "Wyłączone: ceny z giełd. Włączone: ETF-y kupione w Europie po zamknięciu swojej giełdy (zwykle 17:30) "
         "zmieniają się dalej tak jak ETF z USA na ten sam indeks, razem z kursem dolara, więc wieczorna sesja w USA "
         "liczy się od razu, a nie dopiero rano. Gdy giełda w Europie jest otwarta, liczy się prawdziwa cena. To "
-        "szacunek: xStation pokazuje wartość bez niego. Dotyczy całej strony i ostatnich 40 dni."
+        "szacunek: xStation pokazuje wartość bez niego. Dotyczy całej strony i ostatnich 40 dni. Wybór zostaje "
+        "zapamiętany, także po ponownym uruchomieniu aplikacji."
     ),
     "us_estimate_on": (
         "Estymacja z USA jest włączona: ETF-y z Europy po zamknięciu swojej giełdy zmieniają się jak ich odpowiedniki "

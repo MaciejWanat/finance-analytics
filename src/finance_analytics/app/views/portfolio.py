@@ -49,14 +49,15 @@ LIVE_EVERY = live_every(preferences)
 
 
 # ------------------------- period, portfolio filter, estimate and inflation switches (scope the whole page)
-def remember_period() -> None:
-    """Portfel opens on the last period chosen (D-093): saved with the other preferences. Not over a broken settings
-    file (the sidebar reports it, and saving would overwrite what the user wrote), and a failed write only loses the
-    memory, not the choice."""
+def remember(name: str) -> None:
+    """Portfel opens on the last period chosen (D-093) and with "Estymacja z USA" as it was left (D-115): the widget
+    `name` is saved as the preference of that name. Not over a broken settings file (the sidebar reports it, and
+    saving would overwrite what the user wrote), and a failed write only loses the memory, not the choice."""
+    chosen = st.session_state.get(name)
     try:
         saved = load_preferences(settings)
-        if saved.period != st.session_state.get("period"):
-            save_preferences(settings, saved.model_copy(update={"period": st.session_state.get("period")}))
+        if getattr(saved, name) != chosen:
+            save_preferences(settings, saved.model_copy(update={name: chosen}))
     except (PreferencesError, OSError):
         pass
 
@@ -65,7 +66,7 @@ def remember_period() -> None:
 period_col, controls_col = st.columns([11, 10], vertical_alignment="bottom")
 with period_col:
     period = st.segmented_control("Okres", RANGES, default=preferences.period if preferences.period in RANGES
-                                  else "Maks.", key="period", required=True, on_change=remember_period,
+                                  else "Maks.", key="period", required=True, on_change=remember, args=("period",),
                                   help=G["periods"] + " " + G["period_remembered"])
 # Filtr, Estymacja z USA and Po inflacji side by side at the right edge, centred on one line. In a narrow window the
 # two switches go below Filtr together. The last one is drawn later, once the CPI is known, into the same place.
@@ -84,8 +85,12 @@ with switches:
     else:
         estimate_help = G["us_estimate_no_twins" if not TWINS.held else "us_estimate_no_quotes_online"
                           if preferences.online else "us_estimate_no_quotes_offline"]
-    ESTIMATE = st.toggle("Estymacja z USA", key="us_estimate", disabled=not quoted, help=estimate_help,
-                         width="content") and quoted
+    if quoted:  # as left last time, also after a restart (D-115)
+        ESTIMATE = st.toggle("Estymacja z USA", value=preferences.us_estimate, key="us_estimate", help=estimate_help,
+                             on_change=remember, args=("us_estimate",), width="content")
+    else:  # off while it cannot work, under its own key: the saved choice waits for the quotes
+        ESTIMATE = st.toggle("Estymacja z USA", value=False, key="us_estimate_unavailable", disabled=True,
+                             help=estimate_help, width="content")
 KEY, live_at = live_key(settings, estimate=ESTIMATE)
 v, _ = load_valuation(settings, part=PART, key=KEY)
 total = v.total

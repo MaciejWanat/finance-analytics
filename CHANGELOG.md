@@ -6,6 +6,11 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Portfel remembers "Estymacja z USA": switched on, it stays on after a page reload and a restart of the app, like the
+  period (D-115).
+
 ## [0.17.0] - 2026-12-17
 
 ### Added

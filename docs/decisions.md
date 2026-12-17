@@ -1340,7 +1340,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Testing:** hand-computed cases in `tests/test_tax_plan.py` and random portfolios that check every proposal against the rules above; a page test in `tests/test_analysis_pages.py`.
 
 ### D-113 "Estymacja z USA": a switch that moves European ETFs by their US twins after Europe closes
-- **Date:** 2026-12-16 · **Status:** Accepted (supersedes D-094, which was never built)
+- **Date:** 2026-12-16 · **Status:** Accepted (supersedes D-094, which was never built); the switch is remembered across sessions since D-115
 - **Context:** on a day when the S&P 500 rose strongly, "Dzisiaj" barely moved: ETFs on US indices bought in London or on Xetra stop trading at 17:30, and the rest of the US session reaches them at the next morning's open. D-094 planned a ninth tile for it. The user wants no more tiles, but a switch like "Po inflacji": either the US twins are taken into account, or the page shows reality.
 - **Decision:**
   - **Switch** "Estymacja z USA" on Portfel, next to "Po inflacji", off by default and kept for the session like it. It changes the whole page: tiles, main chart, "Alokacja dziś" and "Bieżące pozycje". Other pages always show reality. Its tooltip names each held ETF's twin and the ETFs without one. Disabled, with the reason, when no held ETF has a twin or the twins have no quotes yet.
@@ -1360,6 +1360,13 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Decision:** `live.read_live` takes, for each ticker with a live quote of today, the newer of that quote and the saved bars (`intraday_quotes`). The feed fetches the bars when it starts (D-070), so nothing more is requested. A ticker without a live quote today still starts from its daily close: a US post-market bar from just after midnight must not move the new day (D-069).
 - **Consequences:** the value, "Dzisiaj" and the end of the 1D curve use the same price. If Yahoo returns no bars for a ticker, the old quote stays until they come. The 5-minute bars end a moment before the closing auction, so the evening's price can differ slightly from the official close, as it does when the app stays open.
 - **Testing:** `test_a_newer_saved_bar_replaces_the_mornings_live_quote`, and the scenario replayed on a copy of the demo data with a fake client.
+
+### D-115 Portfel remembers "Estymacja z USA"
+- **Date:** 2026-12-17 · **Status:** Accepted (changes D-113's "kept for the session")
+- **Context:** the user turns the estimate on and wants it to stay on: a page reload started a new session with it off.
+- **Decision:** like the period (D-093), the switch is saved as preference `us_estimate` in `config/settings.yaml` when it changes, and Portfel opens with it as it was left, also after a restart. Off until it has been switched on. While it cannot work (no held ETF with a twin, or no quotes of the twins yet) it shows off and disabled, under a widget key of its own, so the saved choice is kept and comes back with the quotes. "Po inflacji" stays per session.
+- **Consequences:** one more key in `settings.yaml`, written locally; nothing leaves the machine (R-015). Leaving Portfel for another page and coming back keeps the switch too.
+- **Testing:** `test_the_switch_is_remembered`; `test_without_twins_or_their_quotes_the_switch_says_why` with the choice saved on.
 
 ---
 
