@@ -18,12 +18,14 @@ import pytest
 from streamlit.testing.v1 import AppTest
 from test_analysis_pages import PAGES, data_dir  # noqa: F401  (a fixture)
 
+from finance_analytics import reports
 from finance_analytics.config import DATA_DIR_ENV, Settings
 from finance_analytics.market.intraday import store_bars, update_intraday
 from finance_analytics.market.live import store_quotes
 from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER, INTRADAY_TICKER
-from finance_analytics.portfolio.slicing import Slice, slice_valuation
-from finance_analytics.portfolio.valuation import Valuation, load_inputs, value_portfolio
+from finance_analytics.portfolio.slicing import Slice, slice_valuation, without_accounts
+from finance_analytics.portfolio.today import today_result
+from finance_analytics.portfolio.valuation import Valuation, load_inputs, market_days, value_portfolio
 from finance_analytics.preferences import Preferences, save_preferences
 
 PERIODS = ["1D", "1T", "1M", "1R", "Maks."]
@@ -191,6 +193,86 @@ def test_a_quote_the_shortcut_cannot_take_values_the_history_again(live, monkeyp
         data._valuation.clear()
 
 
+# ---------------------------------------------------------------------------------------- the "Dzisiaj" sparkline
+
+
+def today_tile(view):
+    return next(tile for tile in view.tiles if tile.label == "Dzisiaj")
+
+
+def investments(settings, v: Valuation) -> tuple[Valuation, pd.Series, frozenset]:
+    """The investments (D-102), their flows by date, and the aliases of the bank accounts."""
+    banks = reports.bank_accounts(settings.db_path)
+    invest = without_accounts(v, frozenset(banks["id"]))
+    return invest, invest.flows.set_index("date")["amount_pln"].sort_index(), frozenset(banks["alias"])
+
+
+@pytest.mark.parametrize("period, us", [("1D", False), ("1T", False), ("Maks.", False), ("Maks.", True)])
+def test_the_today_sparkline_is_its_day_every_five_minutes(live, period, us):
+    """D-117: in every period the tile's day as 1D draws it, as the result since the base close over that close and
+    the day's flows; so it ends at the tile's percentage. Worked out here from the 5-minute values of the day."""
+    from ui.data import cached_valuation, day_of, live_key, load_intraday
+    from ui.portfolio_view import compute_headline, without_weekend
+
+    now = datetime.now(UTC)
+    store_quotes(live, moved(base_quotes(live), 31), now)  # a quote within the day, whatever the hour
+    key, live_at = live_key(live)
+    view = compute_headline(live, page_state(live, period, us=us), key, live_at, now)
+    trend = today_tile(view).trend
+
+    v = cached_valuation(key, WHOLE)
+    invest, flows, banks = investments(live, v)
+    window = day_of(v, by_us_session=us, now=now)
+    rows = load_intraday(live, v, window).rows
+    curve = rows[~rows["account"].isin(banks)].groupby("ts")["value_pln"].sum()
+    capital = invest.total.asof(window.base) + flows[(flows.index > window.base) & (flows.index <= window.day)].sum()
+    expected = without_weekend((curve - capital) / capital, window.day)
+    assert len(expected) > 1
+    assert trend == pytest.approx(expected.round(5).tolist(), abs=1e-9)
+    tile = today_result(invest.total, flows, market_days(v), by_us_session=us, now=now)
+    assert trend[-1] == pytest.approx(tile.change[1], abs=1e-5)
+    assert "co 5 minut" in today_tile(view).series_note and "co 5 minut" in today_tile(view).help
+
+
+def test_without_quotes_of_the_day_the_sparkline_keeps_the_sessions(live):
+    """Offline before a fetch there are no 5-minute quotes of the day: the last month of sessions, as before D-117."""
+    from ui.data import cached_valuation, live_key
+    from ui.portfolio_view import compute_headline
+
+    now = datetime.now(UTC)
+    with closing(sqlite3.connect(live.db_path)) as conn:
+        saved = conn.execute("SELECT ticker, ts, price FROM intraday_quotes").fetchall()
+        conn.execute("DELETE FROM intraday_quotes")
+        conn.commit()
+    try:
+        key, live_at = live_key(live)
+        state = page_state(live, "Maks.")
+        view = compute_headline(live, state, key, live_at, now)
+    finally:
+        with closing(sqlite3.connect(live.db_path)) as conn:
+            conn.executemany("INSERT INTO intraday_quotes (ticker, ts, price) VALUES (?, ?, ?)", saved)
+            conn.commit()
+    v = cached_valuation(key, WHOLE)
+    invest, flows, _ = investments(live, v)
+    sessions = today_result(invest.total, flows, market_days(v), by_us_session=False, now=now).per_day
+    assert today_tile(view).trend == sessions[sessions.index > state.end - pd.Timedelta(days=30)].round(5).tolist()
+    assert "ostatni miesiąc" in today_tile(view).series_note
+
+
+def test_a_session_after_a_weekend_leaves_the_weekend_out():
+    """A US session counted from Friday's close (D-067): Saturday and Sunday would be most of a Monday sparkline."""
+    from ui.portfolio_view import without_weekend
+
+    moments = pd.date_range("2026-12-11 22:00", "2026-12-14 16:00", freq="5min", tz="Europe/Warsaw")  # Fri to Mon
+    kept = without_weekend(pd.Series(1.0, index=moments), pd.Timestamp("2026-12-14")).index
+    friday = pd.date_range("2026-12-11 22:00", "2026-12-12 00:00", freq="5min", tz="Europe/Warsaw")  # to its midnight
+    monday = pd.date_range("2026-12-14 00:05", "2026-12-14 16:00", freq="5min", tz="Europe/Warsaw")
+    assert kept.equals(friday.append(monday))
+    # A day of its own on a weekend (calendar day, something moved on Saturday) keeps all of itself.
+    saturday = pd.date_range("2026-12-12 00:00", "2026-12-13 00:00", freq="5min", tz="Europe/Warsaw")
+    assert without_weekend(pd.Series(1.0, index=saturday), pd.Timestamp("2026-12-12")).index.equals(saturday)
+
+
 # ---------------------------------------------------------------------------------- when nothing is computed again
 
 
@@ -260,10 +342,12 @@ def test_everything_the_figures_depend_on_is_in_the_key(live, counted):
     assert draw(dataclasses.replace(state, period="Maks.", start=state.start - pd.Timedelta(days=300))) == (1, 0)
 
 
-def test_fetched_bars_show_at_once(live, counted):
-    """Offline the bars come with a button (D-031): a fetch that only corrects a price counts too."""
+@pytest.mark.parametrize("period", ["1D", "Maks."])
+def test_fetched_bars_show_at_once(live, counted, period):
+    """Offline the bars come with a button (D-031): a fetch that only corrects a price counts too. In every period,
+    as the sparkline of "Dzisiaj" is the day every 5 minutes (D-117)."""
     draw, _ = counted
-    state = page_state(live, "1D")
+    state = page_state(live, period)
     draw(state)
 
     class Bars:

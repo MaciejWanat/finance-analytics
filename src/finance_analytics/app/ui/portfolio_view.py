@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -30,7 +31,14 @@ from finance_analytics.market.live import index_quote
 from finance_analytics.portfolio import inflation
 from finance_analytics.portfolio.attribution import Gains, gains
 from finance_analytics.portfolio.benchmark import compare, compare_day
-from finance_analytics.portfolio.intraday import Intraday, moment_days, moment_flows, moment_index, pinned
+from finance_analytics.portfolio.intraday import (
+    Intraday,
+    day_window,
+    moment_days,
+    moment_flows,
+    moment_index,
+    pinned,
+)
 from finance_analytics.portfolio.returns import (
     ResultTrends,
     local_results,
@@ -43,7 +51,7 @@ from finance_analytics.portfolio.returns import (
     xirr_curve,
 )
 from finance_analytics.portfolio.slicing import Slice, without_accounts
-from finance_analytics.portfolio.today import day_breakdown, position_day_returns, today_result
+from finance_analytics.portfolio.today import day_breakdown, day_moves, position_day_returns, today_result
 from finance_analytics.portfolio.valuation import Valuation, market_days
 from ui.charts import area_total, intraday_chart, result_chart
 from ui.components import Kpi
@@ -59,6 +67,7 @@ from ui.data import (
     index_day,
     load_benchmark,
     load_day_quotes,
+    load_day_total,
     load_intraday,
     load_span,
     on_history,
@@ -186,8 +195,8 @@ def positions_history(key: LiveKey, part: Slice, real: bool) -> PositionsHistory
 def _view_key(settings: Settings, state: PageState, key: LiveKey, live_at: datetime | None, now: datetime,
               *, headline: bool) -> str:
     """Everything the figures of a fragment depend on, as text (exact: `repr` of a float is). `headline`: the tiles
-    and the chart, which also depend on the period and follow the quotes within the day; the holdings table does not,
-    so a change of the period leaves it as it is."""
+    and the chart, which also depend on the period and follow the quotes within the day (the sparkline of "Dzisiaj"
+    in every period, D-117); the holdings table does not, so a change of the period leaves it as it is."""
     parts = [key, state.end, state.real, sorted(state.part.classes), sorted(state.part.symbols), state.by_us_session,
              pd.Timestamp(now).floor(CLOCK_STEP), last_opened_session(now) if state.by_us_session else None]
     if headline:
@@ -197,7 +206,7 @@ def _view_key(settings: Settings, state: PageState, key: LiveKey, live_at: datet
                    else f"{live_at.astimezone():%H:%M}"),  # shown in the texts
                   # The live S&P 500 is not among `key.live`, as it values nothing, but the comparison follows it.
                   index_quote(settings.db_path) if within_days else None,
-                  intraday_version(settings.db_path, settled(now)) if within_days else None]
+                  intraday_version(settings.db_path, settled(now))]
     return repr(parts)
 
 
@@ -221,6 +230,16 @@ def scaled(v: Valuation, factor: pd.Series | None) -> tuple[pd.DataFrame, pd.Ser
 def weekdays(series: pd.Series) -> pd.Series:
     """Without Saturday and Sunday, like the hourly charts' axes (D-097)."""
     return series[series.index.day_of_week < 5]
+
+
+def without_weekend(series: pd.Series, day: pd.Timestamp) -> pd.Series:
+    """The moments of a day's curve without the Saturday and Sunday before `day` (D-117): a US session counted from
+    Friday's close (D-067) would otherwise spend most of a Monday sparkline on a flat weekend. Moments belong to their
+    day as in `moment_days` (midnight closes the day before); the first and the last always stay."""
+    days = moment_days(series.index)
+    keep = np.asarray((days.day_of_week < 5) | (days == day), dtype=bool)
+    keep[[0, -1]] = True
+    return series[keep]
 
 
 def _short(amount: float) -> str:
@@ -415,6 +434,23 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
     tile = today_result(total, flows, market_days(v), by_us_session=state.by_us_session, now=now)
     session, today, session_returns = tile.day, tile.change, tile.per_day
     today_badges = [(fmt_money(today[0], decimals=0, signed=True), today[0])] if today else []
+    # The tile's sparkline (D-117): its day every 5 minutes, the curve of 1D (the same day, quotes and holdings), as the
+    # result since the base close in the tile's terms. Without 5-minute quotes of that day (offline before a fetch, a
+    # day older than the saved quotes) the sessions of the last month, as before.
+    shown_day = day if day is not None else day_window(tile.day, by_us_session=state.by_us_session, now=now)
+    day_quoted = coverage(settings.db_path, shown_day.start, shown_day.end) is not None
+    today_curve = curve if day_quoted else None
+    if day_quoted and today is not None and curve is None:  # 1D has the curve already
+        # The same sum as 1D's `curve` (`invested`), without laying out every row at every moment: on every new price.
+        today_curve = load_day_total(settings, v, shown_day, load_day_quotes(settings, shown_day, now), key.estimate,
+                                     leave_out=frozenset() if only_banks else bank_aliases)
+        if factor is not None:  # "Po inflacji", like `day_values`
+            today_curve = today_curve * float(factor.get(shown_day.day, 1.0))
+    moves = day_moves(today_curve, total, flows, tile, shown_day.day) if today_curve is not None else None
+    within_day = moves is not None and len(moves) > 1
+    today_trend = (without_weekend(moves, shown_day.day) if within_day
+                   else session_returns[session_returns.index > end - pd.Timedelta(days=30)]).round(5).tolist()
+    course = "tej sesji" if state.by_us_session else "tego dnia"  # what the sparkline is the course of
     # Where today's result came from (D-088): positions without the currency move, bonds, currencies and the rest;
     # first the result without currencies, the number the user cares about most.
     sources = nominal_sources = gained.sources
@@ -437,15 +473,18 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
                      + "\n")
     today_help = (breakdown + G["today"] + (G["today_us_session"] if state.by_us_session else G["today_calendar_day"])
                   + (f" Teraz widać sesję z {fmt_date(session)}." if session < end else "")
+                  + (f" Wykres na kafelku: przebieg {course} co 5 minut." if within_day
+                     else " Wykres na kafelku: wynik każdej sesji z ostatniego miesiąca.")
                   + (" Ceny na żywo ze strumienia." if live_at and state.streaming
                      else f" Ceny na żywo z {live_at.astimezone():%H:%M}." if live_at
                      else " Ceny z ostatnich pobranych notowań.")
                   + (" Kwota w dzisiejszych złotych." if state.real else "")
                   + (" " + G["us_estimate_on"] if key.estimate else ""))
     today_note = ("Wynik każdej sesji giełdy w USA w procentach (TWR), razem z ruchami walut i innych giełd od "
-                  "poprzedniej sesji, bez wpłat i wypłat. Na kafelku: ostatni miesiąc." if state.by_us_session else
+                  "poprzedniej sesji, bez wpłat i wypłat." if state.by_us_session else
                   "Wynik każdej sesji w procentach (TWR dnia), bez wpłat i wypłat. Dni bez notowań (weekendy, święta) "
-                  "są pominięte. Na kafelku: ostatni miesiąc.")
+                  "są pominięte.") + (f" Na kafelku: przebieg {course} co 5 minut." if within_day
+                                      else " Na kafelku: ostatni miesiąc.")
     # The enlarged charts' "1D" (D-076): today every 5 minutes after the daily history, the same curves as the 1D
     # period. Computed only while a chart is open (`Kpi.series_today`), so live redraws do not pay for it. It takes the
     # valuation from the cache by its key: this view is kept for a while and must not keep old valuations with it.
@@ -608,9 +647,8 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
             series_note=f"Wartość wszystkich rachunków, razem z kontami bankowymi, {unit}, {every}"),
         Kpi("Dzisiaj", fmt_pct(today[1], 2) if today else "–",
             delta=None if today else "brak poprzedniej sesji", delta_color="off", badges=today_badges,
-            help=today_help,
-            trend=session_returns[session_returns.index > end - pd.Timedelta(days=30)].round(5).tolist(),
-            trend_kind="pct", trend_water=True, series=session_returns, series_start=start, series_note=today_note),
+            help=today_help, trend=today_trend, trend_kind="pct", trend_water=True, series=session_returns,
+            series_start=start, series_note=today_note),
         Kpi("Wynik w okresie", fmt_money(result, decimals=0, signed=True),
             delta=f"{fmt_pct(twr_period)} TWR" + (" realnie" if state.real else ""),
             help=G["result_period"],
@@ -741,7 +779,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
 
     return Headline(
         tiles=tiles, headings=headings, has_index=shadow is not None, missing_index=missing_index,
-        day_without_quotes=day is not None and coverage(settings.db_path, day.start, day.end) is None,
+        day_without_quotes=day is not None and not day_quoted,  # the shown day is 1D's then
         hours_missing=hourly and hcurve is None, draw=draw,
     )
 

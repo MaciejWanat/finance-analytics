@@ -132,11 +132,22 @@ def _ratios(quotes: pd.DataFrame, columns: list[str], times: pd.DatetimeIndex) -
     return (asof / asof.iloc[-1]).fillna(1.0)
 
 
-def intraday_values(v: Valuation, window: DayWindow, quotes: pd.DataFrame) -> Intraday:
-    """`quotes`: UTC moments x tickers (prices in the main unit, FX as 'USDPLN=X'), e.g. `intraday.read_intraday`."""
+@dataclass(frozen=True)
+class _DayFactors:
+    """The day's rows and what moves each of them: price(t) / price(end) and rate(t) / rate(end), rows x moments."""
+
+    rows: pd.DataFrame  # the day's rows of the daily valuation, with their tickers
+    times: pd.DatetimeIndex  # UTC
+    held: list[str]  # the tickers of the positions
+    p: np.ndarray
+    r: np.ndarray
+    in_rate: np.ndarray  # per row: a foreign currency that moves with its rate
+
+
+def _day_factors(v: Valuation, window: DayWindow, quotes: pd.DataFrame) -> _DayFactors | None:
     rows = v.daily[v.daily["date"] == window.day].copy()
     if rows.empty:
-        return Intraday(pd.DataFrame(columns=ROW_COLUMNS))
+        return None
     start, end = pd.Timestamp(window.start).tz_convert("UTC"), pd.Timestamp(window.end).tz_convert("UTC")
     times = pd.date_range(start.ceil(STEP), end, freq=STEP)
     times = times.union(pd.DatetimeIndex([start, end])).unique()
@@ -146,19 +157,41 @@ def intraday_values(v: Valuation, window: DayWindow, quotes: pd.DataFrame) -> In
     held = sorted(t for t in rows["ticker"].dropna().unique())
     currencies = sorted(c for c in rows["currency"].dropna().unique() if c != "PLN")
     fx_columns = [FX_TICKER.format(currency=c) for c in currencies]
-    quotes = quotes if not quotes.empty else pd.DataFrame()
     price = _ratios(quotes, held, times)
     rate = _ratios(quotes, fx_columns, times)
     rate.columns = currencies
-    missing = sorted(set(rows.loc[rows["ticker"].isin([t for t in held if quotes.empty or t not in quotes.columns
-                                                       or quotes[t].dropna().empty]), "symbol"]))
-
     # Every row times every moment at once (rows x moments), laid out row by row: a frame per row cost a
     # millisecond each, on every live redraw of 1D (D-071).
     ones = np.ones(len(times))
     p = np.vstack([price[t].to_numpy() if isinstance(t, str) else ones for t in rows["ticker"]])
     in_rate = rows["currency"].isin(rate.columns).to_numpy()
     r = np.vstack([rate[c].to_numpy() if ok else ones for c, ok in zip(rows["currency"], in_rate, strict=True)])
+    return _DayFactors(rows, times, held, p, r, in_rate)
+
+
+def day_total(v: Valuation, window: DayWindow, quotes: pd.DataFrame, *,
+              leave_out: frozenset[str] = frozenset()) -> pd.Series:
+    """`intraday_values(...).total` without the rows of the accounts (aliases) in `leave_out`, and without laying out
+    the rows: the sparkline of "Dzisiaj" in every period, on every new price (D-117). Empty without rows that day."""
+    factors = _day_factors(v, window, quotes if not quotes.empty else pd.DataFrame())
+    if factors is None:
+        return pd.Series(dtype=float)
+    keep = ~factors.rows["account"].isin(leave_out).to_numpy()
+    value = factors.rows["value_pln"].to_numpy(dtype=float)[keep, None]
+    moments = factors.times.tz_convert(window.start.tzinfo)
+    return pd.Series((value * factors.p[keep] * factors.r[keep]).sum(axis=0), index=moments, name="value_pln")
+
+
+def intraday_values(v: Valuation, window: DayWindow, quotes: pd.DataFrame) -> Intraday:
+    """`quotes`: UTC moments x tickers (prices in the main unit, FX as 'USDPLN=X'), e.g. `intraday.read_intraday`."""
+    quotes = quotes if not quotes.empty else pd.DataFrame()
+    factors = _day_factors(v, window, quotes)
+    if factors is None:
+        return Intraday(pd.DataFrame(columns=ROW_COLUMNS))
+    rows, times, held, p, r, in_rate = (factors.rows, factors.times, factors.held, factors.p, factors.r,
+                                        factors.in_rate)
+    missing = sorted(set(rows.loc[rows["ticker"].isin([t for t in held if quotes.empty or t not in quotes.columns
+                                                       or quotes[t].dropna().empty]), "symbol"]))
     value = rows["value_pln"].to_numpy(dtype=float)[:, None]
     n = len(times)
 

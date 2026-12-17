@@ -37,6 +37,7 @@ from finance_analytics.portfolio.intraday import (
     DayWindow,
     Intraday,
     Span,
+    day_total,
     day_window,
     intraday_values,
     span_values,
@@ -540,6 +541,13 @@ def load_intraday(settings: Settings, v: Valuation, window: DayWindow, quotes: p
     `v` was valued with (D-113)."""
     quotes = quotes if quotes is not None else load_day_quotes(settings, window)
     return intraday_values(v, window, estimated_quotes(quotes, estimate.twins) if estimate else quotes)
+
+
+def load_day_total(settings: Settings, v: Valuation, window: DayWindow, quotes: pd.DataFrame | None = None,
+                   estimate: Estimate | None = None, *, leave_out: frozenset[str] = frozenset()) -> pd.Series:
+    """`load_intraday(...).total` without the accounts in `leave_out`, cheaper: only the sum at each moment (D-117)."""
+    quotes = quotes if quotes is not None else load_day_quotes(settings, window)
+    return day_total(v, window, estimated_quotes(quotes, estimate.twins) if estimate else quotes, leave_out=leave_out)
 
 
 @dataclass(frozen=True)

@@ -182,8 +182,10 @@ def read_intraday(db_path, start: datetime, end: datetime, *, coarse_before: dat
             return pd.DataFrame()
     if frame.empty:
         return pd.DataFrame()
-    frame["ts"] = pd.to_datetime(frame["ts"], utc=True)
-    return frame.pivot_table(index="ts", columns="ticker", values="price", aggfunc="last").sort_index()
+    frame["ts"] = pd.to_datetime(frame["ts"], utc=True, format="ISO8601")
+    # One row per ticker and minute (the primary key), so a plain pivot: `pivot_table` took most of the time of this
+    # read, which every live redraw does for the current hour (D-117).
+    return frame.pivot(index="ts", columns="ticker", values="price").sort_index()
 
 
 @contextmanager

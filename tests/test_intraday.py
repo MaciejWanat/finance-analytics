@@ -19,6 +19,7 @@ from finance_analytics.market.network import OfflineError
 from finance_analytics.portfolio.intraday import (
     DayWindow,
     Span,
+    day_total,
     day_window,
     intraday_values,
     moment_flows,
@@ -74,6 +75,19 @@ def test_prices_and_rates_move_each_row_relative_to_the_end():
     assert at(total, "2026-01-07 10:00") == pytest.approx(expected)
     expected = position * (108 / 110) * (4.0 / 4.1) + cash * (4.0 / 4.1)
     assert at(total, "2026-01-07 15:00") == pytest.approx(expected)
+
+
+def test_the_day_total_alone_is_the_sum_of_the_rows():
+    """`day_total` (the sparkline of "Dzisiaj", D-117): the same sum as the rows, without the accounts left out."""
+    v = valuation()
+    intra = intraday_values(v, WINDOW, QUOTES)
+    pd.testing.assert_series_equal(day_total(v, WINDOW, QUOTES), intra.total, check_names=False, check_freq=False,
+                                   check_index_type=False, rtol=1e-12)
+    account = intra.rows["account"].iloc[0]
+    assert day_total(v, WINDOW, QUOTES, leave_out=frozenset({account})).abs().max() == 0  # one account: nothing left
+    assert day_total(v, WINDOW, pd.DataFrame()).nunique() == 1  # nothing known: flat
+    before = DayWindow(D("2025-12-01"), D("2025-11-30"), WINDOW.start, WINDOW.end, WINDOW.until)
+    assert day_total(v, before, QUOTES).empty  # nothing held that day
 
 
 def test_currency_part_and_breakdown():

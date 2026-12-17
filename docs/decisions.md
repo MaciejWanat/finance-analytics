@@ -696,7 +696,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** real and nominal TWR agree in shape; amounts that small never come from real money.
 
 ### D-063 "Dzisiaj" tile: the result since the previous session's close
-- **Date:** 2026-11-17 · **Status:** Accepted; the grey date badge removed by D-067, which also adds counting by US sessions as an option (midnight stays the default)
+- **Date:** 2026-11-17 · **Status:** Accepted; the grey date badge removed by D-067, which also adds counting by US sessions as an option (midnight stays the default); the sparkline is the day every 5 minutes since D-117
 - **Context:** the user wants today's gain or loss on Portfel, both as a percentage and as an amount: the percentage as the tile's number, the amount on a badge.
 - **Decision:**
   - The day is the last market day: `valuation.market_days(v)` lists the days on which some price or exchange rate moved (sessions, and today with live quotes). Weekends, holidays and days whose quotes are not fetched yet carry the previous values and are skipped, so the tile shows the last session instead of a false +0,00 %; a grey badge "sesja dd.mm" names it when it is not today. A portfolio without prices or foreign currencies uses the last day.
@@ -747,7 +747,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** unscheduled closures (a national day of mourning, a storm) are not known in advance, so on such a day the clock counts down to an open that does not happen. No new dependency: `tzdata`, which Windows needs for zoneinfo, comes with pandas.
 
 ### D-067 "Dzisiaj" can count US sessions; a setting, midnight by default
-- **Date:** 2026-11-18 · **Status:** Accepted (extends D-063)
+- **Date:** 2026-11-18 · **Status:** Accepted (extends D-063); the sparkline is the session every 5 minutes since D-117
 - **Context:** the biggest moves of the user's portfolio happen between the US open and close. Counted from midnight (D-063), the tile drops the evening's session result at 0:00 and spends the morning on small currency moves. The user asked for a tile that resets with the session, with the old way kept as an option; after trying both, they chose midnight as the default.
 - **Decision:**
   - Preference `today_tile` in `settings.yaml`: `calendar_day` (default, D-063) or `us_session`; on Ustawienia, section "Kafelek „Dzisiaj”", options "Od północy" and "Sesjami giełdy w USA", saved with the other settings.
@@ -888,7 +888,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a redraw every second recomputes the tiles, the value chart and the positions table each time, even when no new price came (e.g. while the stream is silent, D-075).
 
 ### D-078 "1T" (a week) in the period filter
-- **Date:** 2026-11-18 · **Status:** Accepted
+- **Date:** 2026-11-18 · **Status:** Accepted; the sparkline of "Dzisiaj" changed by D-117
 - **Context:** after "1T" in the enlarged chart (D-076) the user wanted a week in the "Okres" filter too.
 - **Decision:** "1T" between "1D" and "1M" on Portfel, Zwroty and Dywidendy (`ui.data.RANGES`): the last 7 days, measured from the close seven days before the last day, like the other periods. A period of up to 14 days (`DAILY_POINTS_DAYS`) gets daily points instead of weekly ones: the tile sparklines on Portfel and Zwroty and the composition bars ("Wartość na koniec każdego dnia"). "Dzisiaj" keeps its last month of sessions.
 - **Verified in the browser** on demo data: Portfel 11.11–18.11 with daily sparklines and daily composition bars; Zwroty with daily sparklines; smoke tests of all three pages with "1T".
@@ -1367,6 +1367,20 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Decision:** like the period (D-093), the switch is saved as preference `us_estimate` in `config/settings.yaml` when it changes, and Portfel opens with it as it was left, also after a restart. Off until it has been switched on. While it cannot work (no held ETF with a twin, or no quotes of the twins yet) it shows off and disabled, under a widget key of its own, so the saved choice is kept and comes back with the quotes. "Po inflacji" stays per session.
 - **Consequences:** one more key in `settings.yaml`, written locally; nothing leaves the machine (R-015). Leaving Portfel for another page and coming back keeps the switch too.
 - **Testing:** `test_the_switch_is_remembered`; `test_without_twins_or_their_quotes_the_switch_says_why` with the choice saved on.
+
+### D-117 The "Dzisiaj" sparkline is the course of its day, every 5 minutes
+- **Date:** 2026-12-17 · **Status:** Accepted (changes the sparkline of D-063, D-067 and D-078)
+- **Context:** the user wants the tile's sparkline to show how the portfolio moves today, at the finest grain there is. It showed each session's result over the last month: for today that is the tile's own number, and the whole series stays in "Pełny wykres".
+- **Decision:**
+  - In every period the sparkline is the tile's day (or US session, D-067) every 5 minutes: the curve of 1D (D-070) with the same window, quotes and holdings, of the investments (D-102), with "Estymacja z USA" (D-113) and "Po inflacji" as on the tile. In 1D it is the curve the page has already; in the other periods `intraday.day_total`, the same sum without laying out every row at every moment.
+  - Each moment as the tile's result: (value − base close − flows) / (base close + flows), with the flows after the base close up to that day (`today.day_moves`). The last point is the tile's percentage: exactly for a calendar day, and for a US session over several days while no money came in between them. The water fill stays: green above zero, red below. The first point is not exactly zero (market prices and rates against the base's closes and NBP rates), as on 1D.
+  - Not resampled: a point every 5 minutes and one for "now", up to 289 a day. A US session counted from Friday's close leaves Saturday and Sunday out (`portfolio_view.without_weekend`), so a Monday's sparkline is not mostly flat; what moved over the weekend shows as a step.
+  - Without 5-minute quotes in the day's window (the test of 1D's "Brak notowań z tego dnia", `intraday.coverage`) or without a base close, it is the last month of sessions as before. The tooltip and the chart note say which one the tile shows.
+  - "Pełny wykres" stays the result of every session, without a 1D from the day (`Kpi.series_today`): a day's course does not continue a series of daily results.
+  - The figures' key (`portfolio_view._view_key`) takes the fetches of bars (`market.intraday.version`) in every period, not only in 1D, 1T and 1M.
+  - `market.intraday.read_intraday` uses `pivot` instead of `pivot_table`: the primary key gives one row per ticker and minute, and the pivot was most of the read of the current hour that every live redraw does.
+- **Consequences:** outside 1D a new price costs the headline about 15 ms more (measured apart on the demo), 1D nothing more; a redraw without a new price makes one more small query (the version). The tile sends up to ~14 KB per redraw late in the day instead of ~3.5 KB. The sparkline's hover keeps one decimal (`charts.SPARK_HOVER`), like the other percentage sparklines.
+- **Testing:** `test_the_today_sparkline_is_its_day_every_five_minutes` (1D, 1T, Maks. and a US session: the 1D values worked out from the rows, ending at the tile's percentage), `test_without_quotes_of_the_day_the_sparkline_keeps_the_sessions`, `test_a_session_after_a_weekend_leaves_the_weekend_out`, `test_fetched_bars_show_at_once` also in Maks., `test_the_day_total_alone_is_the_sum_of_the_rows`.
 
 ---
 

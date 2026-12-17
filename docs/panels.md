@@ -89,8 +89,9 @@ Profiled times are about 1.5–2× the real ones.
   (D-111, at most 8 headlines and 4 tables kept, shared by every tab, none holding a valuation). **The key must name
   everything the figures depend on:** the data version, the live quotes, the estimate, the day, the filter, "Po inflacji",
   "Dzisiaj" by US session and the last one opened, the clock in steps of 5 minutes (the hourly axes end "now"), and for
-  `headline()` also the period, the theme, the fetches of bars (`market.intraday.version`), the live S&P 500 and, while
-  polling, the minute of the last price. When something did change:
+  `headline()` also the period, the theme, the fetches of bars (`market.intraday.version`, in every period since the
+  sparkline of "Dzisiaj" is its day every 5 minutes, D-117), the live S&P 500 and, while polling, the minute of the last
+  price. When something did change:
   - `headline()` (`portfolio_view.compute_headline`): live valuation (`apply_live`, cached per live key, 2 entries);
     `total`, flows, TWR, underwater and "Dzisiaj" over the whole history, the last day of the currency gains and of the
     breakdown by source (`Gains.with_last_day`, D-088); the shadow S&P 500
@@ -115,13 +116,21 @@ Profiled times are about 1.5–2× the real ones.
     before the current hour cached per `market.intraday.version` (the number of fetches, one query), the current hour read fresh,
     then `span_values` (every daily row × its day's hours, vectorised; ~26 000 rows in 1M), the pin to the period's
     figures, `moment_index`, and the hourly shadow S&P 500 (`benchmark.compare` once more on the hourly values).
-    Measured on the demo: ~35 ms (1T), ~50 ms (1M) on top of the daily work.
+    Measured on the demo: ~35 ms (1T), ~50 ms (1M) on top of the daily work. In every period the sparkline of
+    "Dzisiaj" (D-117): the tile's day every 5 minutes, the same curve as 1D's (in 1D that curve itself). Elsewhere
+    one `coverage` query, `load_day_quotes` (the same cache as 1D's; `read_intraday` pivots the current hour's rows
+    with a plain `pivot`, the primary key being one row per ticker and minute) and `intraday.day_total` (the rows ×
+    moments as numpy sums, without laying out the long frame of `intraday_values`), then `today.day_moves` (the
+    result since the base close over that close and the day's flows) and `without_weekend`. Without 5-minute quotes
+    of that day: the last month of sessions, as before. Measured apart on the demo: ~15 ms per new price (the quotes
+    ~7, the sum ~6), against ~25 ms with `intraday_values`.
   - `positions()` (`portfolio_view.compute_positions`): holdings on the last day, the last point of the 90-day result
     trends, "Wynik %" in the instrument's currency (the kept cost against today's value), "Dzisiaj %" per position
     (`today_result` for the day and its base close, then `today.position_day_returns`, two group-bys). The table and
     its search are drawn on every run.
 - **Sent to the browser:** per `headline()` run: eight KPI tiles in two rows of four (D-092, D-095), with sparklines
-  (~3.5 KB each) and the main chart (~44 KB on Maks.). Per `positions()` run: the holdings table (~55 KB with 26 positions), every row shown (D-082). Whole page ~142 KB
+  (~3.5 KB each; "Dzisiaj" up to ~14 KB late in the day, a point every 5 minutes, D-117) and the main chart (~44 KB
+  on Maks.). Per `positions()` run: the holdings table (~55 KB with 26 positions), every row shown (D-082). Whole page ~142 KB
   (Maks.), ~117 KB (1D), measured before D-092 (one chart fewer since, and the allocation is plain HTML instead of a chart, D-096). The main chart, the
   sparklines and the "Pełny wykres" dialog are live charts
   (`ui.live_chart`, D-072): the same chart takes each new figure with `Plotly.react`, so it never disappears. Zoom

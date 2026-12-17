@@ -10,6 +10,10 @@ All notable changes to this project are listed here. The format follows
 
 - Portfel remembers "Estymacja z USA": switched on, it stays on after a page reload and a restart of the app, like the
   period (D-115).
+- The sparkline of "Dzisiaj" on Portfel shows how the day it describes went, every 5 minutes, in every period: the
+  same course as 1D, as the result since the previous close (or session), ending at the tile's percentage. Without
+  5-minute quotes of that day (offline before a fetch) it keeps the last month of sessions. On a Monday counted by US
+  sessions the weekend is left out (D-117).
 
 ## [0.17.0] - 2026-12-17
 

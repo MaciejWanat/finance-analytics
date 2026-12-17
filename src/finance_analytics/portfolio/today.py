@@ -19,7 +19,7 @@ from datetime import datetime
 import pandas as pd
 
 from finance_analytics.market.hours import last_opened_session, previous_trading_day, session_of
-from finance_analytics.portfolio.returns import chained_returns, change_since, daily_returns
+from finance_analytics.portfolio.returns import MIN_CAPITAL, chained_returns, change_since, daily_returns
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,26 @@ def today_result(
     per_day = chained_returns(returns, session)
     until = min(day, end)
     return Today(day, change_since(values, flows, base, until), per_day[per_day.index.isin(shown)], base, until)
+
+
+def day_moves(
+    curve: pd.Series, values: pd.Series, flows: pd.Series, tile: Today, day: pd.Timestamp
+) -> pd.Series | None:
+    """The tile's result during its day, for its sparkline (D-117). `curve`: the value of `day` every 5 minutes
+    (`intraday.Intraday.total`), which holds the holdings of `day` from its first moment and ends at the daily value
+    of `day`. Each moment as the return since the base close in the tile's terms:
+
+        (value − base close − flows) / (base close + flows)
+
+    with the flows after the base close up to `day`, so the last moment is the tile's percentage (one day's TWR; over
+    several days of a US session the same while no money came in between). None without a base close or capital."""
+    if tile.change is None or tile.base is None or curve.empty:
+        return None
+    added = float(flows[(flows.index > tile.base) & (flows.index <= day)].sum())
+    capital = float(values.asof(tile.base)) + added
+    if not capital > MIN_CAPITAL:  # also NaN: no close at the base
+        return None
+    return (curve - capital) / capital
 
 
 def position_day_returns(daily: pd.DataFrame, base: pd.Timestamp | None, day: pd.Timestamp) -> pd.Series:
