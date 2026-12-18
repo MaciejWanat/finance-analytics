@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-18
+
 ### Added
 
 - **"Portfele modelowe" page**, after Porównanie. It sets today's allocation beside the nine ready-made portfolios of
@@ -377,6 +379,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.18.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.0
 [0.17.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.17.0
 [0.16.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.16.0
 [0.15.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.15.0
