@@ -178,9 +178,10 @@ G: dict[str, str] = {
         "godziny). Widać, jak zmieniał się skład portfela w wybranym okresie."
     ),
     "asset_class": (
-        "Rodzaj aktywa: akcje, ETF (fundusz notowany na giełdzie), metale szlachetne, obligacje, gotówka. "
+        "Rodzaj aktywa: akcje, ETF (fundusz notowany na giełdzie), metale szlachetne, obligacje, gotówka, krypto. "
         "Metale szlachetne to ETC, ETN i ETF z nazwą kruszcu (złoto, srebro, platyna, pallad); fundusze "
-        "spółek wydobywczych zostają w ETF. Inne to pozostałe ETC i ETN, np. na bitcoina albo ropę. "
+        "spółek wydobywczych zostają w ETF. Krypto to ETC, ETN i ETF na bitcoina, ethereum i inne kryptowaluty; "
+        "fundusze spółek z branży (górnicy, blockchain) zostają w ETF. Inne to pozostałe ETC i ETN, np. na ropę. "
         "Klasę pojedynczego tickera zmienisz w pliku config/instruments.yaml w katalogu danych."
     ),
     "etf": "ETF to fundusz notowany na giełdzie, zwykle odwzorowujący indeks (np. S&P 500, MSCI World).",
@@ -692,5 +693,59 @@ G: dict[str, str] = {
     "tax_bill": (
         "Droga od wyniku sprzedaży do podatku, teraz i po sprzedaży pozycji z listy. Podatek od dywidend liczy się "
         "osobno i strata go nie zmniejsza (strona Dywidendy)."
+    ),
+    # --- "Portfele modelowe" (R-017, D-116) ---------------------------------------------------------------------------
+    "model_choice": (
+        "Gotowe portfele z kalkulatora portfela Marcina Iwucia, pogrupowane jak w źródle: ostrożne, umiarkowane i "
+        "agresywne. To przykłady, nie rekomendacja. Własny model dopiszesz w pliku config/model_portfolios.yaml w "
+        "katalogu danych: nazwa i udziały klas w procentach, np. {equity_global: 70, edo: 30}. Pod kluczem gotowego "
+        "portfela możesz tam też wpisać jego nowsze udziały."
+    ),
+    "model_bank_cash": (
+        "Gotówka z kont bankowych liczy się razem z rachunkami XTB i obligacjami. Wyłącz, jeśli to poduszka "
+        "finansowa: portfele modelowe jej nie obejmują, więc porównasz wtedy same inwestycje."
+    ),
+    "model_closest": (
+        "Model, do którego Twój portfel jest najbliżej, liczony na pięciu grupach: akcje, obligacje, złoto i "
+        "surowce, gotówka, krypto. Grupy decydują o ryzyku portfela; dokładny podział na klasy pokazuje tabela niżej. "
+        "Żaden z gotowych modeli nie ma krypto, więc liczy się ono jako różnica od każdego z nich."
+    ),
+    "model_distance": (
+        "Jaką część portfela trzeba by przenieść do innych klas, żeby mieć dokładnie udziały wybranego modelu. 0% to "
+        "portfel taki jak model, 100% to portfel bez niczego wspólnego z modelem."
+    ),
+    "model_shift": (
+        "Ile sprzedać i ile kupić w każdej klasie, żeby portfel o dzisiejszej wartości miał udziały modelu. Sprzedaż "
+        "i zakup sumują się do zera. To, co jest poza modelem albo bez klasy, sprzedaje się w całości."
+    ),
+    "model_buy": (
+        "Ile dokupić w każdej klasie, żeby dojść do udziałów modelu bez sprzedawania czegokolwiek. Najpierw płaci za "
+        "to gotówka, która w modelu nie ma miejsca (np. wolne środki na rachunku XTB); reszta to nowe pieniądze. To, "
+        "co jest poza modelem albo bez klasy, zostaje."
+    ),
+    "model_deposit": (
+        "Jak podzielić wpłatę, żeby portfel był jak najbliżej modelu bez sprzedawania: pieniądze idą do klas, których "
+        "brakuje najbardziej, i żadna nie przekracza swojego udziału."
+    ),
+    "model_counted": (
+        "Twoje klasy policzone w klasach modelu. Klasa trafia do najbliższej szerszej klasy modelu (np. akcje USA do "
+        "akcji rynków rozwiniętych). Akcje globalne przy modelu z rynkami rozwiniętymi i wschodzącymi dzielą się "
+        "90/10, mniej więcej jak indeks MSCI ACWI. „≈” oznacza przybliżenie: model nie ma takiej klasy, więc liczy "
+        "się w jego klasach z tej samej grupy, np. EDO jako obligacje USA. Klasa z grupy, której model w ogóle nie ma "
+        "(np. gotówka albo złoto przy Klasyku 60/40), jest „poza modelem”: model chce jej 0%, więc przesunięcie ją "
+        "sprzedaje, a gotówka idzie najpierw na zakupy."
+    ),
+    "model_classes": (
+        "Klasę instrumentu ustala aplikacja: akcje po giełdzie, fundusze po indeksie lub rynku w nazwie, obligacje "
+        "skarbowe po typie (EDO, COI, ROS i ROD liczą się jako EDO, pozostałe jako obligacje polskie), a gotówka z "
+        "rachunków XTB i kont bankowych to klasa Gotówka (w źródle: depozyt). Krypto to klasa spoza źródła, z "
+        "własną grupą: możesz ją dodać do własnego modelu (crypto). Błędną klasę poprawisz w pliku "
+        "config/instruments.yaml, np. ABCD.UK: {model_class: equity_us}. "
+        "Fundusze lewarowane i to, czego reguły nie znają, zostają bez klasy."
+    ),
+    "model_ranking": (
+        "Modele według profilu ryzyka, w każdym od najbliższego Twojemu portfelowi; kliknięcie nagłówka zmienia "
+        "kolejność. Różnica w grupach to porównanie akcji, obligacji, złota i surowców oraz "
+        "gotówki; różnica w klasach uwzględnia też podział wewnątrz grup."
     ),
 }

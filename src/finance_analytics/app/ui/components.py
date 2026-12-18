@@ -408,6 +408,7 @@ def table(
     search: str | None = None,
     height: Literal["auto", "content"] = "auto",
     marks: Sequence[str] | None = None,
+    plus: Sequence[str] = (),
 ) -> None:
     """A dataframe with Polish number formatting that still sorts numerically.
 
@@ -422,6 +423,9 @@ def table(
     labels: column -> header text; helps: column -> tooltip on the header (texts from
     ui/glossary.py). Empty cells show as "–" instead of None/NaN, unless a column has
     an explicit label in missing_labels.
+
+    plus: number or percent columns shown with "+" before a positive value but in ink, not green or red: a
+    difference from a target, which is neither a gain nor a loss (e.g. the share of a class against a model).
 
     marks: one colour per row: a first, unnamed column with a dot in that colour, the key of a chart's series
     (the text next to it stays in ink).
@@ -446,13 +450,16 @@ def table(
     datetimes = [labels.get(col, col) for col in datetimes]
     percents = [labels.get(col, col) for col in percents]
     trends = [labels.get(col, col) for col in trends]
+    plus = {labels.get(col, col) for col in plus}
     missing_labels = {labels.get(col, col): text for col, text in (missing_labels or {}).items()}
     # One format() call: each call with a dict resets every column it does not name.
     formatters: dict[str, object] = {
-        col: (lambda v, d=d: v if isinstance(v, str) else fmt_number(v, d)) for col, d in numbers.items()
+        col: (lambda v, d=d, sg=col in plus: v if isinstance(v, str) else fmt_number(v, d, signed=sg))
+        for col, d in numbers.items()
     }
     formatters |= {col: (lambda v: v if isinstance(v, str) else v.strftime("%Y-%m-%d %H:%M")) for col in datetimes}
-    formatters |= {col: (lambda v, sg=col in signed: v if isinstance(v, str) else fmt_pct(v, 1, signed=sg))
+    formatters |= {col: (lambda v, sg=col in signed or col in plus: v if isinstance(v, str)
+                         else fmt_pct(v, 1, signed=sg))
                    for col in percents}
     formatters |= {col: (lambda v: str(v)) for col in df.columns if col not in formatters and col not in trends}
     source = df.copy()  # the values as given: the sign colours come from them

@@ -77,21 +77,24 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0013_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0015_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
     - `bonds.py` for `manual/bonds.csv`, `config/bond_series.yaml` and the shipped series files (D-026);
     - `cash.py` for `manual/cash_balances.csv` (bank balances, D-027);
-    - `instruments.py`: asset class of an instrument (D-040) and its US twin (D-113): rules plus `config/instruments.yaml`
-      overrides;
+    - `instruments.py`: asset class of an instrument (D-040, crypto D-118), its US twin (D-113) and its model class (D-116): rules plus
+      `config/instruments.yaml` overrides;
+    - `model_portfolios.py`: the model portfolios shipped in `resources/model_portfolios.yaml` and the user's own in
+      `config/model_portfolios.yaml`, checked (D-116);
     - `manual_csv.py`: shared helpers for the hand-edited CSV files (separator, append, delete, templates);
     - `inbox.py`: the XTB inbox folder (D-028);
     - `sync.py` for import, rebuild (fingerprint of every source file) and reconciliation.
   - `reports.py`: read-only queries for the UI.
   - `mock/`: synthetic data generators (XTB export, demo bond purchases, demo bank balances).
   - `resources/`: public data shipped with the app (bond series parameters, official bond rates, NBP
-    reference rate history), built from official sources (D-026). The only CSVs allowed in the repo.
+    reference rate history), built from official sources (D-026), and the published model portfolios (D-116). The only
+    CSVs allowed in the repo.
   - `market/`: **the only package allowed to use the network**; a test enforces this. Contents:
     - `network.py`: the online/offline gate. Every network entry point calls `require_online` first;
     - `update.py`: works out what the portfolio needs (tickers, currencies of accounts, bank balances and prices) and runs the incremental update;
@@ -122,10 +125,12 @@ report, never from memory.
     - `tax.py`: PIT-38 estimates: gains of each lot at NBP D-1, yearly netting, selling everything today (D-100).
     - `tax_plan.py`: "Optymalizacja podatkowa": what to sell before the year ends, chosen positions or FIFO (D-109),
       only as many shares as needed and only what XTB can carry out (D-112).
+    - `model_portfolios.py`: "Portfele modelowe": the 16 asset classes of the model portfolios (crypto included, D-118) and their nesting; today's
+      allocation counted in a model's classes, its distance from each model, and what is missing (D-116).
 - `src/finance_analytics/app/`: thin Streamlit UI, in Polish. Shipped inside the package as data files (every file must
   match `[tool.setuptools.package-data]`, a test checks it); `fa ui` runs Streamlit from this folder so its
   `.streamlit/config.toml` (theme, privacy settings, D-011) applies. Its modules import each other as `ui.*`.
-  - `main.py`: navigation (Analiza: Portfel, Zwroty, Porównanie, Co by było, gdyby…, Optymalizacja podatkowa, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
+  - `main.py`: navigation (Analiza: Portfel, Zwroty, Porównanie, Portfele modelowe, Co by było, gdyby…, Optymalizacja podatkowa, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
     Aplikacja: Ustawienia; Deweloper with `--dev`) and the sidebar fragment (inbox check, online refresh, mode badge).
   - `views/`: one page per file.
   - `ui/`: the design layer. Pages build everything through it:

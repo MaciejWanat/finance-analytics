@@ -264,6 +264,11 @@ def account_kinds(db_path: Path) -> dict[str, str]:
     return dict(zip(df["id"], df["kind"], strict=True))
 
 
+def model_classes(db_path: Path) -> pd.DataFrame:
+    """Every XTB instrument with its class of the model portfolios (D-116): symbol, name, model_class (None: none)."""
+    return _query(db_path, "SELECT xtb_symbol AS symbol, name, model_class FROM instruments ORDER BY xtb_symbol")
+
+
 def bank_accounts(db_path: Path) -> pd.DataFrame:
     return _query(db_path, "SELECT id, alias, institution, currency FROM accounts WHERE kind = 'bank' ORDER BY alias")
 

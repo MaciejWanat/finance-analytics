@@ -505,10 +505,11 @@ def _write(conn, settings: Settings, accounts, parsed, result: SyncResult) -> No
         ticker = yahoo_ticker(symbol, ticker_overrides)
         asset_class = instrument_files.classify(symbol, info["name"], category, overrides)
         twin = instrument_files.us_twin(symbol, info["name"], category, overrides)
+        model_class = instrument_files.model_class(symbol, info["name"], category, asset_class, overrides)
         instrument_ids[symbol] = conn.execute(
-            "INSERT INTO instruments (xtb_symbol, name, category, asset_class, yahoo_ticker, twin) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (symbol, info["name"], category, asset_class, ticker, twin),
+            "INSERT INTO instruments (xtb_symbol, name, category, asset_class, yahoo_ticker, twin, model_class) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (symbol, info["name"], category, asset_class, ticker, twin, model_class),
         ).lastrowid
         if ticker is None:
             issue(None, None, "warning", f"{symbol}: no rule maps this ticker to Yahoo yet (YAHOO_SUFFIX in "

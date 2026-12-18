@@ -59,7 +59,7 @@ from finance_analytics.preferences import Preferences, PreferencesError, load_pr
 from finance_analytics.sources.instruments import is_hedged
 from ui.components import empty_state
 from ui.glossary import G
-from ui.theme import ASSET_CLASS_LABELS, OTHER_LABEL, Mode, color_map
+from ui.theme import ASSET_CLASS_LABELS, OTHER_LABEL, Mode, asset_class_colors, color_map
 
 RANGES = ["1D", "1T", "1M", "3M", "YTD", "1R", "3L", "Maks."]
 ONE_DAY = "1D"  # the day of the "Dzisiaj" tile, every 5 minutes (D-070)
@@ -129,7 +129,7 @@ def composition(daily: pd.DataFrame, column: str, mode: Mode, *, only_today: boo
         wide[OTHER_LABEL] = wide.drop(columns=kept).sum(axis=1)
         wide, parts = wide[kept + [OTHER_LABEL]], kept + [OTHER_LABEL]
     if column == "asset_class":
-        colors = color_map([label for label in ASSET_CLASS_LABELS.values() if label != OTHER_LABEL], mode)
+        colors = asset_class_colors(mode)
     else:
         colors = color_map([p for p in parts if p != OTHER_LABEL], mode)
     return Composition(wide=wide, parts=parts, colors=colors, column=column)

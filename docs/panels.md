@@ -170,6 +170,21 @@ Profiled times are about 1.5–2× the real ones.
   chosen series (at most 8) its daily value, TWR index, result and drawdown; the S&P 500 line; 1D: `load_intraday` once for the whole portfolio, then the 5-minute values grouped per series.
 - **Sent to the browser:** the whole page on each run: period control, series picker, one line chart, one table.
 
+## Portfele modelowe (`views/model_portfolios.py`)
+
+- **Refresh:** full run on load and on any change of Model, Z gotówką w banku or Wpłata do podziału. Live quotes are
+  read but do not rerun it: not in `main.LIVE_PAGES` and no fragments (D-116).
+- **Inputs:** `load_valuation` (with live quotes online), only its last day; `reports.model_classes` (the class of
+  every instrument, set at sync), `reports.bank_accounts`; `config/model_portfolios.yaml` with the shipped
+  `resources/model_portfolios.yaml` (`sources.model_portfolios.load_models`); `config/instruments.yaml` (which classes
+  the user set, for the list at the bottom).
+- **Computed once per data version:** only the valuation.
+- **Computed on every redraw:** the class of each of today's rows (`classify_rows`), the distance from every model
+  (`ranking`: nine models, a few milliseconds), the chosen model's mapping and its gaps (`map_to_model`, `gaps`).
+- **Sent to the browser:** the whole page on each run: four tiles without charts, one bar chart of at most 20 pairs of
+  bars (the model's classes, what it lacks by class held, "Bez klasy"), the table per class, the ranking of the models
+  and the list of holdings in an expander.
+
 ## Co by było, gdyby… (`views/what_if.py`)
 
 - **Refresh:** full run on load and on any change of Okres, Podatki, Po inflacji, Pokaż, Typ obligacji or the goal

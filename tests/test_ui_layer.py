@@ -89,6 +89,42 @@ def test_category_bars_one_column_per_part_with_shares():
     assert not fig.layout.showlegend
 
 
+def test_paired_bars_two_series_per_part_in_the_given_order():
+    from ui.charts import APART, paired_bars
+    from ui.theme import TOKENS
+
+    own = pd.Series({"Akcje": 0.6, "Złoto": 0.1, "Obligacje": 0.3})
+    model = pd.Series({"Akcje": 0.8, "Obligacje": 0.2})
+    fig = paired_bars(own, model, names=("Twój portfel", "Model"), mode="dark", amounts=own * 1000,
+                      apart="Poza modelem", apart_note="model ich nie ma")
+    first, second = fig.data
+    assert list(first.y) == ["Akcje", "Obligacje", "Złoto"]  # what the model lacks goes last
+    assert list(second.y) == ["Akcje", "Obligacje"] and list(second.x) == [0.8, 0.2]  # no bar where it has none
+    # A pair shares its row; a lone bar sits in the middle of its own.
+    assert list(first.offset) == [-first.width, -first.width, -first.width / 2] and second.offset == 0
+    assert (first.marker.color, second.marker.color) == TOKENS["dark"].series[:2]
+    assert fig.layout.showlegend and fig.layout.barmode == "overlay"
+    assert "zł" in first.hovertemplate and "zł" not in second.hovertemplate
+    # A heading row "Poza modelem" before the group, a line above it and a shaded band behind the group.
+    assert list(fig.layout.yaxis.categoryarray) == ["Akcje", "Obligacje", APART, "Złoto"]
+    assert "<b>Poza modelem</b>" in fig.layout.yaxis.ticktext[2]
+    # Labels past the bars' ends (share, and the amount for the portfolio), on an axis up to the longest bar.
+    assert first.textposition == second.textposition == "outside" and not first.cliponaxis
+    assert "zł" in first.texttemplate and "zł" not in second.texttemplate
+    assert tuple(fig.layout.xaxis.range) == (0, 0.8) and fig.layout.margin.r > 0
+    full = paired_bars(pd.Series({"A": 0.9}), pd.Series({"A": 1.0}), names=("a", "b"), mode="light")
+    assert tuple(full.layout.xaxis.range) == (0, 1.0)  # 100 % at most
+    assert fig.layout.yaxis.ticklabelstandoff == 10  # a gap between the names and the bars, the same on every row
+    line = next(s for s in fig.layout.shapes if s.type == "line")
+    assert line.y0 == line.y1 == 1.5
+    assert {(s.y0, s.y1) for s in fig.layout.shapes if s.type == "rect"} == {(1.5, 3.5)}
+    assert [a.text for a in fig.layout.annotations] == ["model ich nie ma"]
+    # Nothing lacking, or nothing else: no group.
+    for other in (own, model.iloc[:0]):
+        plain = paired_bars(own, other, names=("a", "b"), mode="light", apart="x")
+        assert not plain.layout.shapes and APART not in plain.layout.yaxis.categoryarray
+
+
 def test_every_glossary_key_used_by_pages_exists():
     import re
 
@@ -315,6 +351,31 @@ def test_one_week_period_starts_seven_days_back():
     assert period_start("1T", pd.Timestamp("2026-11-15"), end) == pd.Timestamp("2026-11-15")
 
 
+def test_table_plus_shows_the_sign_without_the_colours_of_a_gain():
+    """A difference from a target (D-116) is neither good nor bad: "+" and "−", but in ink."""
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        import pandas as pd
+        import streamlit as st
+        from ui import components
+
+        shown, original = [], st.dataframe
+        st.dataframe = lambda styler, **kw: shown.append(styler.to_html()) or original(styler, **kw)
+        try:
+            components.table(pd.DataFrame({"diff": [0.036, -0.036], "shift": [2500.0, -2500.0]}),
+                             percents=["diff"], numbers={"shift": 0}, plus=["diff", "shift"])
+        finally:
+            st.dataframe = original
+        st.session_state["html"] = shown[0]
+
+    at = AppTest.from_function(page, default_timeout=30).run()
+    assert not at.exception
+    html = at.session_state["html"]
+    assert all(text in html for text in ("+3,6%", "\u22123,6%", "+2\u00a0500", "\u22122\u00a0500"))
+    assert "color:" not in html
+
+
 def test_table_marks_put_a_coloured_dot_before_each_row():
     from streamlit.testing.v1 import AppTest
 
@@ -404,6 +465,10 @@ def test_composition_folds_past_eight_parts_and_keeps_colours_by_part():
     by_class = composition(rows.assign(asset_class=["stock", "etf"] * 10), "asset_class", "dark")
     assert set(by_class.parts) == {ASSET_CLASS_LABELS["stock"], ASSET_CLASS_LABELS["etf"]}
     assert by_class.colors[ASSET_CLASS_LABELS["etf"]] == TOKENS["dark"].series[1]  # fixed class order, D-040
+    # Crypto (D-118): a colour of its own, slot 7 (slot 6 is too close to the bonds), and the older classes kept theirs.
+    expected = {"stock": 0, "etf": 1, "bond": 2, "precious_metals": 3, "cash": 4, "crypto": 6}
+    assert {c: TOKENS["dark"].series.index(by_class.colors[ASSET_CLASS_LABELS[c]]) for c in expected} == expected
+    assert by_class.colors[OTHER_LABEL] == TOKENS["dark"].other
     # Rows of another grain (1D) fall into the same parts, the rest into "Inne".
     hourly = rows[rows.date == days[1]].rename(columns={"date": "ts"})
     folded = parts.fold(hourly, "ts")

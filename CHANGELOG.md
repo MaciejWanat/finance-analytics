@@ -6,6 +6,27 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **"Portfele modelowe" page**, after Porównanie. It sets today's allocation beside the nine ready-made portfolios of
+  Marcin Iwuć's portfolio calculator (cautious, moderate, aggressive): which one is closest, the shares per class side
+  by side, and what is missing three ways: what to move between classes, what to buy without selling, and how to split
+  a new deposit. Bank cash counts with the investments; switch "Z gotówką w banku" off to leave out an emergency fund,
+  which the models do not cover. What a model lacks is named by its class, e.g. "Gotówka (poza modelem)" against
+  60/40. Every instrument gets a class of the models by rules (stocks by exchange, funds by the index in their name,
+  bonds by type); `model_class:` in `config/instruments.yaml` corrects one, and `config/model_portfolios.yaml` adds
+  your own models or newer weights of the built-in ones (D-116).
+- **"Krypto", a class of its own.** Notes and funds on bitcoin and other coins (e.g. `BITC.DE`) were "Inne" on Portfel
+  and "Bez klasy" on "Portfele modelowe". They now show as "Krypto" in the allocation, the holdings, the filters by
+  class and on Porównanie, and as a group of their own against the model portfolios ("Krypto (poza modelem)"; your
+  own model may hold `crypto`). Funds of crypto companies (miners, blockchain) stay ETFs. The next start rebuilds the
+  instruments (D-118).
+
+### Fixed
+
+- A tile value that grew longer on a rerun (e.g. "31 242 zł" to "274,1 tys. zł") is no longer cut at the tile's
+  edge after its digits roll (D-074).
+
 ### Changed
 
 - Portfel remembers "Estymacja z USA": switched on, it stays on after a page reload and a restart of the app, like the

@@ -421,6 +421,84 @@ def category_bars(
     return fig
 
 
+APART = "__apart__"  # the category of the heading row of `paired_bars`
+LABEL_GAP = 10  # px between a part's name and its bars in `paired_bars`
+LABEL_ROOM = 150  # px right of the longest bar in `paired_bars`, for its label ("100,0% · 1 234 567 zł")
+
+
+def paired_bars(
+    first: pd.Series,
+    second: pd.Series,
+    *,
+    names: tuple[str, str],
+    mode: Mode,
+    amounts: pd.Series | None = None,
+    apart: str = "",
+    apart_note: str = "",
+) -> go.Figure:
+    """Two shares per part side by side, e.g. the portfolio and a model portfolio per asset class (D-116).
+
+    Index of `first`: the part names in display order, the first on top; values are fractions of a whole. Horizontal
+    bars, so long names read; the first series in series colour 1 and the second in colour 2 (the portfolio and its
+    reference, as on Portfel), with a legend. `amounts`: PLN per part of the first series, added to its hover and its
+    label. Each bar carries its share (and amount) as a label just past its end, in text ink; the axis runs from 0 to
+    the longest bar (100 % at most), and the labels go into the room kept right of it.
+
+    The parts `second` lacks (not in its index) move to the end, into a shaded group under a heading row: `apart` in
+    bold on the left (e.g. "Poza modelem"), `apart_note` in muted ink across (e.g. what 0 % means there). The second
+    series has no bar there, and the first one's bar sits in the middle of its row, not beside an empty place.
+    """
+    tokens = TOKENS[mode]
+    lacking = [k for k in first.index if k not in second.index]
+    first = first.reindex([k for k in first.index if k in second.index] + lacking)
+    parts = [str(k) for k in first.index]
+    grouped = bool(apart) and 0 < len(lacking) < len(parts)
+    present = len(parts) - len(lacking)
+    order = [*parts[:present], APART, *parts[present:]] if grouped else parts
+    # Each bar placed by hand (overlay, an offset per bar): a pair shares its row, a lone bar takes its middle.
+    width = 0.35
+    alone = [k in lacking for k in first.index]
+    fig = go.Figure(layout={"template": template(mode), "height": max(200, 44 * len(order) + 90)})
+    money = amounts.reindex(first.index).to_numpy() if amounts is not None else None
+    hover_money = " · %{customdata:,.0f} zł" if money is not None else ""
+    label = {"textposition": "outside", "cliponaxis": False, "constraintext": "none",
+             "outsidetextfont": {"color": tokens.ink_secondary, "size": 12}}
+    fig.add_trace(go.Bar(
+        y=parts, x=first.to_numpy(), orientation="h", name=names[0], customdata=money, width=width,
+        offset=[-width / 2 if a else -width for a in alone], texttemplate=f"%{{x:.1%}}{hover_money}", **label,
+        marker={"color": tokens.series[0], "line": {"color": tokens.surface, "width": 1}},
+        hovertemplate=f"<b>%{{x:.1%}}</b>{hover_money}<extra>{names[0]}</extra>",
+    ))
+    fig.add_trace(go.Bar(
+        y=parts[:present], x=second.reindex(first.index[:present]).to_numpy(), orientation="h", name=names[1],
+        width=width, offset=0.0, marker={"color": tokens.series[1], "line": {"color": tokens.surface, "width": 1}},
+        texttemplate="%{x:.1%}", **label,
+        hovertemplate=f"<b>%{{x:.1%}}</b><extra>{names[1]}</extra>",
+    ))
+    labels = {APART: f'<span style="color:{tokens.ink_primary}"><b>{apart}</b></span>'} if grouped else {}
+    if grouped:
+        # A shaded band from the heading row down, across the names too, so the group reads as one.
+        band = {"type": "rect", "yref": "y", "y0": present - 0.5, "y1": len(order) - 0.5, "layer": "below",
+                "fillcolor": tokens.gridline, "opacity": 0.6, "line": {"width": 0}}
+        fig.add_shape(**band, xref="paper", x0=0, x1=1)
+        fig.add_shape(**band, xref="paper", xsizemode="pixel", xanchor=0, x0=-400, x1=0)
+        fig.add_shape(type="line", xref="paper", x0=0, x1=1, yref="y", y0=present - 0.5, y1=present - 0.5,
+                      line={"color": tokens.baseline, "width": 1})
+        if apart_note:
+            fig.add_annotation(xref="paper", x=0, xanchor="left", xshift=8, yref="y", y=APART, showarrow=False,
+                               text=apart_note, font={"color": tokens.ink_muted, "size": 12})
+    longest = max(len(p) for p in [*parts, apart]) if parts else 0
+    fig.update_yaxes(type="category", categoryorder="array", categoryarray=order, autorange="reversed",
+                     tickmode="array", tickvals=order, ticktext=[labels.get(k, k) for k in order], showgrid=False,
+                     ticklabelstandoff=LABEL_GAP)  # the same gap between every name and its bars
+    longest_bar = max([float(first.max()), *second.reindex(first.index[:present]).tolist(), 0.01])
+    fig.update_xaxes(tickformat=".0%", range=[0, min(longest_bar, 1.0)], showspikes=False)
+    # Room for the longest name: automargin alone measures before the page's font is in, and cut its first letters.
+    fig.update_layout(barmode="overlay", barcornerradius=4, hovermode="closest", showlegend=True,
+                      margin={"l": 7 * longest + 24 + LABEL_GAP, "r": LABEL_ROOM})
+    return fig
+
+
 SPARK_HOVER = {"money": "%{y:,.2f} zł", "pct": "%{y:+.1%}"}
 
 

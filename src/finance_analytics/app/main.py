@@ -34,6 +34,7 @@ pages = {
         st.Page("views/portfolio.py", title="Portfel", icon=":material/monitoring:", default=True),
         st.Page("views/returns.py", title="Zwroty", icon=":material/trending_up:"),
         st.Page("views/compare.py", title="Porównanie", icon=":material/stacked_line_chart:"),
+        st.Page("views/model_portfolios.py", title="Portfele modelowe", icon=":material/balance:"),
         st.Page("views/what_if.py", title="Co by było, gdyby…", icon=":material/alt_route:"),
         st.Page("views/tax_plan.py", title="Optymalizacja podatkowa", icon=":material/percent:"),
         st.Page("views/dividends.py", title="Dywidendy", icon=":material/payments:"),

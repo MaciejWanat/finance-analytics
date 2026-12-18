@@ -22,12 +22,22 @@ import plotly.graph_objects as go
 Mode = Literal["light", "dark"]
 
 OTHER_LABEL = "Inne"
-# Polish names of the asset classes (instruments.asset_class, plus bonds and cash).
+# Polish names of the asset classes (instruments.asset_class, plus bonds and cash), in their display order.
 ASSET_CLASS_LABELS = {
     "stock": "Akcje", "etf": "ETF", "bond": "Obligacje", "precious_metals": "Metale szlachetne", "cash": "Gotówka",
-    "other": OTHER_LABEL,
+    "crypto": "Krypto", "other": OTHER_LABEL,
 }
-FONT_FAMILY = '"Source Sans Pro", "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif'
+# Polish names of the classes of the model portfolios (D-116), as the source calculator names them.
+MODEL_CLASS_LABELS = {
+    "equity_global": "Akcje globalne", "equity_developed": "Akcje rynków rozwiniętych",
+    "equity_emerging": "Akcje rynków wschodzących", "equity_us": "Akcje USA", "equity_pl": "Akcje polskie",
+    "bonds_global": "Obligacje globalne", "bonds_us": "Obligacje USA", "bonds_us_long": "Obligacje skarbowe USA 20+",
+    "bonds_us_mid": "Obligacje skarbowe USA 7–10 lat", "bonds_pl": "Obligacje polskie", "edo": "EDO",
+    "gold": "Złoto", "commodities": "Surowce", "deposit": "Gotówka", "us_bills": "Bony skarbowe USA",
+    "crypto": "Krypto", "outside": "Poza modelem", "unclassed": "Bez klasy",
+}
+MODEL_PROFILE_LABELS = {"cautious": "Ostrożne", "moderate": "Umiarkowane", "aggressive": "Agresywne", None: "Własne"}
+FONT_FAMILY ='"Source Sans Pro", "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif'
 
 
 @dataclass(frozen=True)
@@ -101,6 +111,19 @@ def color_map(keys: list[str], mode: Mode) -> dict[str, str]:
         mapping[key] = tokens.other
     mapping[OTHER_LABEL] = tokens.other
     return mapping
+
+
+# The palette slot of each asset class (D-040): fixed, so a new class never repaints the others. Crypto (D-118) skips
+# slot 6: its green is too close to the bonds' teal in dark mode and, for red-green colour blindness, to the ETFs'
+# orange; the violet of slot 7 parts from every class but Akcje, which is seldom next to a small crypto part.
+ASSET_CLASS_SLOTS = {"stock": 0, "etf": 1, "bond": 2, "precious_metals": 3, "cash": 4, "crypto": 6}
+
+
+def asset_class_colors(mode: Mode) -> dict[str, str]:
+    """The colour of each asset class by its Polish label, "Inne" in the neutral colour."""
+    tokens = TOKENS[mode]
+    colors = {ASSET_CLASS_LABELS[c]: tokens.series[slot] for c, slot in ASSET_CLASS_SLOTS.items()}
+    return colors | {OTHER_LABEL: tokens.other}
 
 
 def _axis(tokens: Tokens, grid: bool) -> dict:

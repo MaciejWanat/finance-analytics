@@ -1,0 +1,52 @@
+# Model portfolios shipped with the app (D-116), shown on "Portfele modelowe".
+#
+# Public data: the ready-made portfolios of the source calculator below, with its names, its grouping by profile and
+# its weights, copied by hand on the date in `as_of`. The source calls them examples, not a recommendation, and so does
+# the app. They are never downloaded (R-015): a newer version comes with a release of the app, or the user types it in
+# data/config/model_portfolios.yaml under the same key.
+#
+# weights: percentages of the classes of portfolio/model_portfolios.py (MODEL_CLASSES), summing to 100.
+# profile: cautious, moderate or aggressive ("Ostrożne", "Umiarkowane", "Agresywne" in the source).
+
+source:
+  name: Kalkulator portfela inwestycyjnego, Marcin Iwuć (FBO)
+  url: https://kalkulatory.marciniwuc.com/kalkulator-portfela
+  as_of: 2026-12-17
+
+models:
+  all_weather:
+    name: All Weather
+    profile: cautious
+    weights: {equity_us: 30, bonds_us_long: 40, bonds_us_mid: 15, gold: 7.5, commodities: 7.5}
+  emerytura_marcina:
+    name: Emerytura Marcina – część rynkowa
+    profile: cautious
+    weights: {equity_developed: 30, equity_emerging: 5, gold: 15, edo: 50}
+  portfel_permanentny:
+    name: Portfel permanentny
+    profile: cautious
+    weights: {equity_us: 25, bonds_us_long: 25, gold: 25, us_bills: 25}
+  zrownowazony_globalny:
+    name: Zrównoważony globalny
+    profile: moderate
+    weights: {equity_global: 50, edo: 50}
+  klasyk_60_40:
+    name: Klasyk 60/40
+    profile: moderate
+    weights: {equity_us: 60, bonds_us: 40}
+  zrownowazony_polski:
+    name: Zrównoważony polski
+    profile: moderate
+    weights: {equity_pl: 50, edo: 50}
+  portfel_80_20:
+    name: 80/20
+    profile: aggressive
+    weights: {equity_global: 80, edo: 20}
+  buffett_90_10:
+    name: Buffett 90/10
+    profile: aggressive
+    weights: {equity_us: 90, us_bills: 10}
+  akcje_globalne_100:
+    name: 100% Akcje globalne
+    profile: aggressive
+    weights: {equity_global: 100}

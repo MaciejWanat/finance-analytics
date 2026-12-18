@@ -75,6 +75,9 @@ function draw(overlay, before, after, animate) {
     else parts.push(plain(c));
   }
   overlay.replaceChildren(...parts);
+  // A rolling character is as wide as the wider of its two: once the roll and the flash are over, plain text again,
+  // or a value that grew longer on a full rerun (e.g. "31 242 zł" -> "274,1 tys. zł") is cut at the tile's edge.
+  setTimeout(() => { if (overlay.dataset.text === after) overlay.replaceChildren(plain(after)); }, FLASH_MS);
 }
 
 function place(host, source, overlay) {

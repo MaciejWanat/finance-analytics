@@ -7,6 +7,7 @@ touches the network.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
@@ -536,3 +537,86 @@ def test_tax_plan_without_a_regular_account_explains_itself(data_dir, tax_page):
         with closing(sqlite3.connect(data_dir.db_path)) as conn:
             conn.executemany("UPDATE accounts SET tax_wrapper = ? WHERE id = ?", before)
             conn.commit()
+
+
+# ------------------------------------------------------------------------------------------- "Portfele modelowe"
+
+MODEL_PAGE = str(APP_DIR / "views" / "model_portfolios.py")
+
+
+def model_page(data_dir, monkeypatch, **state) -> AppTest:
+    monkeypatch.setenv(DATA_DIR_ENV, str(data_dir.data_dir))
+    at = AppTest.from_file(MODEL_PAGE, default_timeout=90)
+    for key, value in state.items():
+        at.session_state[key] = value
+    at.run()
+    assert not at.exception, at.exception
+    assert not at.error
+    return at
+
+
+def frame(at, column: str) -> pd.DataFrame:
+    return next(d.value for d in at.dataframe if column in d.value)
+
+
+def test_model_portfolios_starts_on_the_closest_model(data_dir, monkeypatch):
+    at = model_page(data_dir, monkeypatch)
+    assert [m.label for m in at.metric] == ["Najbliższy model", "Różnica z wybranym", "Do przesunięcia",
+                                            "Do dokupienia"]
+    ranking = frame(at, "Różnica w grupach")
+    assert len(ranking) == 9 and list(ranking["Profil"]) == ["Ostrożne"] * 3 + ["Umiarkowane"] * 3 + ["Agresywne"] * 3
+    assert all(part["Różnica w grupach"].is_monotonic_increasing for _, part in ranking.groupby("Profil"))
+    closest = ranking.loc[ranking["Różnica w grupach"].idxmin(), "Model"]
+    assert at.metric[0].value == closest
+    from finance_analytics.sources.model_portfolios import load_models
+
+    chosen = next(m for m in load_models(data_dir.config_dir).models if m.key == at.selectbox(key="model_choice").value)
+    assert chosen.name == closest
+    assert at.toggle(key="model_bank_cash").value  # bank cash counts unless switched off
+    classes = frame(at, "Przesunięcie (zł)")
+    assert abs(classes["Przesunięcie (zł)"].sum()) < 0.01  # what is sold is bought
+    assert classes["Model"].sum() == pytest.approx(1.0)
+    assert len(at.get("plotly_chart")) == 1
+
+
+@pytest.mark.parametrize("model", ["akcje_globalne_100", "all_weather", "portfel_permanentny"])
+def test_model_portfolios_splits_a_deposit_and_leaves_bank_cash_out_on_request(data_dir, monkeypatch, model):
+    without = model_page(data_dir, monkeypatch, model_choice=model, model_deposit=10_000.0, model_bank_cash=False)
+    table_without = frame(without, "Przesunięcie (zł)")
+    assert table_without["Wpłata (zł)"].sum() == pytest.approx(10_000.0)
+    with_bank = model_page(data_dir, monkeypatch, model_choice=model)
+    added = frame(with_bank, "Przesunięcie (zł)")["Wartość (zł)"].sum() - table_without["Wartość (zł)"].sum()
+    assert added == pytest.approx(499_500.0, abs=1.0)  # the bank balance of the fixture
+    assert frame(with_bank, "Przesunięcie (zł)")["Wpłata (zł)"].sum() == 0
+
+
+def test_model_portfolios_names_the_cash_a_model_lacks(data_dir, monkeypatch):
+    """60/40 has no cash: the broker and bank cash is its own row "Gotówka (poza modelem)", sold whole by the shift."""
+    at = model_page(data_dir, monkeypatch, model_choice="klasyk_60_40")
+    classes = frame(at, "Przesunięcie (zł)").set_index("Klasa modelu")
+    cash = classes.loc["Gotówka (poza modelem)"]
+    assert cash["Model"] == 0 and cash["Przesunięcie (zł)"] == pytest.approx(-cash["Wartość (zł)"])
+    assert cash["Wartość (zł)"] > 499_000  # the bank balance of the fixture counts by default
+    assert "Poza modelem" not in classes.index and cash["Z Twoich klas"] == "Gotówka"
+    # On the chart: plain "Gotówka" in the group "Poza modelem", with no bar of the model beside it.
+    spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+    own_bars, model_bars = spec["data"]
+    assert "Gotówka" in own_bars["y"] and "Gotówka" not in model_bars["y"]
+    ticks = spec["layout"]["yaxis"]["ticktext"]
+    assert any("Poza modelem" in t for t in ticks[:ticks.index("Gotówka")])
+
+
+def test_model_portfolios_offers_the_users_own_model_and_names_a_broken_one(data_dir, monkeypatch):
+    file = data_dir.config_dir / "model_portfolios.yaml"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("models:\n  moj:\n    name: Mój portfel\n    weights: {equity_global: 70, edo: 30}\n"
+                    "  zly:\n    name: Zły\n    weights: {equity_global: 50}\n", encoding="utf-8")
+    try:
+        at = model_page(data_dir, monkeypatch, model_choice="moj")
+        assert at.selectbox(key="model_choice").value == "moj"
+        assert "Mój portfel · Własne" in at.selectbox(key="model_choice").options
+        assert "Mój portfel" in list(frame(at, "Różnica w grupach")["Model"])
+        assert any("Zły" in w.value or "zly" in w.value for w in at.warning)
+        assert list(frame(at, "Przesunięcie (zł)")["Klasa modelu"])[:2] == ["Akcje globalne", "EDO"]
+    finally:
+        file.unlink()

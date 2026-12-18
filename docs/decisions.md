@@ -488,7 +488,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequence:** the price currency comes from Yahoo (`ticker_info`), so a USD or CHF listing is converted at NBP rates like any other foreign price.
 
 ### D-040 Precious metals asset class and per-symbol overrides
-- **Date:** 2026-11-17 · **Status:** Accepted (refines D-035)
+- **Date:** 2026-11-17 · **Status:** Accepted (refines D-035; crypto amended by D-118)
 - **Context:** the user wants gold, silver and other precious metals as their own asset class. Until now every `ETC` and `ETN` fell into `other` ("Inne"), together with crypto and oil notes (for example a bitcoin ETP), and nothing in the UI said which instruments that class held. For the user what matters is the metal that drives the price, so a fund holding gold counts as gold whatever its wrapper.
 - **Decision:**
   - New asset class `precious_metals` ("Metale szlachetne"). Migration `0009_precious_metals.sql` recreates the `instruments` projection table with the wider CHECK (SQLite cannot alter it in place), empties `positions` and `cash_ledger` that reference it, and forgets the shipped files' fingerprint so the next sync rebuilds (as in 0007). `PARSER_VERSION` = 11.
@@ -1368,6 +1368,65 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** one more key in `settings.yaml`, written locally; nothing leaves the machine (R-015). Leaving Portfel for another page and coming back keeps the switch too.
 - **Testing:** `test_the_switch_is_remembered`; `test_without_twins_or_their_quotes_the_switch_says_why` with the choice saved on.
 
+### D-116 "Portfele modelowe": today's allocation against published model portfolios (R-017)
+- **Date:** 2026-12-17 · **Status:** Accepted (resolves Q-008)
+- **Context:** R-017. The research (*Integrations research*, "Model portfolios") found the source: Marcin Iwuć's portfolio calculator publishes nine ready-made portfolios in three risk profiles, built from 15 asset classes. His blog publishes only his own portfolio, the same as the calculator's "Emerytura Marcina". The user accepted the recommended answers to Q-008.
+- **Decision:**
+  - **Model classes:** every holding gets one of the calculator's 15 classes, `model_class`, in four groups:
+    - akcje: globalne, rynków rozwiniętych, rynków wschodzących, USA, polskie;
+    - obligacje: globalne, USA, skarbowe USA 20+, skarbowe USA 7–10 lat, polskie, EDO;
+    - złoto i surowce: złoto, surowce;
+    - gotówka: depozyt, bony skarbowe USA.
+
+    A holding no rule places has no class ("Bez klasy", e.g. crypto or a leveraged fund) and always counts as a difference. Crypto has had a class and a group of its own since D-118.
+  - **Rules** (`sources/instruments.py`; the first match wins, so an index in the name beats the exchange):
+    - ETFs and ETCs by the index or market in the name, starting from the twins' table (D-113). S&P 500, Nasdaq 100 and other US indices, sectors included → USA; MSCI World, European and other developed indices → rynki rozwinięte; MSCI ACWI and FTSE All-World → globalne; emerging markets and single emerging countries → rynki wschodzące; WIG indices → polskie. US Treasury 20+ → USA 20+, 7–10 → USA 7–10, T-bills up to a year → bony USA, other US bonds → obligacje USA, global aggregate and any other bonds → obligacje globalne, Polish treasury indices → obligacje polskie; money-market and overnight-rate funds → depozyt. A fund whose name names no market gets the class of its US twin, if it has one (the Warsaw funds known by symbol, or the user's `twin:`). Leveraged and inverse funds get no class.
+    - Single stocks by the XTB suffix: `.US` → USA; `.PL` → polskie (an emerging market by MSCI); developed exchanges (`.DE`, `.UK`, `.FR`, …) → rynki rozwinięte; any other suffix: no class.
+    - Retail treasury bonds by series: EDO, COI, ROS, ROD → EDO (indexed to inflation; the calculator itself counts the years before EDO on older four-year indexed bonds); OTS, TOS, DOR, ROR → obligacje polskie.
+    - Precious metals (D-040): gold → złoto; silver, platinum, palladium and commodity ETCs (oil, gas, grains, broad commodities) → surowce. Funds of miners stay equities of their market.
+    - Cash at the broker and at banks → depozyt, named "Gotówka" in the UI (the user's word for it; the source says depozyt).
+    - `data/config/instruments.yaml` overrides: `model_class: <key>`, or `model_class: none`. Stored at sync in `instruments.model_class` (migration 0014), like the twin (D-113).
+  - **Models:** `resources/model_portfolios.yaml` ships the calculator's nine portfolios with its names, weights and profiles (the table in the research section), each with `source` and `as_of: 2026-12-17`. The user's own models, or a changed shipped one under the same key, go in `data/config/model_portfolios.yaml`. A model with an unknown class or weights not summing to 100 % is reported and skipped. Models are never downloaded (R-015): a shipped model changes with a release, and a newer one can be typed in by the user.
+  - **A holding against a model's classes.** The classes overlap: USA ⊂ rozwinięte ⊂ globalne; polskie ⊂ wschodzące ⊂ globalne; USA 20+ and 7–10 ⊂ obligacje USA ⊂ obligacje globalne; polskie and EDO ⊂ obligacje globalne. A holding goes, in this order, to:
+    1. the nearest class of the model that contains the holding's class, its own included;
+    2. for akcje globalne against a model with rynki rozwinięte and wschodzące: 90 % and 10 %, about MSCI ACWI;
+    3. otherwise the model's classes of the same group, in the model's own proportions, marked as approximate (EDO against "Klasyk 60/40" counts as obligacje USA);
+    4. a group the model does not have: "Poza modelem". The page shows it by the class held, "Gotówka (poza modelem)", "Złoto (poza modelem)" (`expand_outside`, the user's request on 2026-12-17: cash against 60/40 must not look unclassed); the maths keeps one bucket, which splits exactly since the model holds none of it.
+  - **Closest model:** distance = half the sum of absolute differences of shares over the four groups and "Bez klasy", i.e. the part of the portfolio that would have to move. Models are ranked by it; the closest one and its profile answer "which one it matches". The table of the chosen model uses the same distance over its classes.
+  - **"Ile brakuje"** for the chosen model, per class:
+    - **przesunięcie:** (model share − share) × value; sales and purchases sum to zero;
+    - **tylko dokupienie:** the smallest total of the model's classes at which nothing must be sold, T = max(value / model share), but at least what they hold plus the cash counted outside the model (cash is spent, not sold); buy model share × T − value. Classes outside the model stay as they are and are named. That cash pays for the purchases first, and "nowe pieniądze" is the rest;
+    - **wpłata X zł:** split in proportion to what each class lacks at the new total of the model's classes, so no class goes past its share. What the classes lack at that total adds up to at least X, so nothing is left over;
+    - a sale outside IKE/IKZE carries a note on PIT-38 and a link to "Optymalizacja podatkowa".
+  - **Base:** everything the app values: XTB accounts with their cash, treasury bonds, and bank cash as depozyt. The switch "Z gotówką w banku" is on by default (the user's choice, 2026-12-17); off, the page compares only the investments, as in D-102, for a bank balance that is an emergency fund, which the models leave out. Today's real values ("Estymacja z USA" stays on Portfel).
+  - **Page "Portfele modelowe"** in Analiza, after Porównanie:
+    - controls: model (grouped by profile, cautious first), "Z gotówką w banku" (on), deposit amount;
+    - the model opens on the closest one; under it the source, its date and "examples, not advice";
+    - tiles: the closest model (name, profile, distance), "Różnica z wybranym" (over its classes, the group distance
+      under it), "Do przesunięcia", "Do dokupienia" (the new money under it);
+    - a chart of the portfolio and the chosen model side by side per class: horizontal grouped bars, so the long
+      class names read (series colours 1 and 2, a legend; `charts.paired_bars`). On 2026-12-17 a bullet chart (a bar
+      and a target tick) and two segmented bars one above the other were tried; the user found the grouped bars the
+      clearest. What the model lacks (classes held "poza modelem", "Bez klasy") goes last, in a shaded group under a
+      bold heading row "Poza modelem" with a short note; the model has no bar there and the portfolio's bar sits in the
+      middle of its row, so a lone bar does not read as missing data (2026-12-18; a thin line with a small label, a
+      text "brak w modelu (0%)" under each bar and a stub of the model's colour were tried first and dropped). Each
+      bar carries its share as a label just past its end, the portfolio's with its amount in zł, so nothing needs a
+      hover; the axis runs from 0 to the longest bar (100 % at most), with room on the right for its label (a fixed
+      0–100 % axis was tried and left too much empty space). A
+      class holding something counted only approximately is marked "≈";
+    - a table per class: share today, model share, difference in pp, value, przesunięcie, dokupienie, wpłata, and
+      which of the user's classes count in it. Differences carry a sign but not the green and red of a gain: being
+      over or under a model is neither (`table(plus=...)`);
+    - the ranking of all models with profile and distance, by profile (cautious first, the user's own last) and by
+      distance within each (the user's choice, 2026-12-17);
+    - an expander with the instruments of each class and whether a rule or an override placed them;
+    - not a live page (not in `main.LIVE_PAGES`): the allocation moves little within a day, and a rerun refreshes it.
+  - **Names and source:** the shipped models keep the calculator's names, "Emerytura Marcina – część rynkowa" included. The UI (a tooltip per model) and the docs name the source, its author and the date. Like the source's legal note, the page says the models are examples, not advice.
+- **Not in scope:** a model's history (I-004); bands and alerts on drift; comparing single accounts (e.g. only IKE).
+- **Testing:** a hand-computed case, 100 000 zł in 40 % an S&P 500 ETF, 10 % an MSCI EM ETF and 50 % EDO. Against "Zrównoważony globalny" the distance is 0. Against "Emerytura Marcina" it is 15 % (akcje 50 against 35, złoto 0 against 15); przesunięcie: −10 000 rozwinięte, −5 000 wschodzące, +15 000 złoto; tylko dokupienie: T = 200 000, so +20 000 rozwinięte, 0 wschodzące, +30 000 złoto, +50 000 EDO; a deposit of 10 000 goes to złoto and EDO in the ratio 16 500 : 5 000 they lack at 110 000. The rules on a list of public fund names (`tests/test_instruments.py`), the maths in `tests/test_model_portfolios.py`, a page test in `tests/test_analysis_pages.py`.
+- **Consequences:** `PARSER_VERSION` 20 and migration 0014, so the next sync rebuilds; one more shipped resource file (package data); no network.
+
 ### D-117 The "Dzisiaj" sparkline is the course of its day, every 5 minutes
 - **Date:** 2026-12-17 · **Status:** Accepted (changes the sparkline of D-063, D-067 and D-078)
 - **Context:** the user wants the tile's sparkline to show how the portfolio moves today, at the finest grain there is. It showed each session's result over the last month: for today that is the tile's own number, and the whole series stays in "Pełny wykres".
@@ -1382,6 +1441,38 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** outside 1D a new price costs the headline about 15 ms more (measured apart on the demo), 1D nothing more; a redraw without a new price makes one more small query (the version). The tile sends up to ~14 KB per redraw late in the day instead of ~3.5 KB. The sparkline's hover keeps one decimal (`charts.SPARK_HOVER`), like the other percentage sparklines.
 - **Testing:** `test_the_today_sparkline_is_its_day_every_five_minutes` (1D, 1T, Maks. and a US session: the 1D values worked out from the rows, ending at the tile's percentage), `test_without_quotes_of_the_day_the_sparkline_keeps_the_sessions`, `test_a_session_after_a_weekend_leaves_the_weekend_out`, `test_fetched_bars_show_at_once` also in Maks., `test_the_day_total_alone_is_the_sum_of_the_rows`.
 
+### D-118 Crypto, an asset class and a model class of its own
+- **Date:** 2026-12-18 · **Status:** Accepted (amends D-040 and D-116 for crypto)
+- **Context:** the user holds a bitcoin note (`BITC.DE`) and wants crypto as a class of its own, seen in every
+  calculation. It was "Inne" among the asset classes (D-040) and "Bez klasy" on "Portfele modelowe" (D-116).
+- **Decision:**
+  - **Rule** (`sources/instruments.is_crypto`): an `ETC`, `ETN` or `ETF` with a coin in its name (bitcoin, BTC,
+    ethereum, ether, ETH, crypto…, solana, XRP, cardano) is crypto, unless the name says it is a fund of companies of
+    the trade (miners, mining, blockchain, innovators, companies, equity, industry, economy), which stays a fund like
+    the miners of D-040. Three European notes on bitcoin are crypto by their symbol, whatever name the export gives
+    them: `BITC.DE` (CoinShares Physical Bitcoin), `BTCE.DE` (BTCetc) and `VBTC.DE` (VanEck Bitcoin ETN). A single
+    stock (an exchange, a miner) is never crypto. Checked before the precious metals.
+  - **Asset class** `crypto` ("Krypto"): on Portfel (allocation, the holdings' "Klasa"), in the filter by class of
+    Zwroty and Portfel (D-085) and as a class on Porównanie. Each class now has a fixed palette slot
+    (`theme.ASSET_CLASS_SLOTS`), so no other class is repainted (the rule of D-040). Crypto takes slot 7 (violet), not
+    6: by the palette validator, the green of slot 6 is too close to the bonds' teal in dark mode (ΔE 9.8, normal
+    vision) and to the ETFs' orange and the metals' amber for red-green colour blindness; the violet parts from every
+    class but Akcje, which is seldom next to a small crypto part, and the allocation names each part under the bar
+    anyway. Migration `0015_crypto.sql` recreates `instruments`
+    with the wider CHECK, as 0009 and 0014; `PARSER_VERSION` 21. `asset_class: crypto` is a valid override.
+  - **Model class** `crypto` ("Krypto"), in a fifth group of its own (`GROUP`, `GROUPS`): none of the calculator's
+    nine models holds it, so against each of them it counts as a difference of its own group in the ranking,
+    "Krypto (poza modelem)" in the chart and the table, sold whole by the shift. The user's own model may hold it
+    (`crypto: 5` in `config/model_portfolios.yaml`). A leveraged note on crypto has no model class, like any
+    leveraged fund; `model_class: crypto` is a valid override.
+- **Consequences:** the next sync rebuilds the instruments (migration and parser version). Nothing changes for an
+  instrument that is not crypto; a crypto fund of companies that matched the crypto words and was "Bez klasy" now
+  goes by the market in its name. A wrong guess is fixed in `config/instruments.yaml`.
+- **Testing:** `test_classify_by_category_and_name` (coins, miners, blockchain, a stock),
+  `test_a_note_on_bitcoin_known_by_its_symbol_whatever_its_name`, `test_metals_crypto_and_commodity_notes`,
+  `test_sync_stores_crypto_and_migration_0015_refills_it`, `test_crypto_is_a_group_of_its_own_outside_every_shipped_model`
+  and the colour order in `test_composition_folds_past_eight_parts_and_keeps_colours_by_part`.
+
 ---
 
 ## Open questions
@@ -1395,7 +1486,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-005 | Open-source licence (e.g. MIT, Apache-2.0, AGPL-3.0). | Resolved 2026-11-16 by D-030 |
 | Q-007 | Online mode: how to keep prices live, where the setting lives, how offline is enforced. | Resolved 2026-11-16 by D-021 |
 | Q-006 | XTB export details not yet confirmed: ~~(a) the text-only row in an empty *Closed Positions* sheet~~ resolved 2026-11-16: a `Profit/loss` total row; ~~(b) summary row before positions~~ resolved 2026-11-16: yes; (c) ~~cash operation types for sales and withdrawals~~ resolved 2026-11-17 by D-043 (`Stock sell`, `Withdrawal`, `Subaccount transfer`); still open: their comment formats, types for fees and FX conversion, and the *Closed Positions* value types, none of which appear in the sample; (d) on PLN/EUR accounts holding USD instruments, which currency `Amount`, `Value` and the profits are in. The mock assumes the account currency. | Open: needs a larger export or the user's answer |
-| Q-008 | Model portfolios (R-017): which published portfolios and their exact shares (categories, ranges or fixed weights, where published, how current); how the app's classes map onto them (treasury bonds, bank cash, an emergency fund, precious metals, broker cash); whether "how much is missing" is an amount to buy or a shift between classes; whether the source author may be named in the UI and the docs. | Open (2026-12-14): a separate `/grill-me` with research, after D-092 |
+| Q-008 | Model portfolios (R-017): which published portfolios and their exact shares (categories, ranges or fixed weights, where published, how current); how the app's classes map onto them (treasury bonds, bank cash, an emergency fund, precious metals, broker cash); whether "how much is missing" is an amount to buy or a shift between classes; whether the source author may be named in the UI and the docs. | Resolved 2026-12-17 by D-116: the nine portfolios of Marcin Iwuć's portfolio calculator, in its 15 asset classes; the source and its author are named |
 | Q-009 | Data sources for "Co by było, gdyby…" (D-099, D-101), to check before building: (a) NBP MIR statistics: which series of new household deposits (term, PLN), file format, history from when; (b) a total-return MSCI World series on Yahoo (accumulating ETF or index, currency, history); (c) WIG with dividends on Yahoo, otherwise the line is dropped; (d) the NBP gold price API: still published, from 2013; (e) commissions: the columns are in the schema, but the sample shows only zeros; confirm on a masked inspector report with a non-zero commission. | Partly resolved 2026-12-14 by D-104: (b) `IWDA.L`, (c) WIG20TR from `ETFBW20TR.WA` instead of WIG, (d) yes. Open: (a) nbp.pl refuses automated access, so the deposits line waits for a file downloaded by hand; (e) the user checks a masked inspector report. |
 | Q-010 | Closing a chosen XTB position instead of the oldest (D-109): XTB says its PIT-8C will follow the choice and relies on outside tax advice; no ruling of the tax authority (KIS) was found. Does the PIT-8C for 2026 show it? | Open: check the PIT-8C for 2026 (February 2027) |
 | Q-011 | Can a position pointed at in XTB's mobile app be closed in part (D-112)? SII says only whole (2026); XTB's pages do not say. | Open: the user looks at the closing screen of a newer position in the app. If it can, every position becomes divisible in `tax_plan.units`. |
@@ -1412,6 +1503,7 @@ Not part of the current plan. Pick them up after a working prototype exists, wit
 | I-001 | **Customisable home page from modules.** The user builds their own start page from tiles placed on a grid, e.g. KPI, value chart, allocation, dividends or holdings, and arranges them as they like. The result is a personal dashboard with exactly what they want to see. | Every existing view would need to be packaged as a self-contained module with its own settings. The layout would be stored locally (e.g. `data/config/dashboard.yaml`), in line with D-002 and R-015. Streamlit has no built-in drag-and-drop grid: a vetted component or a custom one would be needed, and it must not load anything from the internet (D-011). | 2026-11-16 |
 | I-002 | **Edit the asset class of an instrument in the UI.** A select box per ticker (e.g. on Importy or in the holdings table) that writes `data/config/instruments.yaml` (D-040). | Today the overrides file is edited by hand. Maybe also more classes then, e.g. crypto or commodities for the other ETC/ETN. | 2026-11-17 |
 | I-003 | **Customisable KPI tiles on Portfel.** The user switches tiles on and off and reorders them by drag and drop. | A smaller relative of I-001, wanted by the user in the long run (2026-12-14). The choice would be saved locally (e.g. `settings.yaml`); drag and drop needs a local component, nothing from the internet (D-011). | 2026-12-14 |
+| I-004 | **History of a model portfolio.** The chosen model of "Portfele modelowe" (D-116) with the portfolio's own flows and a yearly rebalancing, as a line next to the portfolio, the way the source calculator backtests it. | Needs a Yahoo series for each of the 15 classes; IWDA (D-104), the NBP gold price and the EDO shadow of "Co by było, gdyby…" exist already. The calculator's data are its own and licensed, so they cannot be reused. | 2026-12-17 |
 
 ---
 
@@ -1453,3 +1545,28 @@ Public data sources:
   - Polish indices on Yahoo: no history of WIG (`WIG.WA`: two rows), WIG20 or WIG20TR (`WIG20.WA`, `WIG20TR.WA`: only the 1d/5d ranges or one row; `^WIG`, `^WIG20` nothing). Beta ETF certificates in PLN, accumulating: `ETFBW20TR.WA` (WIG20TR, from 2019-01-07, about 250 quotes a year), `ETFBM40TR.WA` (mWIG40TR, from 2019-09-05), `ETFBS80TR.WA` (sWIG80TR, from 2021-12-14). `ETFW20L.WA`: nothing.
   - NBP MIR (average interest rates of banks): by the search listing of the page "Statystyka stóp procentowych", an xlsx from 01.2005 with rates on new and renegotiated zloty contracts and on new zloty contracts; the manual (`instrukcja_mir.pdf`) says the data come from a sample of banks and that households include sole traders and farmers. nbp.pl, its pages and its `wp-content/uploads` files alike, gives curl a 212-byte bot-check page, the in-app browser an access error ("Wystąpił problem z dostępem do strony z tego komputera lub sieci") and an external fetch an empty page. api.nbp.pl has no MIR. A manual download in a browser is the only way found.
   - yfinance `period="max"` returns nothing for some indices (`^SP500TR`); explicit `start` and `end`, as `market/yahoo.py` uses, work.
+- **Model portfolios, checked 2026-12-17 (Q-008, D-116):**
+  - Marcin Iwuć's portfolio calculator, `kalkulatory.marciniwuc.com/kalkulator-portfela`: a backtest in PLN from January 1995, month by month, rebalanced once a year in December, before tax and costs; foreign prices at the NBP mid rate of each month's end; data as of 30.11.2026. It shows asset classes, not funds: a fund on the whole world counts as akcje globalne, one on US companies as akcje USA. Its legal note calls the ready-made portfolios examples, not a proposal, and says it does not encourage copying its portfolios. The weights of "Emerytura Marcina" follow his quarterly posts.
+  - Its 15 classes:
+    - akcje: globalne, rynków rozwiniętych, rynków wschodzących, USA, polskie;
+    - obligacje: globalne (data from 2013), USA, skarbowe USA 20+, skarbowe USA 7–10 lat, polskie, EDO;
+    - złoto i surowce: złoto, surowce;
+    - gotówka: depozyt, bony skarbowe USA.
+  - Its nine portfolios, grouped by profile as it groups them:
+
+    | Profile | Portfolio | Weights |
+    |---|---|---|
+    | Ostrożne | All Weather | 30 % akcje USA, 40 % obligacje skarbowe USA 20+, 15 % obligacje skarbowe USA 7–10 lat, 7,5 % złoto, 7,5 % surowce |
+    | Ostrożne | Emerytura Marcina – część rynkowa | 30 % akcje rynków rozwiniętych, 5 % akcje rynków wschodzących, 15 % złoto, 50 % EDO |
+    | Ostrożne | Portfel permanentny | 25 % akcje USA, 25 % obligacje skarbowe USA 20+, 25 % złoto, 25 % bony skarbowe USA |
+    | Umiarkowane | Zrównoważony globalny | 50 % akcje globalne, 50 % EDO |
+    | Umiarkowane | Klasyk 60/40 | 60 % akcje USA, 40 % obligacje USA |
+    | Umiarkowane | Zrównoważony polski | 50 % akcje polskie, 50 % EDO |
+    | Agresywne | 80/20 | 80 % akcje globalne, 20 % EDO |
+    | Agresywne | Buffett 90/10 | 90 % akcje USA, 10 % bony skarbowe USA |
+    | Agresywne | 100% Akcje globalne | 100 % akcje globalne |
+
+  - His blog, marciniwuc.com, the quarterly series "Finansowa Forteca w praktyce" (FFP):
+    - FFP32 (2026-10-21): the target of the market part of his retirement portfolio is 50 % inflation-indexed retail bonds, 30 % developed markets, 5 % emerging markets and 15 % gold, as in "Emerytura Marcina". The emergency fund and the rented flats are outside it.
+    - FFP07 (2021-04-12): 50 / 15 / 20 / 15, with developed 15 % and emerging 20 %.
+    - "W co zainwestować 100 000 zł, a w co 10 000 zł?" (2026-12-14): global equities and EDO, mixed by the fall one can bear; no fixed profiles.
