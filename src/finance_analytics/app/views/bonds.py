@@ -216,6 +216,7 @@ table(
     rows[columns],
     numbers={"quantity": 0, "gross": 2, "accrued": 2, "payout": 2},
     percents=["rate", "real"] if known else ["rate"],
+    percent_decimals={"rate": 2},  # official rates have two decimals, e.g. 5,65%
     signed=["real"] if known else [],
     labels={"series": "Seria", "type": "Typ", "account": "Rachunek", "quantity": "Liczba", "purchase": "Data zakupu",
             "maturity": "Wykup", "rate": "Oprocentowanie", "source": "Stopa", "period_end": "Okres odsetkowy do",
@@ -247,6 +248,7 @@ with st.expander(":material/rule: Parametry Twoich serii"):
         ]),
         numbers={"early_fee": 2},
         percents=["first_rate", "margin"],
+        percent_decimals={"first_rate": 2, "margin": 2},
         labels={"series": "Seria", "type": "Typ", "first_rate": "1. okres", "margin": "Marża",
                 "early_fee": "Opłata za wykup (zł/szt.)", "capitalised": "Kapitalizacja"},
         helps={"margin": G["bond_margin"], "early_fee": G["bond_early_fee"], "capitalised": G["bond_capitalization"],

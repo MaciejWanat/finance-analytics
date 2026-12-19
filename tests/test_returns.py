@@ -221,3 +221,13 @@ def test_position_local_result_leaves_the_currency_out():
     # 220 USD over 200 USD: +10 %, although in PLN (660 vs 800) it is a loss, because the dollar fell.
     assert result[("XTB", "X.US")] == pytest.approx(0.10)
     assert result[("PLN", "Y.PL")] == pytest.approx(-0.10)
+
+
+def test_twr_zero_base_and_object_flows_do_not_raise():
+    # value 0 -> positive -> 0, flows an empty object-dtype series (a slice without flows)
+    idx = pd.date_range("2026-01-01", periods=5)
+    values = pd.Series([0.0, 100.0, 110.0, 0.0, 0.0], index=idx)
+    flows = pd.Series([], dtype=object)
+    daily = daily_returns(values, flows)
+    assert daily.notna().all() and (daily.abs() != float("inf")).all()
+    assert twr_index(pd.Series(0.0, index=idx), flows).eq(1.0).all()

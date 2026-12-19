@@ -401,6 +401,7 @@ def table(
     signed: Sequence[str] = (),
     datetimes: Sequence[str] = (),
     percents: Sequence[str] = (),
+    percent_decimals: dict[str, int] | None = None,
     trends: Sequence[str] = (),
     labels: dict[str, str] | None = None,
     helps: dict[str, str] | None = None,
@@ -419,6 +420,7 @@ def table(
 
     numbers: column -> decimals; signed: columns coloured green/red by sign;
     datetimes: columns shown as YYYY-MM-DD HH:MM; percents: fractions shown as +3,4%;
+    percent_decimals: percent column -> decimals, 1 by default (e.g. 2 for a bond rate of 5,65%);
     trends: columns holding lists of numbers, drawn as sparklines;
     labels: column -> header text; helps: column -> tooltip on the header (texts from
     ui/glossary.py). Empty cells show as "–" instead of None/NaN, unless a column has
@@ -449,6 +451,7 @@ def table(
     signed = [labels.get(col, col) for col in signed]
     datetimes = [labels.get(col, col) for col in datetimes]
     percents = [labels.get(col, col) for col in percents]
+    percent_decimals = {labels.get(col, col): d for col, d in (percent_decimals or {}).items()}
     trends = [labels.get(col, col) for col in trends]
     plus = {labels.get(col, col) for col in plus}
     missing_labels = {labels.get(col, col): text for col, text in (missing_labels or {}).items()}
@@ -458,8 +461,9 @@ def table(
         for col, d in numbers.items()
     }
     formatters |= {col: (lambda v: v if isinstance(v, str) else v.strftime("%Y-%m-%d %H:%M")) for col in datetimes}
-    formatters |= {col: (lambda v, sg=col in signed or col in plus: v if isinstance(v, str)
-                         else fmt_pct(v, 1, signed=sg))
+    decimals = {col: percent_decimals.get(col, 1) for col in percents}
+    formatters |= {col: (lambda v, sg=col in signed or col in plus, d=decimals[col]: v
+                         if isinstance(v, str) else fmt_pct(v, d, signed=sg))
                    for col in percents}
     formatters |= {col: (lambda v: str(v)) for col in df.columns if col not in formatters and col not in trends}
     source = df.copy()  # the values as given: the sign colours come from them

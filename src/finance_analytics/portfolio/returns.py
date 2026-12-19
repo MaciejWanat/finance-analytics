@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+import numpy as np
 import pandas as pd
 
 from finance_analytics.portfolio.valuation import rates_at
@@ -35,9 +36,13 @@ MIN_DEPOSITS = 1.0  # PLN; profit vs deposits is meaningless below this (D-062)
 
 def daily_returns(values: pd.Series, flows: pd.Series) -> pd.Series:
     """Daily TWR sub-period returns. `values`: daily value; `flows`: external flow per day."""
-    flows = flows.groupby(level=0).sum().reindex(values.index, fill_value=0.0)
+    # Force float64: an empty or object-dtype flows series (a slice without flows) would make the division
+    # element-wise in Python and raise ZeroDivisionError instead of giving inf.
+    values = values.astype(float)
+    flows = flows.astype(float).groupby(level=0).sum().reindex(values.index, fill_value=0.0)
     base = values.shift(1).fillna(0.0) + flows
-    returns = values / base - 1
+    with np.errstate(divide="ignore", invalid="ignore"):
+        returns = values / base - 1
     # No capital at risk: no return. "Capital" below a grosz is rounding noise, e.g. a deposit and a
     # withdrawal of the same amount on one day that sum to 1e-13 instead of 0 (D-062).
     return returns.where(base > MIN_CAPITAL, 0.0)

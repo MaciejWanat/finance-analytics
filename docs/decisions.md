@@ -1570,3 +1570,12 @@ Public data sources:
     - FFP32 (2026-10-21): the target of the market part of his retirement portfolio is 50 % inflation-indexed retail bonds, 30 % developed markets, 5 % emerging markets and 15 % gold, as in "Emerytura Marcina". The emergency fund and the rented flats are outside it.
     - FFP07 (2021-04-12): 50 / 15 / 20 / 15, with developed 15 % and emerging 20 %.
     - "W co zainwestować 100 000 zł, a w co 10 000 zł?" (2026-12-14): global equities and EDO, mixed by the fall one can bear; no fixed profiles.
+
+### D-119 `Stocks/ETF sale` and `Custody fee` cash operations
+- **Date:** 2026-12-19 · **Status:** Accepted (Q-006 progress)
+- **Context:** user feedback screenshots: real exports failed on `Stocks/ETF sale` and `Custody fee`. Added from those
+  reports, not from an inspector report; the rows' shape is as the users described it.
+- **Decision:** `Stocks/ETF sale` is a `SELL`, exactly like `Stock sell` (newer XTB label; the old one still works;
+  comments like `CLOSE BUY 38.3678/381.7509 @ 6.6590` match the existing close-price pattern). `Custody fee` is a `FEE`
+  like `SEC fee`: negative, no instrument or position, lowers cash and returns, not an external flow.
+

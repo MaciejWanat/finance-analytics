@@ -65,7 +65,7 @@ row. Value types of real closed positions are still unknown (Q-006).
 
 | Column | Type | Notes |
 |---|---|---|
-| Type | text | seen: `Deposit`, `Stock purchase`, `Dividend`, `Withholding tax`, `Free funds interest`, `Free funds interest tax`; in later exports also `Stock sell`, `Withdrawal`, `Subaccount transfer` (D-043), `Transfer`, `IKE deposit`, `IKZE deposit`, `SEC fee` (D-045); comment formats not confirmed |
+| Type | text | seen: `Deposit`, `Stock purchase`, `Dividend`, `Withholding tax`, `Free funds interest`, `Free funds interest tax`; in later exports also `Stock sell`, `Withdrawal`, `Subaccount transfer` (D-043), `Transfer`, `IKE deposit`, `IKZE deposit`, `SEC fee` (D-045), `Stocks/ETF sale` (newer label of the sale) and `Custody fee` (D-119, from user feedback, not an inspector report; the fee has empty Instrument/Ticker/Category/Position ID, comment like `Custody Fee 11.2026`); comment formats not confirmed |
 | Instrument | text | instrument name; empty for deposits and interest |
 | Ticker | text | `XXXX.US`, `XXXX.UK` |
 | Category | text | `ETF`, `STOCK` |

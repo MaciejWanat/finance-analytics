@@ -6,6 +6,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- XTB import learns two more cash operation types: `Stocks/ETF sale` (a sale, like `Stock sell`) and `Custody fee`
+  (a fee, like `SEC fee`) (D-119).
+- Porównanie no longer crashes with a division by zero when a part (e.g. an asset class that was sold out or never
+  held) has no flows or no value on some days: those days count as no return (D-022).
+- Obligacje show the interest rate with two decimals (e.g. 5,65% instead of 5,7%), in the holdings table and in the
+  "Parametry Twoich serii" table.
+
 ## [0.18.0] - 2026-12-18
 
 ### Added

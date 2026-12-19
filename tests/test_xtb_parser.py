@@ -139,6 +139,35 @@ def test_sales_withdrawals_and_subaccount_transfers(export, tmp_path):
     assert not any("assumed" in w for w in parsed.warnings if "cash operation types" in w)
 
 
+def test_stocks_etf_sale_and_custody_fee(export, tmp_path):
+    """D-119 (user feedback): `Stocks/ETF sale` is a SELL, `Custody fee` a FEE without instrument or position."""
+    layout = schema.CASH_OPERATIONS
+    col = {name: layout.columns.index(name) + 1 for name in layout.columns}
+    ids = {}
+
+    def edit(wb):
+        ws = wb[layout.name]
+        rows = range(layout.header_row + 1, ws.max_row)
+        negative = [r for r in rows if (ws.cell(row=r, column=col["Amount"]).value or 0) < 0]
+        sale, fee = negative[0], negative[1]
+        ws.cell(row=sale, column=col["Type"]).value = "Stocks/ETF sale"
+        ws.cell(row=sale, column=col["Comment"]).value = "CLOSE BUY FLOA.UK 38.3678/381.7509 @ 6.6590"
+        ws.cell(row=sale, column=col["Amount"]).value = 255.49
+        for name in ("Instrument", "Ticker", "Category", "Position ID"):
+            ws.cell(row=fee, column=col[name]).value = None
+        ws.cell(row=fee, column=col["Type"]).value = "Custody fee"
+        ws.cell(row=fee, column=col["Amount"]).value = -0.01
+        ws.cell(row=fee, column=col["Comment"]).value = "Custody Fee 11.2026"
+        ids["sale"] = str(ws.cell(row=sale, column=col["ID"]).value)
+        ids["fee"] = str(ws.cell(row=fee, column=col["ID"]).value)
+
+    parsed = parse_file(_modified_copy(export, tmp_path, edit))
+    by_id = {op.operation_id: op for op in parsed.cash}
+    assert (by_id[ids["sale"]].ledger_type, by_id[ids["sale"]].amount) == ("SELL", 255.49)
+    fee = by_id[ids["fee"]]
+    assert (fee.ledger_type, fee.amount, fee.symbol, fee.position_id) == ("FEE", -0.01, None, None)
+
+
 def test_rejects_cfd_category(export, tmp_path):
     def cfd(wb):
         wb[schema.OPEN_POSITIONS.name].cell(row=schema.OPEN_POSITIONS.header_row + 1, column=4).value = "CFD"

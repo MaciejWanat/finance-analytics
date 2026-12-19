@@ -80,6 +80,8 @@ CASH_TYPES_OBSERVED = (
     "IKE deposit",
     "IKZE deposit",
     "SEC fee",
+    "Stocks/ETF sale",  # D-119: from user feedback, not an inspector report
+    "Custody fee",  # D-119: same
 )
 # Types accepted with a warning because only the mock uses them (Q-006). Empty since
 # `Stock sell` was seen in a real export (D-043).

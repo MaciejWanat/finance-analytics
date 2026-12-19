@@ -212,6 +212,25 @@ def test_table_can_label_an_unknown_numeric_value(monkeypatch):
     assert shown["gap"].tolist() == ["\u22122", "–"]  # a typographic minus, as everywhere
 
 
+def test_table_percent_decimals_keep_the_official_bond_rate():
+    """A bond rate of 5,65% must not be shown as 5,7%; other percent columns keep one decimal."""
+    import pandas as pd
+    import streamlit as st
+    from ui import components
+
+    captured = []
+    original = st.dataframe
+    st.dataframe = lambda styler, **kwargs: captured.append(styler)  # the Styler holds the display values
+    try:
+        components.table(pd.DataFrame({"rate": [0.0565, 0.06], "real": [0.0123, 0.02]}), percents=["rate", "real"],
+                         percent_decimals={"rate": 2})
+    finally:
+        st.dataframe = original
+    html = captured[0].to_html()
+    assert "5,65%" in html and "6,00%" in html
+    assert "1,2%" in html and "2,0%" in html
+
+
 def test_detail_chart_opens_on_the_period_and_formats_the_hover():
     import pandas as pd
     from ui.charts import detail_chart

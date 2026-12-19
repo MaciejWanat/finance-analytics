@@ -38,6 +38,7 @@ CASH_TYPE_MAP = {
     "Free funds interest": "INTEREST",
     "Free funds interest tax": "INTEREST_TAX",
     "Stock sell": "SELL",
+    "Stocks/ETF sale": "SELL",  # newer XTB label of the same sale (D-119)
     "Withdrawal": "WITHDRAWAL",
     # Money moved between the user's own XTB accounts (e.g. the main account and a currency or IKE
     # sub-account): an external flow for each account, by its sign; at portfolio level both sides
@@ -49,6 +50,7 @@ CASH_TYPE_MAP = {
     "IKE deposit": "TRANSFER",
     "IKZE deposit": "TRANSFER",
     "SEC fee": "FEE",  # US regulatory fee on sales of US shares
+    "Custody fee": "FEE",  # broker custody fee, no instrument or position (D-119)
 }
 CATEGORY_TO_ASSET_CLASS = {"ETF": "etf", "STOCK": "stock", "ETC": "other", "ETN": "other"}
 ACCOUNT_CURRENCY = {"PLN": "PLN", "EUR": "EUR", "USD": "USD", "IKE": "PLN", "IKZE": "PLN"}
