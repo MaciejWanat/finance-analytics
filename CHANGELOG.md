@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-19
+
 ### Fixed
 
 - XTB import learns two more cash operation types: `Stocks/ETF sale` (a sale, like `Stock sell`) and `Custody fee`
@@ -399,3 +401,4 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
 [0.11.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.11.0
 [0.10.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.10.0
 [0.9.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.9.0
+[0.18.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.1
