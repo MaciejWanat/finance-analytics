@@ -88,6 +88,7 @@ def _iso(moment: datetime | None) -> str | None:
 
 
 MATCH_WINDOW_SECONDS = 600  # a cash operation and its position may be stamped a few minutes apart
+ORDER_FILL_WINDOW_SECONDS = 7 * 24 * 3600  # a part of a limit order filled later still names its order (D-120)
 
 
 def _fill(op) -> tuple[float | None, float | None]:
@@ -105,8 +106,10 @@ def _match(positions: dict, ops: dict[tuple, list], when) -> dict[tuple, list]:
     One position can have several operations: an order for fractional shares is filled in
     parts (D-048), and the parts may carry different IDs. First by position ID; the rest is
     paired by account, ticker, order volume (from the "OPEN BUY" comment when present) and
-    the nearest time within MATCH_WINDOW_SECONDS. A position takes parts until their volumes
-    add up to its own. `when(position)` gives the position's time to compare with.
+    the nearest time within MATCH_WINDOW_SECONDS. Parts of an order still left over ("1/10")
+    are then paired the same way within ORDER_FILL_WINDOW_SECONDS: a limit order may fill
+    over hours or days (D-120). A position takes parts until their volumes add up to its own.
+    `when(position)` gives the position's time to compare with.
     """
     matched = {key: list(ops[key]) for key in positions if key in ops}
     used = {id(op) for group in matched.values() for op in group}
@@ -120,22 +123,31 @@ def _match(positions: dict, ops: dict[tuple, list], when) -> dict[tuple, list]:
         return p.volume - taken
 
     pending = sorted(((key, op) for key, group in ops.items() for op in group), key=lambda kv: kv[1].ts)
-    for (account_id, _), op in pending:
-        if id(op) in used:
-            continue
-        volume, order = _fill(op)
-        candidates = [
-            (abs((when(p) - op.ts).total_seconds()), key)
-            for key, (p, _) in positions.items()
-            if key[0] == account_id and p.symbol == op.symbol and when(p) is not None
-            and abs((when(p) - op.ts).total_seconds()) <= MATCH_WINDOW_SECONDS
-            and (order is None or abs(p.volume - order) < 1e-6)
-            and room(key) >= (volume if volume is not None else p.volume) - 1e-6
-        ]
-        if candidates:
-            key = min(candidates)[1]
-            matched.setdefault(key, []).append(op)
-            used.add(id(op))
+
+    def pair(window: float, partial_only: bool) -> None:
+        for (account_id, _), op in pending:
+            if id(op) in used:
+                continue
+            volume, order = _fill(op)
+            if partial_only and (volume is None or order is None or volume >= order - 1e-6):
+                continue
+            candidates = [
+                (abs((when(p) - op.ts).total_seconds()), key)
+                for key, (p, _) in positions.items()
+                if key[0] == account_id and p.symbol == op.symbol and when(p) is not None
+                and abs((when(p) - op.ts).total_seconds()) <= window
+                and (order is None or abs(p.volume - order) < 1e-6)
+                and room(key) >= (volume if volume is not None else p.volume) - 1e-6
+            ]
+            if candidates:
+                key = min(candidates)[1]
+                matched.setdefault(key, []).append(op)
+                used.add(id(op))
+
+    pair(MATCH_WINDOW_SECONDS, partial_only=False)
+    # A limit order can fill in parts over hours or days, each part with its own ID (D-120). A part
+    # names its order's volume ("OPEN BUY 1/10"), so it may join a position of that volume further away.
+    pair(ORDER_FILL_WINDOW_SECONDS, partial_only=True)
     return matched
 
 

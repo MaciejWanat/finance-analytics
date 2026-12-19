@@ -290,6 +290,30 @@ def test_two_positions_opened_together_do_not_steal_each_others_parts():
     assert [op.comment for op in matched[("acc", "S")]] == ["OPEN BUY 2.5 @ 1.00"]
 
 
+def test_a_limit_order_filled_over_hours_adds_every_part_to_the_position():
+    """D-120: a GPW limit order for 10 fills as 2 + 1 now and 1 + 1 + 5 later, every part with its own ID."""
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace as NS
+
+    from finance_analytics.sources.sync import _fill, _match
+
+    t0 = datetime(2026, 3, 4, 10, 15)
+    positions = {("acc", "P"): (NS(symbol="X.PL", volume=10.0, open_time=t0), 1),
+                 ("acc", "Q"): (NS(symbol="X.PL", volume=4.0, open_time=t0), 1)}
+
+    def buy(volume, minutes, order=10):
+        return NS(symbol="X.PL", ts=t0 + timedelta(minutes=minutes), amount=-volume * 100.0,
+                  comment=f"OPEN BUY {volume}/{order} @ 100.00")
+
+    ops = {("acc", "P"): [buy(2, 0)], ("acc", "A"): [buy(1, 1)], ("acc", "B"): [buy(1, 45)],
+           ("acc", "C"): [buy(1, 45)], ("acc", "D"): [buy(5, 26 * 60)],
+           ("acc", "E"): [buy(1, 30, order=4)],  # a part of another order: Q's, not P's
+           ("acc", "F"): [buy(3, 9 * 24 * 60)]}  # too far away: stays unpaired
+    matched = _match(positions, ops, lambda p: p.open_time)
+    assert sum(_fill(op)[0] for op in matched[("acc", "P")]) == 10
+    assert [op.comment for op in matched[("acc", "Q")]] == ["OPEN BUY 1/4 @ 100.00"]
+
+
 def test_a_close_made_only_for_a_split_runs_until_the_real_sale():
     """D-051: XTB closes the old lot at its own open price, no sale; the shares are sold later."""
     from datetime import datetime

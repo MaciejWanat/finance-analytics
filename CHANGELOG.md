@@ -6,6 +6,12 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- XTB import: the parts of a limit order filled over hours or days (`OPEN BUY 1/10`, `5/10`, ..., each with its own
+  position ID) now all count towards their position's cost, instead of "no matching position" and "3 of 10 units"
+  warnings (D-120).
+
 ## [0.18.1] - 2026-12-19
 
 ### Fixed

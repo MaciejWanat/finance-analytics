@@ -1579,3 +1579,16 @@ Public data sources:
   comments like `CLOSE BUY 38.3678/381.7509 @ 6.6590` match the existing close-price pattern). `Custody fee` is a `FEE`
   like `SEC fee`: negative, no instrument or position, lowers cash and returns, not an external flow.
 
+
+### D-120 Parts of a limit order filled later still join their position
+- **Date:** 2026-12-19 · **Status:** Accepted (extends D-048)
+- **Context:** user report: a GPW limit order for 10 units filled as `OPEN BUY 2/10`, `1/10`, `1/10`, `1/10`, `5/10`,
+  all at the same price, each part with its own Position ID in Cash Operations, while Open Positions has one row of
+  10. Only the part with the position's ID and one part within 10 minutes were paired ("3 of 10 units"); the later
+  parts were reported as purchases with no position. An order valid until cancelled can fill over several days.
+- **Decision:** after the pairing of D-048, the parts still left over whose comment names a larger order volume
+  (`<part>/<order>`, part < order) are paired the same way (account, ticker, position volume equal to the order
+  volume, room left in the position, nearest time) within 7 days of the position's open time. Whole orders and
+  operations with no order volume keep the 10-minute window. `PARSER_VERSION` 22.
+- **Consequences:** such positions get their full cost and no false import warnings. Two open orders of the same
+  ticker and volume within a week could swap parts; the cost per position is then only shifted, not lost.
