@@ -11,6 +11,15 @@ All notable changes to this project are listed here. The format follows
 - XTB import: the parts of a limit order filled over hours or days (`OPEN BUY 1/10`, `5/10`, ..., each with its own
   position ID) now all count towards their position's cost, instead of "no matching position" and "3 of 10 units"
   warnings (D-120).
+- Porównanie and the Portfel filter: the cash class no longer jumps by tens of percent and then sticks at −100%. A
+  purchase or sale now counts at what it really cost or brought, so the gap between the trade price and the day's
+  close is the instrument's result, not the cash's; the cash earns only currency moves and interest (D-121).
+- TWR counts a withdrawal at the end of its day, so an instrument or class sold in full no longer drops to −100% on
+  the day of the sale and stays there on Porównanie; the sale day shows the move to the sale price (D-122).
+
+### Changed
+
+- Porównanie no longer adds the cash class to the default lines; it can still be picked (D-121).
 
 ## [0.18.1] - 2026-12-19
 
@@ -396,6 +405,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.18.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.1
 [0.18.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.0
 [0.17.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.17.0
 [0.16.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.16.0

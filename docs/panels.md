@@ -161,12 +161,14 @@ Profiled times are about 1.5–2× the real ones.
 
 - **Refresh:** full run on load and on any change of Okres, the series picker or Miara. No fragments. In online mode
   the sidebar reruns the whole app at most once a minute when new live quotes arrived (`main.LIVE_PAGES`), like
-  Zwroty. The series picker is this page's filter (D-086).
+  Zwroty. The series picker is this page's filter (D-086). On the first visit it holds "Cały portfel" and every class
+  held today but cash (D-121).
 - **Inputs:** `load_valuation` (the whole portfolio), `reports.filter_options` (the
   series offered), the S&P 500 in PLN (`load_benchmark`, when chosen), `intraday_quotes` (1D).
 - **Computed once per data version:** the valuation of the history (`_history`); the S&P 500 in PLN.
 - **Computed on every redraw:** live valuation (`apply_live`); `compare.compare_parts`, kept while the quotes, the
-  period and the chosen series stay the same (`_lines`, D-111): the parts' flows (`slicing.part_flows`) once, then per
+  period and the chosen series stay the same (`_lines`, D-111): the parts' flows (`slicing.part_flows`, trades at the
+  lots' purchase and sale values, D-121) once, then per
   chosen series (at most 8) its daily value, TWR index, result and drawdown; the S&P 500 line; 1D: `load_intraday` once for the whole portfolio, then the 5-minute values grouped per series.
 - **Sent to the browser:** the whole page on each run: period control, series picker, one line chart, one table.
 

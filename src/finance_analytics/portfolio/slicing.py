@@ -3,9 +3,10 @@
 The filter keeps the daily rows that match it, and replaces the external flows (deposits and withdrawals of whole
 accounts) with the flows of the part itself. Every row group, one (account, symbol), gets its own flows:
 
-- a position: a purchase is a deposit into it and a sale a withdrawal, both worth the change of quantity at that
-  day's price and rate (the same unit value its rows are valued at), so a trade day's result is the market's move
-  only; a dividend leaves it as a withdrawal (the money goes to the account's cash);
+- a position: a purchase is a deposit into it and a sale a withdrawal, worth what the account's cash paid or got
+  (the lots' purchase and sale values, D-121), so the gap from the trade price to the day's close is the position's;
+  where a lot's value is not known, the change of quantity at that day's price and rate; a dividend leaves it as a
+  withdrawal (the money goes to the account's cash);
 - a bond series: its own purchases, coupons and redemptions (D-026);
 - broker cash: the account's deposits and withdrawals, minus what its positions bought, plus what they sold and
   paid out; bank cash: its balance changes (D-027).
@@ -23,7 +24,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pandas as pd
 
-from finance_analytics.portfolio.valuation import CASH_SYMBOL, Valuation
+from finance_analytics.portfolio.valuation import CASH_SYMBOL, Valuation, rates_at
 
 FLOW_COLUMNS = ["date", "account_id", "symbol", "asset_class", "amount_pln"]
 QTY_NOISE = 1e-9  # a change of quantity below this is rounding, not a trade
@@ -98,13 +99,44 @@ def _position_flows(v: Valuation, calendar: pd.DatetimeIndex) -> pd.DataFrame:
     return flows[flows["amount_pln"].notna() & (flows["amount_pln"] != 0)]
 
 
+def _at_trade_amounts(v: Valuation, flows: pd.DataFrame) -> pd.DataFrame:
+    """Replace a trade day's flow (change of quantity × the day's close) with what the account's cash really paid or
+    got: the lots' purchase and sale values, in the account's currency at the rate the cash is valued at (D-121).
+
+    The gap between the trade price (and its costs) and the day's close is then the position's result, and the
+    account's cash keeps none of it: a nearly empty broker cash would turn it into returns of ±100%. The quantities
+    come from the same lots, so a day's lots explain its whole change; when one of their values is not known (a
+    purchase outside the exported range) the day stays at the close. A day trade (bought and sold the same day) has
+    no flow, so its result stays in the cash."""
+    lots = v.lots
+    if flows.empty or "purchase_value" not in lots.columns:
+        return flows
+    currency = lots["account_currency"] if "account_currency" in lots.columns else pd.Series("PLN", index=lots.index)
+    sale = lots["sale_value"] if "sale_value" in lots.columns else pd.Series(np.nan, index=lots.index)
+    keys = ["account_id", "symbol"]
+    opened = lots[keys].assign(date=lots["open_date"], value=lots["purchase_value"], currency=currency)
+    closed = lots[keys].assign(date=lots["close_date"], value=-sale, currency=currency)
+    trades = pd.concat([opened, closed], ignore_index=True).dropna(subset=["date"])
+    trades["date"] = pd.to_datetime(trades["date"])
+    trades = trades[trades["date"].isin(flows["date"])]
+    if trades.empty:
+        return flows
+    trades["value_pln"] = trades["value"].astype(float) * rates_at(v.fx, trades["currency"], trades["date"])
+    days = trades.groupby(["date", *keys])["value_pln"]
+    by_day = days.sum().where(days.count() == days.size()).rename("trade_pln")
+    flows = flows.join(by_day, on=["date", *keys])
+    use = flows["trade_pln"].notna()
+    flows.loc[use, "amount_pln"] = flows.loc[use, "trade_pln"]
+    return flows.drop(columns="trade_pln")
+
+
 def part_flows(v: Valuation) -> pd.DataFrame:
     """The flows of every row group of the portfolio (see the module docstring): date, account_id, symbol,
     asset_class, amount_pln. They sum to the portfolio's external flows."""
     calendar = v.total.index
     external = v.flows.assign(symbol=v.flows["symbol"].fillna(CASH_SYMBOL) if "symbol" in v.flows.columns
                               else CASH_SYMBOL)[["date", "account_id", "symbol", "amount_pln"]]
-    trades = _position_flows(v, calendar)
+    trades = _at_trade_amounts(v, _position_flows(v, calendar))
     income = v.income[["date", "account_id", "symbol", "amount_pln"]]
     moves = pd.concat([trades, income.assign(amount_pln=-income["amount_pln"])], ignore_index=True)
     # What a position gains, the account's cash gives, and the other way round.

@@ -29,7 +29,7 @@ import pandas as pd
 
 from finance_analytics.portfolio import bonds as bond_math
 
-MODEL_VERSION = 10  # bump when Valuation's fields or rules change, so UI caches are not reused
+MODEL_VERSION = 11  # bump when Valuation's fields or rules change, so UI caches are not reused
 SPLIT_TOLERANCE = 0.25  # how close open price / adjusted close must be to the split ratio
 CASH_SYMBOL = "Gotówka"  # the symbol of cash rows, broker and bank alike
 INCOME_COLUMNS = ["date", "account_id", "symbol", "amount_pln"]

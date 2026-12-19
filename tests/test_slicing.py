@@ -40,6 +40,32 @@ def test_a_sale_is_a_withdrawal_and_the_part_runs_to_the_portfolios_last_day():
     assert flows_of(part)[D("2026-01-07")] == pytest.approx(-10 * 110 * 4.1)
 
 
+def test_a_trade_is_counted_at_what_the_cash_paid_so_the_cash_keeps_no_result():
+    """D-121: bought at 102 USD with the day closing at 100; the 2 USD a share are the position's loss, not the
+    cash's. With almost no cash left the old close-price flow gave the cash a return of hundreds of percent."""
+    inputs = make_inputs(lots=[lot(open_price=102.0, purchase_value=1020.0)], prices=PRICES, fx=FX,
+                         ledger=[("usd", D("2026-01-05"), "DEPOSIT", 1025.0),
+                                 ("usd", D("2026-01-05"), "STOCK_PURCHASE", -1020.0)])
+    v = value_portfolio(inputs, date(2026, 1, 7))
+    stocks = slice_valuation(v, STOCKS)
+    assert flows_of(stocks).to_dict() == {D("2026-01-05"): pytest.approx(1020 * 4.0)}
+    assert twr_index(stocks.total, flows_of(stocks)).iloc[-1] == pytest.approx(10 * 110 * 4.1 / (1020 * 4.0))
+    cash = slice_valuation(v, Slice(classes=frozenset({"cash"})))
+    cash_twr = twr_index(cash.total, flows_of(cash))
+    assert cash_twr.iloc[-1] == pytest.approx(4.1 / 4.0)  # 5 USD left: only the dollar moved them
+
+
+def test_a_sale_is_counted_at_its_sale_value():
+    inputs = make_inputs(lots=[lot(close_date="2026-01-07")], prices=PRICES, fx=FX,
+                         ledger=[("usd", D("2026-01-05"), "DEPOSIT", 1000.0)])
+    inputs.lots["sale_value"] = [1080.0]  # sold at 108 with the day closing at 110
+    v = value_portfolio(inputs, date(2026, 1, 8))
+    stocks = slice_valuation(v, STOCKS)
+    assert flows_of(stocks)[D("2026-01-07")] == pytest.approx(-1080 * 4.1)
+    # D-122: bought for 1000 USD at 4.0, sold for 1080 USD at 4.1; the sale day is not −100%.
+    assert twr_index(stocks.total, flows_of(stocks)).iloc[-1] == pytest.approx(1080 * 4.1 / (1000 * 4.0))
+
+
 def test_a_dividend_leaves_the_position_for_the_accounts_cash():
     inputs = make_inputs(lots=[lot()], prices=PRICES, fx=FX,
                          ledger=[("usd", D("2026-01-05"), "DEPOSIT", 1000.0),
@@ -136,3 +162,12 @@ def test_classes_split_the_value_without_a_remainder(mock_valuation):
     pieces = [slice_valuation(v, Slice(classes=frozenset({c}))).total for c in v.daily["asset_class"].unique()]
     summed = pd.concat(pieces, axis=1).fillna(0.0).sum(axis=1)
     pd.testing.assert_series_equal(summed.reindex(v.total.index), v.total, check_names=False, check_freq=False)
+
+
+def test_the_cash_of_the_mock_portfolio_earns_only_currencies_and_interest(mock_valuation):
+    """D-121: no trade leaves its gap to the close in the cash, so no day of it jumps."""
+    from finance_analytics.portfolio.returns import daily_returns
+
+    cash = slice_valuation(mock_valuation, Slice(classes=frozenset({"cash"})))
+    returns = daily_returns(cash.total, flows_of(cash))
+    assert returns.abs().max() < 0.05

@@ -63,9 +63,9 @@ def _lines(valuation_key: str, keys: tuple[str, ...], start: pd.Timestamp, end: 
     return compare_parts(_v, {key: Slice() if key == PORTFOLIO else part_of(key) for key in keys}, start, end)
 
 
-if SERIES_KEY not in st.session_state:  # the first visit: the portfolio and every class held today
+if SERIES_KEY not in st.session_state:  # the first visit: the portfolio and every class held today but cash (D-121)
     held = v.daily[v.daily["date"] == v.daily["date"].max()]
-    today_classes = [c for c in classes if c in set(held.loc[held["value_pln"] > 0, "asset_class"])]
+    today_classes = [c for c in classes if c != "cash" and c in set(held.loc[held["value_pln"] > 0, "asset_class"])]
     st.session_state[SERIES_KEY] = [PORTFOLIO, *(f"class:{c}" for c in today_classes)][:MAX_SERIES]
 chosen = [key for key in st.session_state[SERIES_KEY] if key in labels]
 st.session_state[f"_{SERIES_KEY}"] = chosen

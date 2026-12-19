@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 from finance_analytics.market.hours import NEW_YORK, closing_time, previous_trading_day
-from finance_analytics.portfolio.returns import twr_index
+from finance_analytics.portfolio.returns import at_risk, twr_index
 from finance_analytics.portfolio.valuation import Valuation
 
 STEP = "5min"
@@ -109,7 +109,7 @@ class Intraday:
         sums = self.rows.groupby("ts")[["value_pln", "px_move", "fx_move"]].sum()
         if sums.empty:
             return pd.DataFrame(columns=["total", "price", "fx", "other"])
-        base = sums["value_pln"].shift(1) + moment_flows(sums.index, flows)
+        base, _ = at_risk(sums["value_pln"].shift(1), moment_flows(sums.index, flows))  # as TWR (D-122)
         valid = base > 0
         price = (1 + (sums["px_move"] / base).where(valid, 0.0).fillna(0.0)).cumprod()
         fx = (1 + (sums["fx_move"] / base).where(valid, 0.0).fillna(0.0)).cumprod()

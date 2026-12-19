@@ -1,8 +1,9 @@
 """Return metrics on top of the daily valuation (D-022).
 
 - TWR (time-weighted return): daily sub-period returns chained,
-  r_t = V_t / (V_{t-1} + F_t) - 1, with external flows F_t (deposits +, withdrawals -)
-  treated as arriving at the start of day t. Independent of when money was added,
+  r_t = (V_t + W_t) / (V_{t-1} + D_t) - 1, with the day's net external flow a deposit D_t arriving at the start of
+  day t or a withdrawal W_t leaving at its end (D-122): the money taken out was at risk all day, so a part sold in
+  full earns the move from the previous close to its sale. Independent of when money was added,
   so it measures the investments, not the saver.
 - XIRR (money-weighted return): the annual rate that discounts all external flows
   plus the start and end value to zero. It measures the investor's own experience.
@@ -34,15 +35,21 @@ MIN_CAPITAL = 0.01  # PLN; less than a grosz of capital is rounding noise, not m
 MIN_DEPOSITS = 1.0  # PLN; profit vs deposits is meaningless below this (D-062)
 
 
+def at_risk(previous: pd.Series, flows: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """(capital at risk, withdrawals) of each step: the value before it plus the step's net deposit, and its net
+    withdrawal as a positive amount, which leaves at the step's end (D-122). `flows` on the index of `previous`."""
+    return previous + flows.clip(lower=0.0), (-flows).clip(lower=0.0)
+
+
 def daily_returns(values: pd.Series, flows: pd.Series) -> pd.Series:
     """Daily TWR sub-period returns. `values`: daily value; `flows`: external flow per day."""
     # Force float64: an empty or object-dtype flows series (a slice without flows) would make the division
     # element-wise in Python and raise ZeroDivisionError instead of giving inf.
     values = values.astype(float)
     flows = flows.astype(float).groupby(level=0).sum().reindex(values.index, fill_value=0.0)
-    base = values.shift(1).fillna(0.0) + flows
+    base, withdrawn = at_risk(values.shift(1).fillna(0.0), flows)
     with np.errstate(divide="ignore", invalid="ignore"):
-        returns = values / base - 1
+        returns = (values + withdrawn) / base - 1
     # No capital at risk: no return. "Capital" below a grosz is rounding noise, e.g. a deposit and a
     # withdrawal of the same amount on one day that sum to 1e-13 instead of 0 (D-062).
     return returns.where(base > MIN_CAPITAL, 0.0)

@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 
 import pandas as pd
 
+from finance_analytics.portfolio.returns import at_risk
 from finance_analytics.portfolio.valuation import Valuation
 
 PARTS = ("price", "fx", "other")
@@ -179,8 +180,8 @@ def attribute(v: Valuation, start: pd.Timestamp, end: pd.Timestamp) -> Attributi
     pnl_price, pnl_fx, cash_fx, symbol_currency, symbol_ticker, qty = _pnl_tables(v)
     values = v.total
     flows = v.flows.groupby("date")["amount_pln"].sum().reindex(values.index, fill_value=0.0)
-    base = values.shift(1).fillna(0.0) + flows
-    total = (values / base - 1).where(base > 0, 0.0)
+    base, withdrawn = at_risk(values.shift(1).fillna(0.0), flows)  # as TWR (D-122)
+    total = ((values + withdrawn) / base - 1).where(base > 0, 0.0)
 
     r_price = (pnl_price.sum(axis=1) / base).where(base > 0, 0.0)
     r_fx_add = ((pnl_fx.sum(axis=1) + cash_fx.sum(axis=1)) / base).where(base > 0, 0.0)

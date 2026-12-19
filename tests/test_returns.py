@@ -47,6 +47,17 @@ def test_withdrawal_is_not_a_loss():
     assert twr_index(values, flows).iloc[-1] == pytest.approx(1.0)
 
 
+def test_a_withdrawal_leaves_at_the_end_of_its_day():
+    """D-122: selling everything for 1050 after a close of 1000 is +5%, not −100% (nothing left at the close)."""
+    values = series({"2026-01-01": 1000, "2026-01-02": 0, "2026-01-03": 0})
+    flows = series({"2026-01-01": 1000, "2026-01-02": -1050})
+    assert daily_returns(values, flows).tolist() == pytest.approx([0.0, 0.05, 0.0])
+    # Part of it: 1100 at the close plus the 500 taken out, over the 1000 at risk.
+    part = daily_returns(series({"2026-01-01": 1000, "2026-01-02": 1100}),
+                         series({"2026-01-01": 1000, "2026-01-02": -500}))
+    assert part.iloc[-1] == pytest.approx(0.6)
+
+
 def test_xirr_known_cases():
     assert xirr([(date(2025, 1, 1), -1000), (date(2026, 1, 1), 1100)]) == pytest.approx(0.0998, abs=1e-3)
     # Excel's documented XIRR example: about 37.34%.

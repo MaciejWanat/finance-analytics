@@ -219,7 +219,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - Live values are labelled with the time of the quote.
 
 ### D-022 Return metrics: TWR, XIRR, drawdown
-- **Date:** 2026-11-16 · **Status:** Accepted (R-005)
+- **Date:** 2026-11-16 · **Status:** Accepted (R-005); the timing of withdrawals in TWR superseded by D-122
 - **Decision:** `portfolio/returns.py`, all in PLN.
   - **External flows** are deposits (+) and withdrawals (−) only; buys, sells, dividends and taxes are internal. Each account uses its own deposits and withdrawals.
   - **TWR:**
@@ -942,7 +942,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - "–" with "brak wyniku" only when there is no solution (e.g. nothing at the start and no deposits).
 
 ### D-085 Portfolio filter: asset classes and instruments on every analysis page; the S&P 500 line on Portfel
-- **Date:** 2026-11-19 · **Status:** Accepted; where the filter lives superseded by D-087; the S&P 500 switch above the value chart superseded by D-092
+- **Date:** 2026-11-19 · **Status:** Accepted; where the filter lives superseded by D-087; the S&P 500 switch above the value chart superseded by D-092; the value of a trade's flow superseded by D-121
 - **Context:** the user wanted every view filtered by asset class or ticker, the two combinable, with charts showing only what the filter keeps; and the S&P 500 as a reference on the portfolio view. Agreed in an interview: two dimensions (asset class, instrument), returns of a part measured like a portfolio, the filter in the sidebar for the session, charts of the part only.
 - **Decision:**
   - **Where:** "Filtr portfela" in the sidebar, on the five analysis pages (Portfel, Zwroty, Dywidendy, Obligacje, Gotówka): "Klasa aktywów" and "Instrument" multiselects. OR within a field, AND between them; empty means everything. The instruments offered narrow to the chosen classes (`reports.filter_options`: instruments ever held, bond series bought, cash). Kept in the session across pages (`filter_classes`, `filter_symbols`; a widget copy because Streamlit forgets the state of a widget a page does not draw), not saved to disk. A filtered page says so under its header.
@@ -952,7 +952,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** the trade price differs from that day's close by a little; that difference lands in the account's cash, not in the position (visible only when cash is in the filter). A dividend paid after a position was sold out is a withdrawal from nothing, so it does not count in the part's TWR (XIRR still sees it). `MODEL_VERSION` 9.
 
 ### D-086 "Porównanie" page: instruments, asset classes and references side by side on one chart
-- **Date:** 2026-11-20 · **Status:** Accepted
+- **Date:** 2026-11-20 · **Status:** Accepted; the default series amended by D-121 (no cash)
 - **Context:** the user wants a chart to which they can add instruments or asset classes of the portfolio and see them next to each other. Agreed in an interview; every series reuses the part of the portfolio of D-085.
 - **Decision:**
   - **Where:** a new page "Porównanie" in the Analiza group, after Zwroty. It has its own series picker and period; the sidebar "Filtr portfela" does not apply to it (the picker is the filter).
@@ -1592,3 +1592,39 @@ Public data sources:
   operations with no order volume keep the 10-minute window. `PARSER_VERSION` 22.
 - **Consequences:** such positions get their full cost and no false import warnings. Two open orders of the same
   ticker and volume within a week could swap parts; the cost per position is then only shifted, not lost.
+
+### D-121 A part's trades at what the cash paid; no cash among Porównanie's default lines
+- **Date:** 2026-12-19 · **Status:** Accepted (supersedes the trade flow value of D-085, amends the default series of
+  D-086)
+- **Context:** user report: on Porównanie "Gotówka (klasa)" jumped to +40% and then fell to −80% and −100%, where it
+  stayed. A part's purchase was a deposit into the position worth the change of quantity × the day's close (D-085),
+  while the account's cash lost the trade price plus costs; the gap was the cash's "result". Broker cash is mostly
+  near zero, so a few złoty on a purchase of thousands made ±tens of percent a day, and one day at −100% kept the
+  chained TWR at zero for good. On the mock export one day was +2391%.
+- **Decision:**
+  - A trade day's flow of a position is the lots' purchase value (opened that day) minus their sale value (closed
+    that day), in the account's currency at the rate the cash is valued at (`slicing._at_trade_amounts`). The gap
+    from the trade price to the close is the position's result; the broker cash earns only currency moves and
+    interest, PLN cash about 0%. Where a lot's value is not known (a purchase outside the exported range) the day
+    keeps the close-price flow of D-085. A day trade has no flow, so its result stays in the cash.
+  - The flows still sum to the portfolio's external flows (a filter keeping everything gives the same TWR).
+  - Porównanie's first visit shows "Cały portfel" and every class held today but cash; cash can still be picked
+    (its TWR answers what holding cash in a currency cost, its value in zł how much there is). `MODEL_VERSION` 11.
+- **Consequences:** a position's TWR on its purchase day includes the spread and costs of the trade, as an investor
+  would expect; bank cash is unchanged (its flows are its balance changes, D-027, so its TWR stays 0% and bank
+  interest is not visible).
+
+### D-122 TWR: a withdrawal leaves at the end of its day
+- **Date:** 2026-12-19 · **Status:** Accepted (supersedes the flow timing of D-022 for withdrawals)
+- **Context:** found while fixing D-121: with every flow at the start of the day, selling a part in full (D-085) left
+  nothing at the close, so the day's return was `0 / (V_{t-1} − proceeds) − 1 = −100%` unless the sale got exactly the
+  previous close; the chained TWR then stayed at zero, and a repurchase continued a line flat at −100% on Porównanie
+  (in the demo AMZN and TSLA before D-121, GOOGL, META and TSLA after it). Agreed with the user.
+- **Decision:** the day's net external flow is a deposit at the start of the day or a withdrawal at its end:
+  `r_t = (V_t + W_t) / (V_{t-1} + D_t) − 1` (`returns.at_risk`, `daily_returns`). The money taken out was at risk all
+  day, so a full sale earns the move from the previous close to the sale price. The same capital at risk divides the
+  daily attribution (`attribution.attribute`) and the 1T / 1M moment split (`intraday`), so the parts still multiply
+  to the total. Days with no capital at risk still count as 0.
+- **Consequences:** the whole portfolio's TWR changes only on withdrawal days, by the day's move on the amount taken
+  out over the capital (tiny for a partial withdrawal). Nets per day, so a filter keeping everything still equals the
+  whole portfolio. The S&P 500 comparison (D-080, D-090) keeps its own rule.
