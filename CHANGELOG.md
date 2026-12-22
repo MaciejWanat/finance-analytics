@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-22
+
 ### Changed
 
 - Less work on every redraw, with the same figures (D-135). On the demo data: Portfel with a new price and the filter on
@@ -457,6 +459,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.18.3]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.3
 [0.18.2]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.2
 [0.18.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.1
 [0.18.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.0
