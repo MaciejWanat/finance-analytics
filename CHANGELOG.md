@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-23
+
 ### Changed
 
 - The small charts in the tiles of Portfel and Zwroty have a point every weekday in 3M, YTD and 1R, and every week in 3L
@@ -471,6 +473,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.18.4]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.4
 [0.18.3]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.3
 [0.18.2]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.2
 [0.18.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.1

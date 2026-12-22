@@ -83,7 +83,7 @@ There are two ways in: install a **release** to use the app, or install **from s
 ### Install a release (recommended)
 
 Each [GitHub release](https://github.com/MaciejWanat/finance-analytics/releases) has the app
-attached as one file, a wheel named like `finance_analytics-0.18.3-py3-none-any.whl`. You install
+attached as one file, a wheel named like `finance_analytics-0.18.4-py3-none-any.whl`. You install
 it with [uv](https://docs.astral.sh/uv/), a free, open-source installer for Python programs:
 it puts the app in its own isolated environment, adds the `fa` command, and downloads a suitable
 Python by itself if your computer has none. You need neither git nor Python beforehand.
@@ -100,7 +100,7 @@ Python by itself if your computer has none. You need neither git nor Python befo
 2. **Install the app** straight from the release; no GitHub account is needed:
 
    ```bash
-   uv tool install https://github.com/MaciejWanat/finance-analytics/releases/download/v0.18.3/finance_analytics-0.18.3-py3-none-any.whl
+   uv tool install https://github.com/MaciejWanat/finance-analytics/releases/download/v0.18.4/finance_analytics-0.18.4-py3-none-any.whl
    ```
 
    Or download the wheel in the browser from the release page, under *Assets*, and give
@@ -119,7 +119,7 @@ Python by itself if your computer has none. You need neither git nor Python befo
    ```
 
 If you have git, step 2 can also build the release straight from its tag:
-`uv tool install "git+https://github.com/MaciejWanat/finance-analytics@v0.18.3"`.
+`uv tool install "git+https://github.com/MaciejWanat/finance-analytics@v0.18.4"`.
 
 ### Install from source (development)
 
@@ -154,7 +154,7 @@ fa init
   `Set-ExecutionPolicy -Scope Process RemoteSigned`, or call `.venv\Scripts\fa.exe` directly.
 - From source, `fa init` also enables the privacy pre-commit hook
   (`git config core.hooksPath .githooks`), and the data folder is `data/` in the repository.
-- `main` holds the latest code; `git checkout v0.18.3` gives a released version. What changed in
+- `main` holds the latest code; `git checkout v0.18.4` gives a released version. What changed in
   each release is in [CHANGELOG.md](CHANGELOG.md).
 
 ## First steps
