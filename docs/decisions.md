@@ -159,7 +159,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - The cash balance comes from the ledger, so it needs exports covering the whole history.
 
 ### D-017 Market data cache and incremental updates
-- **Date:** 2026-11-16 · **Status:** Accepted
+- **Date:** 2026-11-16 · **Status:** Accepted; days Yahoo leaves out added by D-130
 - **Decision:**
   - Market data lives in persistent tables (`prices`, `corporate_actions`, `ticker_info`, `fx_rates`, `fetch_log`) that `fa sync`/`fa rebuild` never drop.
   - `fa update-market` (or the button on "Dane rynkowe") fetches only what is missing:
@@ -779,7 +779,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** special one-off closures and changed hours (a royal funeral, a jubilee holiday) are not in the rules.
 
 ### D-069 Live prices every few seconds: polling or a stream, in a background feed
-- **Date:** 2026-11-18 · **Status:** Accepted (supersedes the live-price part of D-021); which of the day's prices counts refined by D-114
+- **Date:** 2026-11-18 · **Status:** Accepted (supersedes the live-price part of D-021); which of the day's prices counts refined by D-114; US prices after midnight in Warsaw by D-133; currencies the stream does not send by D-134
 - **Context:** the user wants prices to move like in a stock app, e.g. every 5 seconds, and to choose in the settings between polling at an interval and a streaming connection, with a slowly blinking lamp showing that the app is live. US pre-market and post-market prices should count too. D-021 polled every 1-60 minutes from a sidebar fragment, one request per ticker in turn, and reran the whole app on new data; it rejected the stream as unnecessary.
 - **Decision:**
   - **Preferences:** `live_source: poll | stream` (default `poll`) and one interval per source, each with its own range: `poll_seconds` (120-3600, default 300: never more often than every 2 minutes, so Yahoo does not refuse) and `stream_seconds` (5-60, default 5: how often Portfel redraws with the streamed prices). They replace `refresh_minutes`; an older file's `refresh_minutes` (or the short-lived `refresh_seconds`) becomes `poll_seconds`, raised to 2 minutes if lower. `fa settings --live poll|stream --refresh 2m|5s` sets the interval of the chosen source and checks its range (a bare number still means minutes). On Ustawienia, section "Ceny na żywo": "Odpytywanie" with "Co ile pobierać ceny" (2 min to 1 h) or "Strumień" with "Co ile odświeżać stronę" (5 to 60 s).
@@ -795,7 +795,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - Offline nothing changes: the feed never starts and no socket opens (tested).
 
 ### D-070 "1D" range: the day of the "Dzisiaj" tile, every 5 minutes
-- **Date:** 2026-11-18 · **Status:** Accepted; the retention of `intraday_quotes` and the hourly 1T and 1M amended by D-097; the last day of 1D by US sessions settled by D-124
+- **Date:** 2026-11-18 · **Status:** Accepted; the retention of `intraday_quotes` and the hourly 1T and 1M amended by D-097; the last day of 1D by US sessions settled by D-124; the price at the moment of the US close set by D-131; US prices after midnight in Warsaw by D-133
 - **Context:** the user wants a one-day period on every chart, like the "1D" of a stock app: today's movement within the day, live. Until now every chart had daily data only (session closes); composition and sparklines were weekly or monthly.
 - **Decision:**
   - **Data:** migration 0010, table `intraday_quotes (ticker, ts, price)`, part of the market cache (cleared by `fa reset --market`, kept 10 days). Two sources: 5-minute bars from Yahoo for the held tickers and FX pairs over the last 5 days, pre-market and post-market included (`market/intraday.py`; the last bar of the previous session gives the price before an open), and every live quote (`live.store_quotes`), at most one per ticker and minute, so the line reaches "now". Online, the live feed (D-069) fetches the bars when it starts and every 15 minutes while some market or currencies trade. Offline, nothing is fetched on its own: the 1D view on Portfel offers "Pobierz notowania z dziś", an explicit request (D-031).
@@ -862,7 +862,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** the tiles depend on one more piece of page script; the fallback keeps them readable.
 
 ### D-075 A stream that sends nothing is replaced by polling
-- **Date:** 2026-11-18 · **Status:** Accepted (refines D-069)
+- **Date:** 2026-11-18 · **Status:** Accepted (refines D-069); currencies the stream does not send by D-134
 - **Context:** the user saw nothing move on Portfel. The page redrew every 5 s, but no new price had arrived for close to an hour. Reproduced on demo data: Yahoo's stream accepted the connection and the subscription and then sent no message at all (25 s with SPY and AAPL during the US session, tested directly with yfinance), without closing. The feed counted a connected stream as working, so the sidebar said "na żywo"; the fallback for silent tickers (D-069) polled only after 5 minutes and then every 5 minutes, and nothing at all in the first 5 minutes after start.
 - **Decision:**
   - While an exchange is in session, a stream that has not sent a single price for 60 s (`STREAM_MUTE_AFTER`) is treated as broken: the feed closes it, polls every held ticker right away and then every 2 minutes (`MUTE_POLL_EVERY`, the polling floor of D-069), and tries the stream again after 5 minutes (`MUTE_RETRY_STREAM`). The first price from a stream ends this.
@@ -1308,7 +1308,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a sale in the last days of December moves to the next year's PIT-38 estimate.
 
 ### D-111 Compute only what changed
-- **Date:** 2026-12-16 · **Status:** Accepted (R-020; builds on D-071)
+- **Date:** 2026-12-16 · **Status:** Accepted (R-020; builds on D-071); the filter, 1T and 1M, Zwroty and "Co by było, gdyby…" by D-135
 - **Context:** on a Raspberry Pi 3 pages load slowly and an open Portfel keeps the CPU busy. Every redraw computed every tile, chart and row again, with or without a new price. The user keeps the pace they set (no automatic slowing down) and asked that the app stays right with every setting.
 - **Decision:**
   - **No new price, no computing.** The figures of Portfel moved from the page to `app/ui/portfolio_view.py` and are kept under a key of everything they depend on. The fragments still draw all of it on every run (D-071). While polling, that is most redraws.
@@ -1341,7 +1341,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Testing:** hand-computed cases in `tests/test_tax_plan.py` and random portfolios that check every proposal against the rules above; a page test in `tests/test_analysis_pages.py`.
 
 ### D-113 "Estymacja z USA": a switch that moves European ETFs by their US twins after Europe closes
-- **Date:** 2026-12-16 · **Status:** Accepted (supersedes D-094, which was never built); the switch is remembered across sessions since D-115; which US prices belong to today refined by D-125
+- **Date:** 2026-12-16 · **Status:** Accepted (supersedes D-094, which was never built); the switch is remembered across sessions since D-115; which US prices belong to today refined by D-125; early closes in Europe and funds of one industry by D-132
 - **Context:** on a day when the S&P 500 rose strongly, "Dzisiaj" barely moved: ETFs on US indices bought in London or on Xetra stop trading at 17:30, and the rest of the US session reaches them at the next morning's open. D-094 planned a ninth tile for it. The user wants no more tiles, but a switch like "Po inflacji": either the US twins are taken into account, or the page shows reality.
 - **Decision:**
   - **Switch** "Estymacja z USA" on Portfel, next to "Po inflacji", off by default and kept for the session like it. It changes the whole page: tiles, main chart, "Alokacja dziś" and "Bieżące pozycje". Other pages always show reality. Its tooltip names each held ETF's twin and the ETFs without one. Disabled, with the reason, when no held ETF has a twin or the twins have no quotes yet.
@@ -1356,7 +1356,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Testing:** hand-computed cases in `tests/test_estimate.py`: an ETF in euro with the twin +1,0 % and USD/PLN +0,2 % after the close; a hedged one; holidays on one side only; the open; a page run with the switch on and off.
 
 ### D-114 Today's price is the newest saved one, not always the last live quote
-- **Date:** 2026-12-16 · **Status:** Accepted (refines D-069)
+- **Date:** 2026-12-16 · **Status:** Accepted (refines D-069); US prices after midnight in Warsaw by D-133
 - **Context:** found while building D-113. With the app open in the morning, closed, and open again in the evening, ETFs listed in Europe kept the morning's price until midnight. A poll asks for the last hour only, so after the close it brings nothing for them, and the quote of the morning still counted because it came today. It won even over the day's final close from the daily update, so "Dzisiaj" and the value missed the afternoon.
 - **Decision:** `live.read_live` takes, for each ticker with a live quote of today, the newer of that quote and the saved bars (`intraday_quotes`). The feed fetches the bars when it starts (D-070), so nothing more is requested. A ticker without a live quote today still starts from its daily close: a US post-market bar from just after midnight must not move the new day (D-069).
 - **Consequences:** the value, "Dzisiaj" and the end of the 1D curve use the same price. If Yahoo returns no bars for a ticker, the old quote stays until they come. The 5-minute bars end a moment before the closing auction, so the evening's price can differ slightly from the official close, as it does when the app stays open.
@@ -1659,7 +1659,7 @@ Public data sources:
 - **Testing:** `test_between_two_us_sessions_1d_is_the_tiles_session`, `test_the_enlarged_charts_end_at_the_shown_day`.
 
 ### D-125 US prices after midnight in Warsaw belong to the day before (estimate)
-- **Date:** 2026-12-22 · **Status:** Accepted (refines D-113)
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-113); the live quotes it left as they were changed by D-133
 - **Context:** the US post-market lasts until 2:00 in Warsaw. `estimate.prices_now` took any price of a twin saved after midnight as today's. The past day is corrected to the regular close (22:00), so the post-market move landed on the new day: a Saturday became a market day and "Dzisiaj" showed it instead of Friday.
 - **Decision:** a twin's price counts as today's when it is from today in New York (`hours.us_day`); before that the last regular close counts, as for past days.
 - **Not changed:** a live quote of a US instrument held directly still counts on the local date it arrived (D-069), so with the app open after midnight its post-market can still move the new day.
@@ -1690,3 +1690,81 @@ Public data sources:
   - A market day is one on which the price or rate of something held into the day, or bought on it, moved. Cash at zero is not held.
   - The average net deposit is over the last 12 months, or since the first deposit when that is later (at least one month).
 - **Testing:** `test_market_days_count_only_what_is_held`, `test_market_days` (against a day-by-day reference), `test_the_average_deposit_of_a_short_history_is_per_month_of_it`.
+
+### D-130 A day Yahoo leaves out ends with its last quote
+- **Date:** 2026-12-22 · **Status:** Accepted (extends D-009, D-017)
+- **Context:** found while checking "Estymacja z USA". On 22 December 2026 Yahoo's daily prices had no 18 and 21 December for any of the ten ETFs and ETCs checked in London, on Xetra and in Amsterdam; shares and Warsaw's ETFs were complete, and so were the quotes within those days. The demo had fetched Friday's price at noon, which then stayed as its close, and Monday carried it on. "Dzisiaj" showed +0,42 % instead of −0,70 %.
+- **Decision:**
+  - Migration 0016, table `unconfirmed_closes`: the days of a ticker whose saved price is not Yahoo's final close. `market/closes.py` notes them from every answer: a price fetched earlier than 30 minutes after the session's end, and a finished trading day the answer leaves out.
+  - A day left out gets the last quote of its session from `intraday_quotes`, after every fetch of prices or of bars. In the US the session ends at the close, before the post-market.
+  - Updates ask again from the first unconfirmed day (at most 40 days back) instead of the usual five; Yahoo's close replaces the quote once it comes. A close that was final stays when Yahoo loses it later.
+  - The migration marks the prices of the last 10 days, as it is not known which came from the middle of a session, and makes the next update due at once.
+  - "Pobierz brakujące dane" and `fa update-market` fetch the quotes also without a US twin when such a day is open.
+- **Rejected:** a column in `prices` (an `ALTER` cannot run twice, as in 0011); filling the gaps only when valuing (quotes are kept for 40 days, so the gap would come back).
+- **Consequences:** the last quote can miss the closing auction by a few minutes: on 40 days of the demo it was 0,06 % off the official close on average, 0,25 % at most. Without quotes for the day the day before is carried on, as before. `data_version` includes the table, since a price can change in place.
+- **Testing:** the section "the days Yahoo leaves out" in `tests/test_market.py`; a real update on a copy of the demo data.
+
+### D-131 The moment of the US close holds the closing price
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-070, D-113)
+- **Context:** 5-minute bars are saved at their start (D-070), so the row at 22:00 is the first bar of the post-market. The estimate took it for the US close, usually within 0,02 to 0,04 %, once 0,38 % off (VT, 18 December 2026); past 10 days it is the only row left of that moment (D-097).
+- **Decision:** `intraday.with_us_close` puts the last bar of each finished US session at the moment of its close (13:00 in New York on early-close days). Europe has no post-market; indices and currencies stay as they are.
+- **Consequences:** the first five minutes of the post-market are not on the 1D curve. Rows saved before are corrected for the last 5 days by the next fetch.
+- **Testing:** `test_the_moment_of_the_us_close_holds_the_closing_price`; on real quotes of 16 to 21 December the twins' price at the close is within 0,05 % of the official one.
+
+### D-132 "Estymacja z USA": early closes in Europe, and funds of one industry
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-113)
+- **Context:** London closes at 13:30 in Warsaw on 24 and 31 December, two hours before the US opens. URTH hardly trades in the pre-market, so there was no price of it at that moment and the estimate of MSCI World ETFs stayed off until London's next session, on the 29th. Also "S&P 500 Banks" or "MSCI World Real Estate" got the twin of the whole index, against D-113.
+- **Decision:**
+  - When the US is closed at the European close and the twin has no quote from the 90 minutes before it, the twin is followed from its first price of the next US session, if that comes within 90 minutes of the open. What futures did before the open is left out. Later than that means the quotes were not saved: the real price stays.
+  - More industry words in `NOT_THE_INDEX_RE` (banks, real estate, defence, biotech, infrastructure, water and others). `PARSER_VERSION` 23, so the next sync applies them; `twin:` in `config/instruments.yaml` still wins.
+- **Testing:** `test_after_an_early_close_the_twin_is_followed_from_the_us_open`, `test_the_curve_after_an_early_close_follows_the_same_rule`, and more names in `tests/test_instruments.py`.
+
+### D-133 US prices after midnight in Warsaw belong to the day before (shares held directly, and the curves)
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-069, D-070, D-114; completes D-125)
+- **Context:** D-069 says that the evening's post-market must not move the new day, but `live.read_live` checked only the local date a quote arrived. With the app open between 0:00 and 2:00 the post-market of US shares moved the new day until the next pre-market (NVDA stood 1,98 % below its close at 2:00 on 18 December 2026), and on a Saturday "Dzisiaj" showed a session of a day without one. The curves had the other half of the problem: they are scaled to the last quote before midnight, a post-market one, while a finished day is valued at the close, so a move after the close shifted the whole day.
+- **Decision:**
+  - `live.read_live`: the price of a US share or ETF counts when it is from today in New York (`hours.us_day`), as for the twins in D-125. Before that the daily close stands. Currencies and European instruments keep the local date.
+  - `portfolio.intraday.by_us_day`, on every read of quotes for 1D, 1T and 1M (`ui.data._saved_quotes`): at midnight a US instrument goes back to its price at the last close, and the post-market after midnight is left out. The estimated curves of D-113 are built from the same quotes, so they end at the tile's price too.
+- **Consequences:** a move after the close is on the curve until midnight, then the line returns to the close and moves again from the pre-market (10:00). About 3 ms more per redraw.
+- **Testing:** `test_the_us_post_market_after_midnight_is_still_yesterdays`, `test_a_finished_day_ends_at_the_us_close_on_its_curve`, `test_us_prices_count_on_their_new_york_day`, `test_the_curves_follow_the_same_night_rule`; five moments of 18, 19 and 22 December replayed on a copy of the demo data.
+
+### D-134 Currencies the stream leaves out are polled at once
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-069, D-075)
+- **Context:** Yahoo's stream sent EUR/PLN and GBP/PLN every few seconds and USD/PLN never (over 40 minutes on 22 December 2026). A ticker the stream is silent about was polled after 5 minutes, and only while an exchange is in session. On the first start of a day everything in dollars was therefore valued at the NBP rate for 5 minutes; on the demo "Dzisiaj" went from −0,72 % to about −0,35 % when the live rate came. At night the rate stood still.
+- **Decision:** `LiveFeed._poll_silent_rates`: a currency pair the stream has not sent yet, or not for 2 minutes, is polled in the first step after connecting and then every 2 minutes (the floor of D-069); every 5 minutes while only currencies trade, as in the polling mode. A reconnect does not bring it forward. Shares keep the 5 minutes: until then they stand at their last daily close.
+- **Consequences:** at most one small request per silent currency every 2 minutes.
+- **Testing:** `test_a_currency_the_stream_leaves_out_is_polled_at_once`, `test_a_reconnecting_stream_does_not_poll_the_currencies_each_time`, `test_a_quiet_stream_at_night_is_fine`; with the real stream on a copy of the demo data the first USD/PLN came 9 s after the start.
+
+### D-135 Compute less on the filter, 1T and 1M, Zwroty and "Co by było, gdyby…"
+- **Date:** 2026-12-22 · **Status:** Accepted (R-020; builds on D-111)
+- **Context:** a review of what each page still worked out again although nothing it depends on had changed. The figures must stay the same.
+- **Decision:**
+  - **Filter on Portfel:** a live price changes a part only on its last day, so the quotes are put on the part kept from the history (`slicing.slice_live`). Its flows follow the quotes only when something was bought or sold that day (`traded_on_last_day`); then, and where `apply_live` refuses, the part is computed in full. Dividends, interest and deposits of the day are worth the NBP rate, so they do not need it.
+  - **1T and 1M:** a new price rescales every hour of the days an instrument was held, so there are no older hours to keep. They are summed as arrays instead (`intraday.span_totals`), to the same last bit.
+  - **"Dzisiaj" by US session:** the session of each day is kept (`today._sessions`).
+  - **Zwroty:** the figures are worked out apart from drawing them and kept under a key of everything they depend on (`VIEW_KEY`), as on Portfel. Without a new price the end of the 1D, 1T and 1M curves moves every 5 minutes.
+  - **History of XIRR:** all days are solved at once with the same Newton steps (`returns._period_xirrs`). A day that needs the bisection, or a rate above 10 000 %, goes to the plain solver.
+  - **"Co by było, gdyby…":** what no control changes (bond series and rates, investments without bank accounts, gains of the lots, currency gains, CPI per day, dividends) is prepared once per data version and shared read-only (`scenarios.Inputs`). The bond parameters used to be read once per bond type.
+- **Consequences:** on the demo, before and after: `headline` with a new price and the filter 62 → 44 ms, 1T 75 → 61, 1M 92 → 62; Zwroty without a new price 164 → 86 ms, with one no gain; "Co by było, gdyby…" 145 → 95 ms per rerun and 280 → 110 ms for a new period; the XIRR history of "Maks." 7.6 → 1.7 ms. On a day with a trade the filter costs what it did.
+- **Testing:** the fast paths against the plain ones: `test_a_part_with_live_quotes`, `test_money_paid_today_in_dollars_is_a_flow_at_the_nbp_rate`, `test_the_hours_of_a_span`, `test_today_by_us_sessions`, `test_xirr_curve_is_the_plain_solver_for_every_day`, `test_shared_inputs_give_the_lines_of_fresh_ones`; the keys: `tests/test_returns_page.py`, `test_the_page_prepares_its_data_once_until_they_change`.
+
+### D-136 No upload button on charts; menu and chart toolbar on a phone
+- **Date:** 2026-12-22 · **Status:** Accepted (R-015; extends D-011, D-072); zoom on a phone narrowed by D-137
+- **Context:** a check at 375 px on the demo. The menu opened over the page on the first visit. plotly.js keeps a chart's toolbar always visible on a touch screen, where there is no hover: it covered the legend, and the range buttons of the enlarged chart could not be tapped. The toolbar also had a "Share chart..." button: newer plotly.js shows it by default, and after a confirmation it uploads the chart with its data to `cloud.plotly.com`. Streamlit switches it off in its own charts, but our live charts (D-072) hand the config straight to plotly.js.
+- **Decision:**
+  - `theme.PLOTLY_CONFIG` turns the button off (`showSendToCloud`) and leaves no address to send to (`plotlyServerURL` empty). Every chart config is built from it.
+  - `initial_sidebar_state="auto"`: the menu starts open on a computer and closed on a phone.
+  - With `(hover: none)`, the condition plotly.js uses itself, the toolbar is hidden on every chart. A double tap resets the zoom. A laptop with a touch screen and a mouse keeps the toolbar on hover.
+- **Consequences:** no PNG export and no full-screen button of a chart on a phone.
+- **Testing:** `test_no_chart_offers_to_upload_its_data`; Portfel, Zwroty and the enlarged chart in the browser at 375 px and on a wide screen.
+
+### D-137 On a touch screen the page scrolls over charts; range buttons fit a phone
+- **Date:** 2026-12-22 · **Status:** Accepted (extends D-136)
+- **Context:** plotly.js takes every touch that starts on a chart for its own zoom and cancels scrolling. On a phone charts are as wide as the page, so a finger mostly zoomed a chart instead of scrolling. "Maks." in the enlarged chart was cut off at 375 px.
+- **Decision:**
+  - `ui/touch.py`, an invisible script like the one of the rolling digits (D-074), keeps touches on a chart from plotly.js when `(hover: none)`. The browser scrolls, and a tap reaches the chart as mouse events: values and the legend work. One listener on the document covers our live charts and Streamlit's own, which take no code of ours.
+  - The enlarged chart (in a dialog) keeps zooming with a finger; there scrolling starts outside the chart.
+  - In a chart narrower than 400 px the range buttons are smaller and end at the right edge (`live_chart.fitRangeButtons`); below 290 px (a 360 px phone) "6M" is left out, as the only one that is not a period of the pages.
+- **Alternatives:** `dragmode: false` in the figure: the server does not know whether the screen is a touch one, and it would take the zoom from the mouse too. `pointer-events: none`: no values on a tap.
+- **Consequences:** an ordinary chart cannot be zoomed on a phone.
+- **Testing:** in the browser on the demo at 375 and 360 px with synthetic touch events, and with a mouse on a wide screen; not on a real phone. `test_global_styles_install_the_page_scripts_once_per_run`.

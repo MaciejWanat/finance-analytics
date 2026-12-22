@@ -64,6 +64,11 @@ class FakeQuotes:
         return {t: (4.0, "PLN") if t.endswith("PLN=X") else (100.0, "USD") for t in tickers}
 
 
+def shares_in(client: FakeQuotes) -> list[list[str]]:
+    """The polls that asked for anything but currencies."""
+    return [call for call in client.calls if any(not symbol.endswith("=X") for symbol in call)]
+
+
 class FakeBars:
     """5-minute bars: two per symbol, the last one a minute before the clock's now."""
 
@@ -253,7 +258,48 @@ def test_stream_polls_tickers_it_is_silent_about(imported):
     clock.advance(feed_module.SILENT_AFTER)
     feed._last_tick["NVDA"] = feed._last_message = clock.seconds  # NVDA keeps ticking (the stream is not mute)
     feed.step()
-    assert client.calls and "NVDA" not in client.calls[0] and "USDPLN=X" in client.calls[0]
+    assert len(shares_in(client)) == 1 and "VUAA.L" in shares_in(client)[0] and "NVDA" not in shares_in(client)[0]
+    feed.stop()
+
+
+def test_a_currency_the_stream_leaves_out_is_polled_at_once(imported):
+    """D-134: Yahoo's stream sent EUR/PLN and GBP/PLN but not USD/PLN, so for 5 minutes after the start everything in
+    dollars was valued at the NBP rate, and "Dzisiaj" jumped when the first live rate came."""
+    go_online(imported)
+    set_live(imported, live_source="stream")
+    stream, client = FakeStream([{"id": "EURPLN=X", "price": 4.4}, {"id": "GBPPLN=X", "price": 5.3}]), FakeQuotes()
+    clock = Clock(MONDAY_US_OPEN)
+    feed = make_feed(imported, clock, stream_factory=lambda: stream, poll_client=client)
+    feed.step()
+    assert stream.delivered.wait(5)
+    clock.advance(1)
+    feed.step()
+    assert client.calls == [["USDPLN=X"]]
+    assert read_live(imported.db_path, now=clock.moment)[1] == {"EUR": 4.4, "GBP": 5.3, "USD": 4.0}
+    for seconds, polls in ((60, 1), (60, 2)):  # then every 2 minutes, the polling floor of D-069
+        clock.advance(seconds)
+        feed._last_message = feed._last_tick["EURPLN=X"] = feed._last_tick["GBPPLN=X"] = clock.seconds
+        feed.step()
+        assert client.calls == [["USDPLN=X"]] * polls
+    # A currency that stops coming is polled too, and the dollar no more once the stream sends it.
+    feed._on_message({"id": "USDPLN=X", "price": 4.1})
+    clock.advance(feed_module.SILENT_RATE_AFTER)
+    feed._last_message = feed._last_tick["USDPLN=X"] = feed._last_tick["GBPPLN=X"] = clock.seconds
+    feed.step()
+    assert client.calls[-1] == ["EURPLN=X"]
+    feed.stop()
+
+
+def test_a_reconnecting_stream_does_not_poll_the_currencies_each_time(imported):
+    go_online(imported)
+    set_live(imported, live_source="stream")
+    client, clock = FakeQuotes(), Clock(MONDAY_US_OPEN)
+    feed = make_feed(imported, clock, stream_factory=lambda: FakeStream(drop=True), poll_client=client)
+    for _ in range(50):
+        feed.step()
+        clock.advance(1)
+        _wait_for(lambda: feed._listener is None or not feed._listener.is_alive())
+    assert len(client.calls) <= 1
     feed.stop()
 
 
@@ -313,10 +359,11 @@ def test_a_stream_that_sends_nothing_is_replaced_by_polling(imported):
     assert feed.status().state == "live" and not client.calls
     clock.advance(feed_module.STREAM_MUTE_AFTER - 1)
     feed.step()
-    assert not client.calls  # not yet
+    assert not shares_in(client)  # not yet; only the currencies are asked for at once (D-134)
     clock.advance(1)
+    client.calls.clear()
     feed.step()
-    assert streams[0].closed.is_set() and len(client.calls) == 1 and "USDPLN=X" in client.calls[0]
+    assert streams[0].closed.is_set() and len(client.calls) == 1 and {"NVDA", "USDPLN=X"} <= set(client.calls[0])
     status = feed.status()
     assert status.state == "muted" and status.source == "stream" and "nie przysyła" in status.message
     assert read_live(imported.db_path, now=clock.moment)[2] is not None
@@ -344,7 +391,7 @@ def test_a_working_stream_is_not_taken_for_a_mute_one(imported):
     feed._last_message = clock.seconds  # it keeps sending
     clock.advance(30)
     feed.step()
-    assert not client.calls and not stream.closed.is_set() and feed.status().state == "live"
+    assert not shares_in(client) and not stream.closed.is_set() and feed.status().state == "live"
     feed.stop()
 
 
@@ -359,6 +406,12 @@ def test_a_quiet_stream_at_night_is_fine(imported):
     clock.advance(feed_module.STREAM_MUTE_AFTER * 3)
     feed.step()
     assert not stream.closed.is_set() and feed.status().state != "muted"
+    # The currencies it does not send are polled, as slowly as in the polling mode at night; shares are not.
+    assert [set(call) for call in client.calls] == [{"USDPLN=X", "EURPLN=X"}]
+    for seconds, polls in ((200, 1), (100, 2)):
+        clock.advance(seconds)
+        feed.step()
+        assert len(client.calls) == polls and not shares_in(client)
     feed.stop()
 
 

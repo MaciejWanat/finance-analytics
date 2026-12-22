@@ -67,7 +67,9 @@ NOT_THE_INDEX_RE = re.compile(
     r"\b(ex|short|inverse|leveraged?|daily|ultra\w*|[2-5]x\w*|x[2-5]|covered|buffer\w*|equal|value|growth|quality|"
     r"momentum|(minimum|low|min) vol\w*|multi[\s-]?factor|dividends?|aristocrats?|small[\s-]?caps?|mid[\s-]?caps?|"
     r"top \d+|technology|tech|health\w*|financials?|energy|utilities|industrials|materials|consumer|communications?|"
-    r"semiconductors?|asia|china|india|europe|latin)\b",
+    r"semiconductors?|software|internet|cyber\w*|robotics|telecom\w*|real estate|reits?|property|banks?|banking|"
+    r"insurance|biotech\w*|pharma\w*|medical|defen[cs]e|aerospace|infrastructure|water|transport\w*|retail|miners?|"
+    r"mining|buybacks?|asia|china|india|europe|latin)\b",
     re.IGNORECASE,
 )
 NO_TWIN = "none"

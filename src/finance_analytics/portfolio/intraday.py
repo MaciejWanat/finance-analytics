@@ -22,6 +22,9 @@ midnights while nothing is traded, and the last point is the daily valuation aga
 close (closes and NBP rates) would make the line jump at every midnight by the gap between them and the market. The
 first point is the market value too; `pinned` moves it onto the period's base close (D-097). A row without quotes
 falls back to its daily values (a step at midnight).
+
+The quotes must count on the same day as in the daily valuation, or its last price and the last quote are not the same
+one: `by_us_day` prepares them (D-133).
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from finance_analytics.market.hours import NEW_YORK, closing_time, previous_trading_day
+from finance_analytics.market.hours import NEW_YORK, closing_time, has_post_market, last_close, previous_trading_day
 from finance_analytics.portfolio.returns import at_risk, twr_index
 from finance_analytics.portfolio.valuation import Valuation
 
@@ -70,6 +73,30 @@ def day_window(day: pd.Timestamp, *, by_us_session: bool, now: datetime) -> DayW
         base, start = (day - pd.Timedelta(days=1)).date(), midnight
     return DayWindow(day, pd.Timestamp(base), start, min(now.astimezone(local), until), until,
                      last=day if by_us_session else None)
+
+
+def by_us_day(quotes: pd.DataFrame, end: datetime) -> pd.DataFrame:
+    """The saved quotes (UTC moments x tickers, `market.intraday.read_intraday`) up to `end`, with US prices on their
+    New York day, as the daily valuation has them (D-133). At each midnight in the zone of `end` a finished day is
+    valued at its close, so a US instrument goes back to its price at the last close, and the rest of the post-market
+    (until 2:00 in Warsaw) is left out: the next day starts from that close. The frame given stays as it is."""
+    us = [ticker for ticker in quotes.columns if has_post_market(ticker)]
+    if not us or quotes.empty:
+        return quotes
+    stamps, zone = quotes.index, end.tzinfo
+    days = stamps.tz_convert(zone).tz_localize(None).normalize()
+    night = stamps.tz_convert(NEW_YORK).tz_localize(None).normalize() < days  # `hours.us_day` before the local day
+    midnights = pd.date_range(days[0] + pd.Timedelta(days=1), pd.Timestamp(end).tz_localize(None).normalize(),
+                              freq="D").tz_localize(zone)
+    closes = pd.DatetimeIndex([pd.Timestamp(last_close(m.to_pydatetime())).tz_convert("UTC") for m in midnights],
+                              tz="UTC")
+    at = stamps.searchsorted(closes, side="right") - 1
+    at_close = np.where(at[:, None] >= 0, quotes[us].ffill().to_numpy(dtype=float)[at], np.nan)
+    midnights = midnights.tz_convert("UTC")
+    counted = quotes.reindex(stamps.union(midnights))
+    counted.loc[stamps[night], us] = np.nan
+    counted.loc[midnights, us] = at_close
+    return counted
 
 
 @dataclass
@@ -272,79 +299,158 @@ def span_window(first: pd.Timestamp, last: pd.Timestamp, now: datetime) -> Span:
     return Span(first, start, min(now.astimezone(local), until))
 
 
-def span_values(v: Valuation, span: Span, quotes: pd.DataFrame, step: str = HOURLY) -> Intraday:
-    """The portfolio every `step` over `span` (D-097); see the module docstring. `quotes` as in `intraday_values`."""
+@dataclass(frozen=True)
+class _SpanFactors:
+    """The rows of the span's days, each at every moment of its day, and what moves it there: plain arrays, row by row
+    and moment by moment within a row."""
+
+    rows: pd.DataFrame  # the span's rows of the daily valuation
+    times: pd.DatetimeIndex  # UTC
+    row: np.ndarray  # which of `rows`
+    moment: np.ndarray  # which of `times`
+    value: np.ndarray  # the row's daily value
+    # What the price and the rate multiply that value by: at the moment, the moment before and the anchor's end.
+    p: np.ndarray
+    p_before: np.ndarray
+    p_anchor: np.ndarray
+    r: np.ndarray
+    r_before: np.ndarray
+    r_anchor: np.ndarray
+    foreign: np.ndarray
+    missing: list[str]  # instruments without quotes
+
+    @property
+    def fx_move(self) -> np.ndarray:
+        """The rate's move since the moment before, with the price held at the anchor and the holdings of the moment's
+        day (within one day: `intraday_values`' moves)."""
+        return np.where(self.foreign & (self.moment > 0), self.value * self.p_anchor * (self.r - self.r_before), 0.0)
+
+    @property
+    def px_move(self) -> np.ndarray:
+        """The price's move since the moment before, with the rate held at the anchor."""
+        return np.where(self.moment > 0, self.value * self.r_anchor * (self.p - self.p_before), 0.0)
+
+
+def _span_factors(v: Valuation, span: Span, quotes: pd.DataFrame, step: str) -> _SpanFactors | None:
     local = span.start.tzinfo
     start, end = pd.Timestamp(span.start).tz_convert("UTC"), pd.Timestamp(span.end).tz_convert("UTC")
     if end <= start:
-        return Intraday(pd.DataFrame(columns=ROW_COLUMNS))
+        return None
     times = pd.date_range(start, end, freq=step).union(pd.DatetimeIndex([start, end])).unique()
     days = moment_days(times.tz_convert(local))
-    rows = v.daily[(v.daily["date"] >= span.first) & (v.daily["date"] <= days.max())].copy()
+    rows = v.daily[((v.daily["date"] >= span.first) & (v.daily["date"] <= days.max())).to_numpy()]
     if rows.empty:
-        return Intraday(pd.DataFrame(columns=ROW_COLUMNS))
+        return None
 
-    tickers = v.lots.drop_duplicates("symbol").set_index("symbol")["ticker"]
-    rows["ticker"] = rows["symbol"].map(tickers).where(rows["kind"] == "position")
-    currencies = {c: FX_TICKER.format(currency=c) for c in rows["currency"].dropna().unique() if c != "PLN"}
-    rows["fx_ticker"] = rows["currency"].map(currencies)
     # Each holding's anchor: its last day in the span, and the price and rate its valuation used that day.
-    key = ["account_id", "kind", "symbol", "currency"]
-    rows["anchor"] = rows.groupby(key, dropna=False)["date"].transform("max")
-    anchors = rows[rows["date"] == rows["anchor"]].drop_duplicates(key)[key + ["price", "fx"]]
-    rows = rows.merge(anchors.rename(columns={"price": "price_a", "fx": "fx_a"}), on=key, how="left")
-    anchor_days = pd.DatetimeIndex(rows["anchor"].unique())
-    ends = (anchor_days + pd.Timedelta(days=1)).tz_localize(local).tz_convert("UTC")
-    ends = pd.DatetimeIndex([min(moment, end) for moment in ends])
-    rows["m_a"] = rows["anchor"].map(dict(zip(anchor_days, times.get_indexer(ends), strict=True)))
+    holding = rows.groupby(["account_id", "kind", "symbol", "currency"], dropna=False, sort=False).ngroup().to_numpy()
+    dates = pd.DatetimeIndex(rows["date"])
+    stamps = dates.asi8
+    last = np.full(holding.max() + 1, stamps.min())
+    np.maximum.at(last, holding, stamps)
+    on_last = np.flatnonzero(stamps == last[holding])
+    anchor = on_last[np.unique(holding[on_last], return_index=True)[1]]  # holding -> its row on that day
+    anchors = rows.iloc[anchor]
+    ends = (dates[anchor] + pd.Timedelta(days=1)).tz_localize(local).tz_convert("UTC")
+    anchor_end = times.get_indexer(ends.where(ends < end, end))
 
+    # The quotes of each holding, as columns of `matrix` (times x tickers).
+    tickers = v.lots.drop_duplicates("symbol").set_index("symbol")["ticker"]
+    price_of = anchors["symbol"].map(tickers).where(anchors["kind"] == "position").tolist()
+    rate_of = [FX_TICKER.format(currency=c) if pd.notna(c) and c != "PLN" else None for c in anchors["currency"]]
     known = quotes if not quotes.empty else pd.DataFrame()
-    columns = sorted({t for t in rows["ticker"].dropna()} | {t for t in rows["fx_ticker"].dropna()})
-    have = [c for c in columns if c in known.columns and known[c].notna().any()]
-    if have:
-        frame = known[have]
-        asof = frame.reindex(frame.index.union(times)).sort_index().ffill().reindex(times).bfill()
-        matrix = asof.to_numpy(dtype=float)
-    else:
-        matrix = np.ones((len(times), 0))
-    where = {c: i for i, c in enumerate(have)}
+    wanted = sorted({name for name in (*price_of, *rate_of) if pd.notna(name)})
+    have = known[[c for c in wanted if c in known.columns]].dropna(axis="columns", how="all")
+    matrix = np.ones((len(times), 1))
+    if len(have.columns):
+        matrix = (have.reindex(have.index.union(times)).sort_index().ffill().reindex(times).bfill()
+                  .to_numpy(dtype=float))
+    where = {c: i for i, c in enumerate(have.columns)}
 
-    moments = pd.DataFrame({"m": np.arange(len(times)), "date": days})
-    long = rows.merge(moments, on="date")
-    m, m_a = long["m"].to_numpy(), long["m_a"].to_numpy()
-    previous = np.maximum(m - 1, 0)
-    value = long["value_pln"].to_numpy(dtype=float)
+    # Every row at each moment of its day.
+    first = days.searchsorted(dates, side="left")
+    count = days.searchsorted(dates, side="right") - first
+    row = np.repeat(np.arange(len(rows)), count)
+    moment = np.arange(len(row)) + np.repeat(first - (np.cumsum(count) - count), count)
+    previous = np.maximum(moment - 1, 0)
 
-    def factor(column: str, own: str, anchor: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """(at the moment, at the moment before, at the anchor's end) per long row: the quote over its anchor-end
-        quote times the anchor's valuation over the day's; 1.0 throughout without quotes (the daily value)."""
-        idx = long[column].map(where).to_numpy(dtype=float)
-        ok = ~np.isnan(idx)
-        i = np.where(ok, idx, 0).astype(int)
-        scale = (long[anchor] / long[own]).to_numpy(dtype=float)
-        if matrix.shape[1]:
-            at, before, ref = matrix[m, i], matrix[previous, i], matrix[m_a, i]
-        else:
-            at = before = ref = np.ones(len(long))
-        ok &= np.isfinite(scale) & (scale > 0) & np.isfinite(ref) & (ref > 0)
-        unit = np.where(ok, scale / np.where(ok, ref, 1.0), 0.0)
-        return np.where(ok, unit * at, 1.0), np.where(ok, unit * before, 1.0), np.where(ok, scale, 1.0)
+    def factor(names: list, column: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(at the moment, at the moment before, at the anchor's end): the quote over its anchor-end quote times the
+        anchor's valuation over the day's; 1.0 throughout without quotes (the daily value)."""
+        quoted = np.array([where.get(name, -1) for name in names])
+        ref = np.where(quoted >= 0, matrix[anchor_end, quoted], np.nan)[holding]
+        own = rows[column].to_numpy(dtype=float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            scale = own[anchor][holding] / own
+            ok = np.isfinite(scale) & (scale > 0) & np.isfinite(ref) & (ref > 0)
+            unit = np.where(ok, scale / ref, 0.0)[row]
+        ok, scale, i = ok[row], scale[row], quoted[holding][row]
+        return (np.where(ok, unit * matrix[moment, i], 1.0), np.where(ok, unit * matrix[previous, i], 1.0),
+                np.where(ok, scale, 1.0))
 
-    p, p_before, p_anchor = factor("ticker", "price", "price_a")
-    r, r_before, r_anchor = factor("fx_ticker", "fx", "fx_a")
-    foreign = (long["currency"] != "PLN").to_numpy()
-    first_moment = m == 0
-    # The rate's move with the price held at the anchor, and the price's with the rate held; each from the moment
-    # before, with the holdings of the moment's day (within one day: `intraday_values`' moves).
-    fx_move = np.where(foreign & ~first_moment, value * p_anchor * (r - r_before), 0.0)
-    px_move = np.where(~first_moment, value * r_anchor * (p - p_before), 0.0)
+    p, p_before, p_anchor = factor(price_of, "price")
+    r, r_before, r_anchor = factor(rate_of, "fx")
+    missing = sorted({symbol for symbol, ticker in zip(anchors["symbol"], price_of, strict=True)
+                      if pd.notna(ticker) and ticker not in where})
+    return _SpanFactors(rows, times, row, moment, rows["value_pln"].to_numpy(dtype=float)[row], p, p_before, p_anchor,
+                        r, r_before, r_anchor, (rows["currency"] != "PLN").to_numpy()[row], missing)
+
+
+def span_values(v: Valuation, span: Span, quotes: pd.DataFrame, step: str = HOURLY) -> Intraday:
+    """The portfolio every `step` over `span` (D-097); see the module docstring. `quotes` as in `intraday_values`."""
+    f = _span_factors(v, span, quotes, step)
+    if f is None:
+        return Intraday(pd.DataFrame(columns=ROW_COLUMNS))
+    names = {column: f.rows[column].array.take(f.row)
+             for column in ("account", "kind", "symbol", "asset_class", "currency")}
     frame = pd.DataFrame({
-        "ts": times.tz_convert(local)[m], "account": long["account"].to_numpy(), "kind": long["kind"].to_numpy(),
-        "symbol": long["symbol"].to_numpy(), "asset_class": long["asset_class"].to_numpy(),
-        "currency": long["currency"].to_numpy(),
-        "value_pln": value * p * r, "fx_pln": np.where(foreign, value * r, 0.0), "px_pln": value * p,
-        "rate_pln": value * r, "fx_move": fx_move, "px_move": px_move,
+        "ts": f.times.tz_convert(span.start.tzinfo)[f.moment], **names,
+        "value_pln": f.value * f.p * f.r, "fx_pln": np.where(f.foreign, f.value * f.r, 0.0), "px_pln": f.value * f.p,
+        "rate_pln": f.value * f.r, "fx_move": f.fx_move, "px_move": f.px_move,
     })
-    held = sorted(t for t in rows["ticker"].dropna().unique())
-    missing = sorted(set(rows.loc[rows["ticker"].isin([t for t in held if t not in where]), "symbol"]))
-    return Intraday(frame, missing)
+    return Intraday(frame, f.missing)
+
+
+@dataclass(frozen=True)
+class SpanTotals:
+    """What Portfel draws of `span_values`, summed at every moment that has rows."""
+
+    total: pd.Series  # the value of everything
+    invested: pd.Series  # without the accounts left out
+    fx_move: pd.Series  # of those: what the rates alone changed since the moment before
+
+    @property
+    def fx_part(self) -> pd.Series:
+        """As `Intraday.fx_part`, of `invested`."""
+        return self.fx_move.cumsum()
+
+    def restated(self, factor: pd.Series) -> SpanTotals:
+        """In today's złoty ("Po inflacji", D-058): each moment by the factor of its day."""
+        def real(series: pd.Series) -> pd.Series:
+            return series * factor.reindex(moment_days(series.index)).fillna(1.0).to_numpy()
+
+        return SpanTotals(real(self.total), real(self.invested), real(self.fx_move))
+
+
+def span_totals(v: Valuation, span: Span, quotes: pd.DataFrame, step: str = HOURLY, *,
+                leave_out: frozenset[str] = frozenset()) -> SpanTotals:
+    """The sums of `span_values`, also without the accounts (aliases) in `leave_out`, and without laying out the rows:
+    1T and 1M on every new price (D-111). A new price rescales the hours of every day an instrument was held, so there
+    are no older hours to keep."""
+    f = _span_factors(v, span, quotes, step)
+    if f is None:
+        empty = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz=span.start.tzinfo, name="ts"))
+        return SpanTotals(empty, empty, empty)
+    moments = f.times.tz_convert(span.start.tzinfo).rename("ts")
+
+    def summed(amounts: np.ndarray, keep: np.ndarray | None = None) -> pd.Series:
+        # Summed as `Intraday` sums its rows, so to the last bit: a return of zero must not turn into "+0,00%".
+        moment, amounts = (f.moment, amounts) if keep is None else (f.moment[keep], amounts[keep])
+        sums = pd.Series(amounts).groupby(moment).sum()
+        return pd.Series(sums.to_numpy(), index=moments[sums.index])
+
+    value = f.value * f.p * f.r
+    left = ~f.rows["account"].isin(leave_out).to_numpy()
+    keep = None if left.all() else left[f.row]
+    total = summed(value)
+    return SpanTotals(total, total if keep is None else summed(value, keep), summed(f.fx_move, keep))

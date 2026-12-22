@@ -13,7 +13,9 @@ stands, so the estimate meets it again at every open.
 The estimate is a layer over the valuation, like live quotes (D-071): past days get a factor per ETF
 (`past_factors`, `apply_factors`), today gets a price (`prices_now`, handed over as a live price), and the quotes of
 the 1D, 1T and 1M curves are corrected by the same rule (`estimated_quotes`). Where a quote is missing the factor is 1:
-the real price stays. Pure functions of their inputs.
+the real price stays. The exception is a European close before the US opens (London on 24 and 31 December): a twin that
+does not trade in the pre-market is then followed from its first price of the US session (D-132). Pure functions of
+their inputs.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from datetime import date, datetime, time, timedelta, tzinfo
 import numpy as np
 import pandas as pd
 
-from finance_analytics.market.hours import Exchange, last_close, us_day
+from finance_analytics.market.hours import US, Exchange, last_close, us_day
 from finance_analytics.market.settlement import market_of
 from finance_analytics.portfolio.valuation import Valuation, symbol_tickers
 
@@ -75,6 +77,20 @@ def _move(lookup: Lookup, ticker: str, since: datetime, until: datetime) -> floa
     return end[1] / start[1] if end else None
 
 
+def _first_quote(lookup: Lookup, ticker: str, since: datetime, until: datetime) -> float | None:
+    """The first price of the US session after `since`, for a `since` outside one; None when it is not known (D-132)."""
+    status = US.status(since)
+    if status.phase == "open":  # the twin was trading then: its quotes were not saved
+        return None
+    moment = status.next_open
+    while moment <= min(until, status.next_open + SLACK):
+        quote = lookup(ticker, moment)
+        if quote is not None and quote[0] >= status.next_open:
+            return quote[1]
+        moment += timedelta(minutes=1)  # quotes are kept by the minute
+    return None
+
+
 def price_factor(twin: Twin, seen: datetime, until: datetime, lookup: Lookup) -> float:
     """Estimated over real price of the ETF. `seen`: when its last price was the market's; `until`: the last moment
     whose US price counts."""
@@ -83,7 +99,10 @@ def price_factor(twin: Twin, seen: datetime, until: datetime, lookup: Lookup) ->
         return 1.0
     market = _move(lookup, twin.twin, since, until)
     if market is None:
-        return 1.0
+        first = _first_quote(lookup, twin.twin, since, until)
+        if first is None:
+            return 1.0
+        market = lookup(twin.twin, until)[1] / first
     currency = 1.0
     for ticker, power in twin.rates:
         rate = _move(lookup, ticker, since, until)
@@ -171,11 +190,20 @@ def _session_closes(exchange: Exchange, seen: pd.DatetimeIndex) -> pd.DatetimeIn
     return moments(exchange.closes)[opened]
 
 
-def _moves(quotes: pd.Series, since: pd.DatetimeIndex, times: pd.DatetimeIndex) -> np.ndarray:
-    """`_move` of every moment; NaN where it is not known. `quotes` without gaps and not empty."""
+def _moves(quotes: pd.Series, since: pd.DatetimeIndex, times: pd.DatetimeIndex, *, twin: bool = False) -> np.ndarray:
+    """`_move` of every moment; NaN where it is not known. `quotes` without gaps and not empty. `twin`: with the first
+    quote of the US session where there is none at `since` (`_first_quote`)."""
     stamps, prices = quotes.index, quotes.to_numpy(dtype=float)
     start, end = stamps.searchsorted(since, side="right") - 1, stamps.searchsorted(times, side="right") - 1
     known = (start >= 0) & np.asarray(since - stamps[np.maximum(start, 0)] <= SLACK)
+    if twin and not known.all():
+        for moment in since[~known].unique():  # a handful: one per European session
+            status = US.status(moment.to_pydatetime())
+            first = stamps.searchsorted(pd.Timestamp(status.next_open), side="left")
+            if status.phase == "open" or first == len(stamps) or stamps[first] - status.next_open > SLACK:
+                continue
+            late = np.asarray(since == moment) & ~known & np.asarray(times >= stamps[first])
+            start[late], known[late] = first, True
     return np.where(known, prices[end] / prices[np.maximum(start, 0)], np.nan)
 
 
@@ -192,7 +220,7 @@ def estimated_quotes(quotes: pd.DataFrame, twins: Iterable[Twin]) -> pd.DataFram
         times = quotes.index[quotes.index >= own.index[0]]
         at = own.index.searchsorted(times, side="right") - 1
         since = _session_closes(twin.exchange, own.index[at])
-        factor = _moves(series[twin.twin], since, times)
+        factor = _moves(series[twin.twin], since, times, twin=True)
         currency = np.ones(len(times))
         for ticker, power in twin.rates:
             rate = series.get(ticker)

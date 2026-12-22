@@ -21,13 +21,15 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 
 import pandas as pd
 
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
+from finance_analytics.market.closes import fill as fill_left_out_days
+from finance_analytics.market.hours import US, has_post_market
 from finance_analytics.market.network import require_online
 from finance_analytics.market.yahoo import MINOR_UNITS, YahooRateLimitError
 
@@ -57,6 +59,24 @@ def bar_ends(starts: pd.DatetimeIndex, length: timedelta, now: datetime) -> pd.D
     ends = ends.where(ends <= nexts, nexts)
     ends = ends.where(ends <= pd.Timestamp(now), pd.Timestamp(now))
     return pd.DatetimeIndex(ends.to_numpy(), tz=starts.tz)
+
+
+def with_us_close(ticker: str, bars: list[Bar], now: datetime) -> list[Bar]:
+    """5-minute bars with the closing price at the moment of the US close. A bar is kept at its start (D-070), so the
+    one at 22:00 in Warsaw is the first of the post-market, yet it stood for the close wherever the price at that
+    moment was looked up, first of all in the estimate of D-113. The last bar of each finished session takes its place
+    (D-131). In Europe nothing trades after the closing auction; a currency and an index have no close here."""
+    if not has_post_market(ticker):
+        return bars
+    last: dict[date, Bar] = {}  # New York day -> the last bar of its regular session
+    for bar in sorted(bars):
+        local = bar[0].astimezone(US.tz)
+        if US.is_trading_day(local.date()) and US.opens <= local.time() < US.closes(local.date()):
+            last[local.date()] = bar
+    ends = {datetime.combine(day, US.closes(day), tzinfo=US.tz).astimezone(UTC): price
+            for day, (_, price) in last.items()}
+    ends = {moment: price for moment, price in ends.items() if moment <= now}
+    return [bar for bar in bars if bar[0] not in ends] + list(ends.items())
 
 
 class YahooBarClient:
@@ -152,9 +172,11 @@ def update_intraday(
         migrate(conn)
         stored = sum(
             store_bars(conn, [(ticker, moment, price) for ticker, interval, bars, _ in results if interval == kind
-                              for moment, price in bars or []], now, replace=kind == FIVE_MINUTES)
+                              for moment, price in (with_us_close(ticker, bars or [], now) if kind == FIVE_MINUTES
+                                                    else bars or [])], now, replace=kind == FIVE_MINUTES)
             for kind in (FIVE_MINUTES, HOURLY)
         )
+        fill_left_out_days(conn)  # a day Yahoo's daily prices leave out ends with its last quote (D-130)
         # Last, so a page that sees the new revision also sees every bar.
         conn.execute("UPDATE intraday_revision SET revision = revision + 1")
         conn.commit()

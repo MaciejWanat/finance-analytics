@@ -16,6 +16,7 @@ from ui.fmt import MINUS, fmt_money, fmt_number, fmt_pct
 from ui.live_search import live_search
 from ui.theme import TOKENS
 from ui.ticker import install_ticker
+from ui.touch import install_touch
 
 
 @dataclass(frozen=True)
@@ -229,11 +230,12 @@ def run_end_marker() -> None:
 
 
 def apply_global_styles() -> None:
-    """Small CSS refinements on top of the Streamlit theme, and the rolling digits of the KPI tiles (D-074). Call once
-    per run (main.py)."""
+    """Small CSS refinements on top of the Streamlit theme, the rolling digits of the KPI tiles (D-074) and charts on
+    a touch screen (D-137). Call once per run (main.py)."""
     tokens = TOKENS[current_mode()]
     st.html(_CSS + f"<style>:root {{ --fa-good: {tokens.good}; --fa-bad: {tokens.bad}; }}</style>")
     install_ticker()
+    install_touch()
 
 
 def page_header(title: str, caption: str | None = None) -> None:
@@ -467,15 +469,17 @@ def table(
                    for col in percents}
     formatters |= {col: (lambda v: str(v)) for col in df.columns if col not in formatters and col not in trends}
     source = df.copy()  # the values as given: the sign colours come from them
+    formatted = {*numbers, *datetimes, *percents, *trends}
     # Streamlit paints an empty cell as a grey "None" whatever the Styler shows, so a labelled column with gaps
-    # becomes text, formatted here. Mixing the label into the numbers instead makes Arrow refuse the column and
-    # Streamlit log a traceback on every run while it converts it.
-    for column, text in missing_labels.items():
+    # becomes text, formatted here; so does a column of nothing but gaps (e.g. XIRR of a week), which has no order to
+    # lose. Mixing the label into the numbers instead makes Arrow refuse the column and Streamlit log a traceback on
+    # every run while it converts it.
+    empty = {col: "–" for col in formatted.difference(trends) if col in df and len(df) and df[col].isna().all()}
+    for column, text in (empty | missing_labels).items():
         if column in df and df[column].isna().any():
             df[column] = [text if pd.isna(v) else formatters[column](v) for v in df[column]]
     # Streamlit paints empty text cells as a grey "None"; show a dash instead. Numeric columns
-    # keep their gaps (na_rep below): a column of only None is object-typed but is not text.
-    formatted = {*numbers, *datetimes, *percents, *trends}
+    # keep their gaps (na_rep below).
     text_columns = [col for col in df.select_dtypes(include=["object", "string"]).columns if col not in formatted]
     df[text_columns] = df[text_columns].astype(object).where(df[text_columns].notna(), "–")
     styler = df.style.format(formatters, na_rep="–")

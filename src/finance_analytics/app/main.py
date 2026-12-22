@@ -26,7 +26,7 @@ st.set_page_config(
     page_title="Finanse",
     page_icon=":material/savings:",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",  # open on a computer, closed on a phone, where it covers the page (D-136)
 )
 
 pages = {

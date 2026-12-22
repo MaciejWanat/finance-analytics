@@ -87,8 +87,11 @@ TOKENS: dict[Mode, Tokens] = {
     ),
 }
 
-# Passed to st.plotly_chart(config=...): no logo, no clutter, PNG export kept.
+# Passed to every chart (config=...): no logo, no clutter, PNG export kept. plotly.js has a "Share chart..." button,
+# on by default, which uploads the chart with its data to Plotly's server: off, and no address to send to (D-136).
 PLOTLY_CONFIG = {
+    "showSendToCloud": False,
+    "plotlyServerURL": "",
     "displaylogo": False,
     "modeBarButtonsToRemove": [
         "select2d", "lasso2d", "autoScale2d", "toggleSpikelines",

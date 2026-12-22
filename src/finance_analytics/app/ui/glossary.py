@@ -202,8 +202,9 @@ G: dict[str, str] = {
         "Wartość portfela w ciągu dnia z kafelka „Dzisiaj”, co 5 minut, razem z pre-market i post-market w USA. "
         "Każda pozycja zmienia się z ceną instrumentu i kursem waluty, a ostatni punkt to dzisiejsza wycena. Przed "
         "otwarciem giełdy jej instrumenty mają cenę z poprzedniego zamknięcia. Przerywana linia to wartość na "
-        "zamknięciu, od którego liczy się dzisiejszy wynik. Przez cały dzień przyjmowany jest skład portfela z końca "
-        "dnia."
+        "zamknięciu, od którego liczy się dzisiejszy wynik. O północy akcje z USA wracają do ceny z zamknięcia "
+        "sesji: post-market po północy (do 2:00) nie liczy się do nowego dnia. Przez cały dzień przyjmowany jest skład "
+        "portfela z końca dnia."
     ),
     "hourly": (
         "W 1T i 1M wykres pokazuje wartość portfela co godzinę, razem z pre-market i post-market w USA, bez "

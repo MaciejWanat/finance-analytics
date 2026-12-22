@@ -18,6 +18,8 @@ from typing import Protocol
 
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
+from finance_analytics.market.closes import left_out
+from finance_analytics.market.hours import has_post_market, us_day
 from finance_analytics.market.intraday import BarClient, IntradayReport, store_bars, update_intraday
 from finance_analytics.market.network import require_online
 from finance_analytics.market.yahoo import MINOR_UNITS, YahooRateLimitError
@@ -210,10 +212,11 @@ def update_live(
 
 def update_twins(settings: Settings, *, client: BarClient | None = None) -> IntradayReport | None:
     """The user's explicit request for market data (D-031) also brings what "Estymacja z USA" needs (D-113): the bars
-    of every followed symbol. Online the live feed does it. None without a European ETF that has a twin."""
+    of every followed symbol. Online the live feed does it. They also give the closes Yahoo left out (D-130). None when
+    there is neither a European ETF with a twin nor such a day."""
     with closing(connect(settings.db_path)) as conn:
         migrate(conn)
-        if not twin_tickers(conn):
+        if not twin_tickers(conn) and not left_out(conn):
             return None
     return update_intraday(settings, live_symbols(settings), manual=True, hourly=True, client=client)
 
@@ -221,20 +224,20 @@ def update_twins(settings: Settings, *, client: BarClient | None = None) -> Intr
 # A live quote gives way to a bar saved for a later moment: the app was closed in between, and a poll brings nothing for
 # a market that has closed since (D-114). Both times are ISO in UTC, so they compare as text.
 _LATEST = """
-    SELECT l.ticker, l.fetched_at, COALESCE(
-        (SELECT q.price FROM intraday_quotes q
-         WHERE q.ticker = l.ticker AND q.ts > l.fetched_at AND q.ts <= ? ORDER BY q.ts DESC LIMIT 1), l.price)
-    FROM live_quotes l
+    SELECT l.ticker, l.fetched_at, COALESCE(q.ts, l.fetched_at), COALESCE(q.price, l.price)
+    FROM live_quotes l LEFT JOIN intraday_quotes q ON q.ticker = l.ticker AND q.ts =
+        (SELECT MAX(ts) FROM intraday_quotes WHERE ticker = l.ticker AND ts > l.fetched_at AND ts <= ?)
 """
 
 
 def read_live(db_path, now: datetime | None = None) -> tuple[dict, dict, datetime | None]:
     """Today's live quotes as ({ticker: price}, {currency: PLN per unit}, newest fetched_at).
 
-    Only quotes received on today's local date count (D-069): yesterday's evening quotes (post-market until
-    2:00) do not move the new day, which starts from the daily closes. The price of such a ticker is its newest saved
-    one: the quote, or a bar from later that day (D-114). The S&P 500 of the 1D comparison and the US
-    twins (D-113) are left out: they value nothing.
+    Only quotes received on today's local date count (D-069): yesterday's evening quotes do not move the new day, which
+    starts from the daily closes. The price of such a ticker is its newest saved one: the quote, or a bar from later
+    that day (D-114). A US price must be from today in New York too: the post-market lasts until 2:00 in Warsaw and is
+    still yesterday's (D-133). The S&P 500 of the 1D comparison and the US twins (D-113) are left out: they value
+    nothing.
     """
     now = now or datetime.now(UTC)
     today = now.astimezone().date()
@@ -245,9 +248,11 @@ def read_live(db_path, now: datetime | None = None) -> tuple[dict, dict, datetim
             return {}, {}, None
         followed_only = _value_nothing(conn)
     prices, fx, newest = {}, {}, None
-    for ticker, fetched_at, price in rows:
+    for ticker, fetched_at, seen, price in rows:
         moment = datetime.fromisoformat(fetched_at)
         if moment.astimezone().date() != today or moment > now + timedelta(minutes=1):
+            continue
+        if has_post_market(ticker) and us_day(datetime.fromisoformat(seen)) < today:
             continue
         newest = max(newest, moment) if newest else moment
         if ticker.endswith("PLN=X"):

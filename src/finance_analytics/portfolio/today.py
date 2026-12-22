@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 
 import pandas as pd
 
@@ -31,6 +32,14 @@ class Today:
     until: pd.Timestamp | None = None  # the close the result is measured to
 
 
+@lru_cache(maxsize=4)
+def _sessions(first: pd.Timestamp, last: pd.Timestamp) -> pd.Series:
+    """The US session each day from `first` to `last` counts towards. It depends on the days alone, so it is kept: every
+    live redraw asks for the whole history (D-111). Shared, never changed in place."""
+    days = pd.date_range(first, last, freq="D")
+    return pd.Series(pd.DatetimeIndex([session_of(day.date()) for day in days]), index=days)
+
+
 def today_result(
     values: pd.Series, flows: pd.Series, moved: pd.DatetimeIndex, *, by_us_session: bool, now: datetime
 ) -> Today:
@@ -42,10 +51,10 @@ def today_result(
         per_day = returns[returns.index.isin(moved)] if len(moved) else returns
         base = day - pd.Timedelta(days=1)
         return Today(day, change_since(values, flows, base), per_day, base, end)
-    session = pd.Series([pd.Timestamp(session_of(d.date())) for d in values.index], index=values.index)
-    opened = pd.Timestamp(last_opened_session(now))
-    shown = sorted(s for s in set(session[session.index.isin(moved)]) if s <= opened)
-    day = shown[-1] if shown else end
+    session = _sessions(values.index[0], end).reindex(values.index)
+    counted = pd.DatetimeIndex(session[session.index.isin(moved)]).unique().sort_values()
+    shown = counted[counted <= pd.Timestamp(last_opened_session(now))]
+    day = shown[-1] if len(shown) else end
     base = pd.Timestamp(previous_trading_day(day.date()))
     per_day = chained_returns(returns, session)
     until = min(day, end)

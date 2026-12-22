@@ -23,6 +23,7 @@ import heapq
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from functools import cached_property
 
 import numpy as np
 import pandas as pd
@@ -299,7 +300,8 @@ class _BondBook:
     def __init__(self, kind: str, params: dict[str, bond_math.SeriesParams], data: bond_math.MarketData,
                  calendar: pd.DatetimeIndex, tax_free: bool) -> None:
         self.kind, self.params, self.data, self.calendar = kind, params, data, calendar
-        self.end = calendar[-1].date()
+        self.days = calendar.date  # as dates once: a monthly coupon type asks for thousands of them
+        self.end = self.days[-1]
         self.tax_free = tax_free
         self.lots: list[_BondLot] = []
         self.by_key: dict[tuple[str, date], _BondLot] = {}
@@ -332,7 +334,7 @@ class _BondBook:
         amount -= repay
         if amount <= EPS:
             return
-        day = self.calendar[index].date()
+        day = self.days[index]
         series = self._series(day)
         if series is None:
             raise ValueError(f"no {self.kind} series on sale in {day:%m.%Y}")
@@ -347,7 +349,7 @@ class _BondBook:
             for number, payment in enumerate(lot.payments):
                 if payment.date <= self.end:
                     self.sequence += 1
-                    heapq.heappush(self.queue, ((payment.date - self.calendar[0].date()).days, number,
+                    heapq.heappush(self.queue, ((payment.date - self.days[0]).days, number,
                                                 self.sequence, lot))
         lot.set_qty(index, lot.qty + amount / 100.0)
 
@@ -368,7 +370,7 @@ class _BondBook:
         return self._net(float(early), float(early) - 100.0)
 
     def sell(self, index: int, wanted: float) -> None:
-        day = self.calendar[index].date()
+        day = self.days[index]
         for lot in self.lots:  # FIFO
             if wanted <= EPS:
                 break
@@ -475,12 +477,11 @@ def price_in_pln(prices: pd.DataFrame, fx: pd.DataFrame, currencies: dict[str, s
     return prices[ticker] * rate, rate
 
 
-def portfolio_tax(v, wrappers: dict[str, str | None], bond_lots: pd.DataFrame,
+def portfolio_tax(v, gains: pd.DataFrame, wrappers: dict[str, str | None], bond_lots: pd.DataFrame,
                   params: dict[str, bond_math.SeriesParams], data: bond_math.MarketData,
                   end: pd.Timestamp) -> tax_rules.Liquidation:
     """The tax of selling the investments `v` (a `Valuation`) on `end` (D-100): PIT-38 on the regular accounts' XTB
-    positions, the early redemption of the bonds, 10 % of IKZE."""
-    gains = tax_rules.lot_gains(v.lots, v.daily, v.fx, wrappers, end)
+    positions (`gains`: `tax.lot_gains` on `end`), the early redemption of the bonds, 10 % of IKZE."""
     held = v.daily[v.daily["date"] == end].groupby("account_id")["value_pln"].sum()
     bond_cost: dict[str, float] = {}
     for lot in bond_lots.itertuples(index=False):
@@ -497,7 +498,8 @@ def portfolio_tax(v, wrappers: dict[str, str | None], bond_lots: pd.DataFrame,
 
 @dataclass(frozen=True)
 class Inputs:
-    """What the lines are computed from (all of the investments, D-102)."""
+    """What the lines are computed from (all of the investments, D-102). What no period, bond type or tax mode changes
+    is worked out once, on first use. Shared by whoever asks: never change any of it in place."""
 
     v: object  # Valuation of the investments
     wrappers: dict[str, str | None]  # account_id -> IKE | IKZE | None
@@ -505,23 +507,34 @@ class Inputs:
     params: dict[str, bond_math.SeriesParams]  # every known series
     data: bond_math.MarketData
 
+    @cached_property
+    def values(self) -> pd.DataFrame:
+        return account_values(self.v.daily, self.v.total.index)
+
+    @cached_property
+    def fx_daily(self) -> pd.Series | None:
+        """The part of each day's change that came from the exchange rates (PLN)."""
+        from finance_analytics.portfolio.attribution import fx_pnl  # heavy; only here
+
+        return fx_pnl(self.v).sum(axis=1) if not self.v.daily.empty else None
+
+    @cached_property
+    def gains(self) -> pd.DataFrame:
+        """The gain of every XTB lot, open ones as if sold on the last day (D-100)."""
+        return tax_rules.lot_gains(self.v.lots, self.v.daily, self.v.fx, self.wrappers, self.v.total.index[-1])
+
 
 def lines(inputs: Inputs, start: pd.Timestamp, *, bond_kind: str = "EDO",
           taxes: str = REAL) -> dict[str, Shadow | None]:
     """Every line of section A for the period from `start` to the investments' last day. None: no data for it."""
-    from finance_analytics.portfolio.attribution import fx_pnl  # heavy; only here
-
     v = inputs.v
-    total = v.total
-    calendar = total.index
-    values = account_values(v.daily, calendar)
-    flows = v.flows
-    end = calendar[-1]
+    total, values, flows = v.total, inputs.values, v.flows
+    end = total.index[-1]
     out: dict[str, Shadow | None] = {}
 
-    liquidation = portfolio_tax(v, inputs.wrappers, inputs.bond_lots, inputs.params, inputs.data, end) \
-        if taxes == AFTER_TAX else None
-    fx_daily = fx_pnl(v).sum(axis=1) if not v.daily.empty else None
+    liquidation = portfolio_tax(v, inputs.gains, inputs.wrappers, inputs.bond_lots, inputs.params, inputs.data,
+                                end) if taxes == AFTER_TAX else None
+    fx_daily = inputs.fx_daily
     out[PORTFOLIO] = Shadow(total[total.index >= start], tax=liquidation.total if liquidation else 0.0,
                             fx_daily=fx_daily[fx_daily.index >= start] if fx_daily is not None else None)
 

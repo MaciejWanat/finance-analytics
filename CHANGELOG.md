@@ -6,6 +6,12 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Less work on every redraw, with the same figures (D-135). On the demo data: Portfel with a new price and the filter on
+  about 44 ms instead of 62, "1T" 61 instead of 75 and "1M" 62 instead of 92; Zwroty without a new price 86 ms instead
+  of 164; "Co by było, gdyby…" about 95 ms instead of 145, and 110 instead of 280 for a period opened the first time.
+
 ### Fixed
 
 - With "Dzisiaj" counted by US sessions, the 1D period on Portfel, Zwroty, Porównanie and Dywidendy now ends with the
@@ -24,6 +30,31 @@ All notable changes to this project are listed here. The format follows
   a session for "Dzisiaj" (D-129).
 - "Co by było, gdyby…": the tax saved on IKE/IKZE nets sales by the year they settle in, like the PIT-38 estimate
   (D-110); the default monthly deposit of a history shorter than a year is averaged over its own months (D-129).
+- "Dzisiaj" and every other result no longer start from a wrong price when Yahoo leaves past days out of its daily
+  prices, as it did with European ETFs for 18 and 21 December 2026. Such a day ends with the last quote saved within
+  it until Yahoo gives its close; before, a price from the middle of the session could stay as the close (D-130).
+- "Estymacja z USA": the price at the US close is the closing one, not that of the first minutes of the post-market
+  (D-131); after an early close in London (24 and 31 December) ETFs whose US twin does not trade before the US open are
+  estimated from that open, instead of not at all until London's next session; funds of one industry ("S&P 500 Banks",
+  "MSCI World Real Estate") no longer follow the whole index (D-132).
+- US post-market prices from midnight to 2:00 no longer move the new day for US shares held directly either. "Dzisiaj"
+  showed them until the next pre-market, and on a weekend as a session of Saturday instead of Friday's. The 1D, 1T
+  and 1M curves of a finished day end at the US close, as its value does, not at the last post-market price (D-133).
+- With live prices from the stream, USD/PLN comes seconds after the start instead of after 5 minutes. Yahoo's stream
+  does not send it at the moment, so until the first poll everything in dollars was valued at the NBP rate and "Dzisiaj"
+  then jumped; at night, when only currencies trade, the rate did not move at all (D-134).
+- Zwroty no longer stops with an error at "Rachunki" when there is no CPI data, or when it starts later than the chosen
+  period.
+- Tables show "–" instead of "None" in a column without a single value, e.g. "XIRR" and "TWR rocznie" on Zwroty for a
+  week. The axis of "Spadki od szczytu" shows fractions of a percent for a shallow drawdown, not "0%" several times.
+- The charts on Portfel and the enlarged tile charts no longer have Plotly's "Share chart..." button. Newer versions of
+  plotly.js show it by default; after a confirmation it would have uploaded the chart with its figures to Plotly's
+  server. Nothing was sent without that confirmation (D-136).
+- On a phone the menu no longer opens over the page, and the chart toolbar no longer covers the legend or the range
+  buttons of "Pełny wykres" (D-136).
+- On a phone the page scrolls also when the finger starts on a chart; before, that zoomed the chart instead. A tap shows
+  the values. Zooming with a finger stays in "Pełny wykres", where a double tap resets it and "Maks." now fits on the
+  screen; on the narrowest phones "6M" gives way (D-137).
 
 ## [0.18.2] - 2026-12-19
 

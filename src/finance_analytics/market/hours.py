@@ -118,7 +118,7 @@ def last_opened_session(now: datetime) -> date:
 
 def us_day(moment: datetime) -> date:
     """The day a US quote belongs to: the one in New York. The post-market lasts until 2:00 in Warsaw, so a price from
-    just after midnight there is still the day before's (D-125)."""
+    just after midnight there is still the day before's (D-125, D-133)."""
     return moment.astimezone(NEW_YORK).date()
 
 
@@ -254,3 +254,16 @@ EXCHANGES = (
     Exchange("Niemcy", ZoneInfo("Europe/Berlin"), time(9, 0), xetra_holidays, lambda day: time(17, 30)),
     Exchange("Warszawa", ZoneInfo("Europe/Warsaw"), time(9, 0), gpw_holidays, lambda day: time(17, 0)),
 )
+_BY_TICKER_SUFFIX = {"": US, "L": EXCHANGES[1], "WA": EXCHANGES[3]}
+
+
+def exchange_of_ticker(ticker: str) -> Exchange:
+    """The exchange of a Yahoo ticker by its suffix: none for the US, `.L` London, `.WA` Warsaw. Any other one keeps
+    Xetra's hours and holidays, like the other euro markets in `settlement.market_of`."""
+    return _BY_TICKER_SUFFIX.get(ticker.rpartition(".")[2] if "." in ticker else "", EXCHANGES[2])
+
+
+def has_post_market(ticker: str) -> bool:
+    """A US share or ETF, by its Yahoo ticker: quoted before and after the session too. An index (`^GSPC`) and a
+    currency pair (`USDPLN=X`) have no suffix either, but no post-market."""
+    return exchange_of_ticker(ticker) is US and not ticker.startswith("^") and not ticker.endswith("=X")

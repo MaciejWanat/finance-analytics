@@ -112,9 +112,13 @@ def annualize(total_return: float, days: float) -> float | None:
 
 
 XIRR_LOW, XIRR_HIGH = -1 + 1e-12, 1e6  # the bracket of the bisection: −100% (exclusive) to +100 000 000%
+XIRR_GUESS, XIRR_STEP = 0.1, 1e-10  # Newton's method: where it starts, and the step small enough to stop at
+# Rates up to +10 000% are solved for many ends together (`_period_xirrs`). Above it rounding alone can move a step by
+# more than `XIRR_STEP`, so whether Newton stops, and where, would depend on the order of the additions.
+XIRR_TOGETHER = 100.0
 
 
-def xirr(cashflows: Sequence[tuple[date, float]], *, guess: float = 0.1) -> float | None:
+def xirr(cashflows: Sequence[tuple[date, float]], *, guess: float = XIRR_GUESS) -> float | None:
     """Annual internal rate of return of dated cash flows (investor's view: money in < 0).
 
     Newton's method, falling back to bisection. None when there is no solution
@@ -142,7 +146,7 @@ def xirr(cashflows: Sequence[tuple[date, float]], *, guess: float = 0.1) -> floa
             rate -= step
             if rate <= XIRR_LOW:
                 break
-            if abs(step) < 1e-10:
+            if abs(step) < XIRR_STEP:
                 return rate
     except (OverflowError, ZeroDivisionError):  # Newton ran off to an extreme rate; bisection below
         pass
@@ -189,11 +193,57 @@ def xirr_curve(
     flows = flows.groupby(level=0).sum()
     days = values[values.index > (max(start, since) if since is not None else start)]
     ends = days.groupby(pd.Grouper(freq=freq)).tail(1).index if len(days) else []
-    rates = {end: period_xirr(values, flows, start, end) for end in ends}
+    rates = dict(zip(ends, _period_xirrs(values, flows, start, ends), strict=True)) if len(ends) else {}
     rates = {day: rate for day, rate in rates.items() if rate is not None}
     # A date index even when empty (e.g. "1R": no point a year after the start before the last day), so callers
     # can compare it with dates.
     return pd.Series(list(rates.values()), index=pd.DatetimeIndex(list(rates)), dtype=float)
+
+
+def _period_xirrs(
+    values: pd.Series, flows: pd.Series, start: pd.Timestamp, ends: pd.DatetimeIndex
+) -> list[float | None]:
+    """`period_xirr` from `start` to each of `ends` (ascending), with the Newton steps of `xirr` made for all of them at
+    once: they share the opening value and the flows, each up to its own end. Only plain convergence counts here; an
+    end that needs anything else (the bisection, an extreme rate) is left to `period_xirr` itself. `flows`: at most
+    one per day, ascending."""
+    first = max(start, values.index[0])
+    opening = opening_capital(values, flows, first)
+    inside = flows[(flows.index > first) & (flows.index <= ends[-1])]
+    inside = inside[inside != 0]
+    # Money put in is negative. Like `xirr`, zeros are left out: the years count from the first amount.
+    amounts = -np.concatenate([[opening] if opening else [], inside.to_numpy(dtype=float)])
+    if not len(amounts):
+        return [None] * len(ends)
+    days = np.array([day.toordinal() for day in ([first] if opening else []) + list(inside.index)])
+    years = (days - days[0]) / DAYS_PER_YEAR
+    last = values.asof(ends).to_numpy(dtype=float)
+    last_years = (np.array([day.toordinal() for day in ends]) - days[0]) / DAYS_PER_YEAR
+    counts = inside.index.searchsorted(ends, side="right") + (1 if opening else 0)  # of the amounts, up to each end
+    counted = np.arange(len(amounts)) < counts[:, None]
+    # No rate without both money in and money out.
+    paid = (counted & (amounts < 0)).any(axis=1) | (last < 0)
+    received = (counted & (amounts > 0)).any(axis=1) | (last > 0)
+    solvable = paid & received
+
+    rates, solved = np.full(len(ends), XIRR_GUESS), np.zeros(len(ends), dtype=bool)
+    left = np.flatnonzero(solvable)
+    with np.errstate(all="ignore"):  # an overflow gives inf or NaN, and that end drops out
+        for _ in range(100):
+            if not len(left):
+                break
+            growth = 1 + rates[left]
+            terms = np.where(counted[left], amounts / growth[:, None] ** years, 0.0)
+            last_terms = last[left] / growth ** last_years[left]
+            slope = -((terms * years).sum(axis=1) + last_terms * last_years[left]) / growth
+            step = (terms.sum(axis=1) + last_terms) / slope
+            rates[left] -= step
+            going = (rates[left] > XIRR_LOW) & (rates[left] < XIRR_TOGETHER)
+            found = going & (np.abs(step) < XIRR_STEP)
+            solved[left[found]] = True
+            left = left[going & ~found]
+    return [float(rate) if done else period_xirr(values, flows, start, end) if possible else None
+            for end, rate, done, possible in zip(ends, rates, solved, solvable, strict=True)]
 
 
 # ------------------------------------------------------------------------------- drawdown

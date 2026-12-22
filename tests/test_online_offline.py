@@ -187,6 +187,27 @@ def test_a_newer_saved_bar_replaces_the_mornings_live_quote(imported):
     assert "MSFT" not in prices(evening)[0]
 
 
+def test_the_us_post_market_after_midnight_is_still_yesterdays(imported):
+    """D-133: it ends at 2:00 in Warsaw. A quote saved then is from today by the clock here, but yesterday in New York,
+    and yesterday ended with the daily close."""
+    def local(text):
+        return datetime.fromisoformat(text).astimezone()
+
+    def at(text):
+        return live.read_live(imported.db_path, now=local(text))[:2]
+
+    night = {"NVDA": (130.0, "USD"), "VUAA.L": (100.0, "USD"), "USDPLN=X": (4.0, "PLN")}
+    live.store_quotes(imported, night, local("2026-12-23 00:30"))
+    for moment in ("2026-12-23 00:31", "2026-12-23 01:59", "2026-12-23 09:59"):
+        assert at(moment) == ({"VUAA.L": 100.0}, {"USD": 4.0}), moment  # only the US share waits
+    # The pre-market is the new day's, as a bar saved later than the night's quote or as a quote.
+    with closing(sqlite3.connect(imported.db_path)) as conn:
+        store_bars(conn, [("NVDA", local("2026-12-23 10:05"), 127.0)], local("2026-12-23 10:06"))
+    assert at("2026-12-23 10:06")[0]["NVDA"] == 127.0
+    live.store_quotes(imported, {"NVDA": (128.0, "USD")}, local("2026-12-23 10:07"))
+    assert at("2026-12-23 10:08")[0]["NVDA"] == 128.0
+
+
 def test_quotes_in_pence_are_stored_in_pounds():
     assert live.to_major_unit(7650.0, "GBp") == (76.5, "GBP")
     assert live.to_major_unit(12.5, "USD") == (12.5, "USD")

@@ -75,6 +75,15 @@ function fitY(Plotly, chart) {
   Plotly.relayout(chart, { "yaxis.range": [low, max + pad] }).finally(() => { chart.__faFitting = false; });
 }
 
+// On a phone the range buttons of the enlarged chart are smaller and end at its right edge, or "Maks." would be cut
+// off. The narrowest ones have no room for all of them: "6M" goes, the only one that is not a period of the pages.
+function fitRangeButtons(layout, width) {
+  const selector = layout && layout.xaxis && layout.xaxis.rangeselector;
+  if (!selector || !selector.buttons || !width || width >= 400) return;
+  Object.assign(selector, { x: 1, xanchor: "right", font: { ...selector.font, size: 10 } });
+  if (width < 290) selector.buttons = selector.buttons.filter((button) => button.label !== "6M");
+}
+
 export default function ({ parentElement, data }) {
   let chart = parentElement.querySelector(":scope > .fa-live-chart");
   if (!chart) {
@@ -90,6 +99,7 @@ export default function ({ parentElement, data }) {
     const next = chart.__faNext;
     if (!next) return;
     chart.__faNext = null;
+    fitRangeButtons(next.layout, chart.clientWidth);
     Plotly.react(chart, next.data, next.layout, data.config).then(() => {
       if (!(next.layout && next.layout.meta && next.layout.meta.fa_fit_y)) return;
       if (!chart.__faFitListener) {

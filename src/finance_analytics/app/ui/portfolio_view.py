@@ -70,7 +70,7 @@ from ui.data import (
     load_day_quotes,
     load_day_total,
     load_intraday,
-    load_span,
+    load_span_totals,
     on_history,
     period_end,
     settled,
@@ -319,15 +319,14 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
         return values
 
     def hour_values(valuation: Valuation):
-        """The 1T or 1M rows of a valuation every hour (D-097), in today's złoty with "Po inflacji" (each moment by the
-        factor of its day). None until the saved quotes reach back to the period start."""
-        quotes, values = load_span(settings, valuation, start, now, key.estimate)
-        if not quotes.ready or len(values.rows) == 0:
+        """1T or 1M every hour (D-097): the value of everything and of the investments (as `invested`), and what the
+        rates changed; in today's złoty with "Po inflacji" (each moment by the factor of its day). None until the saved
+        quotes reach back to the period start."""
+        quotes, values = load_span_totals(settings, valuation, start, now, key.estimate,
+                                          leave_out=frozenset() if only_banks else bank_aliases)
+        if not quotes.ready or values.total.empty:
             return quotes, None
-        if factor is not None:
-            days = moment_days(pd.DatetimeIndex(values.rows["ts"]))
-            values.rows[MOVES] = values.rows[MOVES].mul(factor.reindex(days).fillna(1.0).to_numpy(), axis=0)
-        return quotes, values
+        return quotes, values if factor is None else values.restated(factor)
 
     _, wealth, _, _ = scaled(v, factor)
     # The investments (D-102, D-103): the portfolio without the bank accounts. Every tile but "Wartość portfela", and
@@ -336,7 +335,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
     vi, only_banks = _investments(v, frozenset(banks["id"]))
 
     def invested(intra: Intraday | None) -> Intraday | None:
-        """The 1D or hourly rows without the bank accounts (D-102)."""
+        """The 1D rows without the bank accounts (D-102)."""
         if only_banks or not bank_aliases or intra is None:
             return intra
         return Intraday(intra.rows[~intra.rows["account"].isin(bank_aliases)], intra.missing)
@@ -360,10 +359,9 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
     curve = intra.total.reindex(curve_all.index, fill_value=0.0) if intra is not None else None
     # 1T and 1M (D-097): every hour, the market value pinned to the period's base close; None until the quotes
     # reach back to the start (the daily points meanwhile).
-    hour_quotes, whole_hours = hour_values(v) if hourly else (None, None)
-    hours = invested(whole_hours)
-    hcurve_all = pinned(whole_hours.total, float(wealth_window.iloc[0])) if whole_hours is not None else None
-    market = hours.total.reindex(whole_hours.total.index, fill_value=0.0) if hours is not None else None
+    hour_quotes, hours = hour_values(v) if hourly else (None, None)
+    hcurve_all = pinned(hours.total, float(wealth_window.iloc[0])) if hours is not None else None
+    market = hours.invested.reindex(hours.total.index, fill_value=0.0) if hours is not None else None
     hcurve = pinned(market, float(window.iloc[0])) if hours is not None else None
     # ------------------------------------------------------------------------------------------- KPIs
     # What the result is measured from: the close of the period's start, or the first deposit when the period reaches
@@ -545,7 +543,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
             level = pd.Series(level.reindex(hcurve.index.tz_convert("UTC")).to_numpy(), index=hcurve.index)
             # Like 1D's: the market values from the market value at the start, so the gap leaves out the start's
             # NBP-vs-market difference; the shadow is then drawn with the same pin as the portfolio.
-            fx_steps = hours.rows.groupby("ts")["fx_move"].sum().reindex(hcurve.index).fillna(0.0)
+            fx_steps = hours.fx_move.reindex(hcurve.index).fillna(0.0)
             # In nominal złoty, as on daily data: the index is nominal (D-080). The hourly rows are in today's złoty
             # with "Po inflacji", so they are taken back first and the comparison is restated after (D-127).
             real = (pd.Series(1.0, index=market.index) if factor is None else

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 
-from finance_analytics.market import cache
+from finance_analytics.market import cache, closes
 
 MINOR_UNITS = {"GBp": ("GBP", 100.0), "GBX": ("GBP", 100.0), "ILA": ("ILS", 100.0), "ZAc": ("ZAR", 100.0)}
 REFETCH_DAYS = 5  # re-read the last days on each update to pick up late corrections
@@ -152,12 +152,15 @@ def update_prices(
     client: PriceClient | None = None,
     until: Mapping[str, date] | None = None,
     progress: Progress | None = None,
+    now: datetime | None = None,
 ) -> PriceReport:
     """Bring cached prices up to date for each ticker from its first needed day to today.
 
     `until` holds the last needed day of instruments no longer held (D-042); they are not
-    fetched past it. `progress` is called before each ticker.
+    fetched past it. `progress` is called before each ticker. A day Yahoo leaves out gets the last quote
+    saved within it, until Yahoo gives its close (D-130).
     """
+    now = now or datetime.now(UTC)
     client = client or YahooClient()
     until = until or {}
     report = PriceReport()
@@ -175,6 +178,9 @@ def update_prices(
         covered = cache.coverage(conn, "yahoo", ticker)
         # Late corrections are re-read only while the range still grows; a closed ticker is then left alone.
         overlap = REFETCH_DAYS if covered is None or end > covered[1] else 0
+        unconfirmed = closes.ask_again_from(conn, ticker, today)
+        if overlap and covered and unconfirmed:
+            overlap = max(overlap, (covered[1] - unconfirmed).days + 1)
         ranges = cache.missing_ranges(covered, start, end, overlap_days=overlap)
         written = 0
         try:
@@ -188,6 +194,7 @@ def update_prices(
                         raise YahooError(no_history_message(ticker, range_start, range_end))
                     if range_start <= final_until:  # e.g. a weekend: nothing to add, but checked
                         cache.record(conn, "yahoo", ticker, range_start, min(range_end, final_until))
+                    closes.confirm(conn, ticker, (), range_start, range_end, now)
                     continue
                 if history.currency is None:
                     raise YahooError(f"{ticker}: no currency in the response")
@@ -209,6 +216,7 @@ def update_prices(
                     (ticker, history.currency, history.name, history.exchange,
                      datetime.now(UTC).replace(microsecond=0).isoformat()),
                 )
+                closes.confirm(conn, ticker, (day for day, _ in history.prices), range_start, range_end, now)
                 written += len(history.prices)
                 if range_start <= final_until:
                     cache.record(conn, "yahoo", ticker, range_start, min(range_end, final_until))
@@ -224,4 +232,6 @@ def update_prices(
         row = conn.execute("SELECT currency FROM ticker_info WHERE ticker = ?", (ticker,)).fetchone()
         if row and row[0]:
             report.currencies[ticker] = row[0]
+    closes.fill(conn)
+    conn.commit()
     return report

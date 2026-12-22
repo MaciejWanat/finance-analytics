@@ -24,7 +24,10 @@ The UI is a data tool for one person's money. **Clarity and trust beat novelty:*
 6. **Private by construction.**
    - No external fonts, CDNs, images or analytics.
    - Error displays carry no external links.
+   - Charts go through `show()`: its config turns off plotly.js's "Share chart..." upload (D-136).
    - Account numbers are shown masked (`…123`).
+7. **A finger scrolls the page.** On a touch screen a chart takes only taps (`ui/touch.py`, D-137); zooming belongs in the
+   enlarged chart.
 
 ## 2. Page anatomy
 

@@ -243,7 +243,8 @@ def _data_version(db_path: Path) -> tuple:
                    (SELECT COUNT(*) || '/' || COALESCE(SUM(quantity), 0) FROM bond_lots),
                    (SELECT COUNT(*) || MAX(year * 100 + month) FROM cpi_monthly),
                    (SELECT COUNT(*) || '/' || COALESCE(SUM(balance), 0) FROM cash_snapshots),
-                   (SELECT COUNT(*) FROM positions), (SELECT COUNT(*) || MAX(date) FROM prices),
+                   (SELECT COUNT(*) FROM positions), (SELECT COUNT(*) || MAX(date) FROM prices) || '/' ||
+                   (SELECT COUNT(*) || '/' || COALESCE(SUM(close), 0) FROM unconfirmed_closes),
                    (SELECT COUNT(*) || MAX(date) FROM fx_rates), (SELECT MAX(fetched_at) FROM fetch_log),
                    (SELECT group_concat(alias) FROM accounts)
             """

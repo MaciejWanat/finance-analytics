@@ -35,6 +35,7 @@ import calendar
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from functools import lru_cache
 
 import pandas as pd
 
@@ -171,6 +172,7 @@ def polish_holidays(year: int) -> set[date]:
     return days
 
 
+@lru_cache(maxsize=1024)  # asked for the same few months by every bond with a monthly rate
 def working_days_before(day: date, count: int) -> date:
     """The `count`-th working day before `day` (Saturdays, Sundays and holidays do not count)."""
     current, found = day, 0

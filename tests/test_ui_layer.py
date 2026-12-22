@@ -182,6 +182,18 @@ def test_table_renders_numeric_columns_that_are_all_empty():
 
     at = AppTest.from_function(page, default_timeout=30).run()
     assert not at.exception
+    shown = at.dataframe[0].value  # as text: Streamlit paints an empty cell as "None"
+    assert shown["xirr"].tolist() == shown["when"].tolist() == ["–"] and shown["twr"].tolist() == [0.1]
+
+
+@pytest.mark.parametrize(("deepest", "ticks"), [(0.136, ".0%"), (0.011, ".1%"), (0.004, ".2%"), (0.0, ".2%")])
+def test_the_drawdown_axis_tells_its_ticks_apart(deepest, ticks):
+    """Within a day or a week the drawdown is a fraction of a percent: whole percents would read "0%, 0%, 0%, −1%"."""
+    from ui.charts import drawdown_chart
+
+    series = pd.Series([0.0, -deepest, -deepest / 2], index=pd.date_range("2026-12-21", periods=3))
+    figure = drawdown_chart(series, mode="light")
+    assert figure.layout.yaxis.tickformat == ticks and (ticks == ".0%" or ".2%" in figure.data[0].hovertemplate)
 
 
 def test_table_can_label_an_unknown_numeric_value(monkeypatch):
@@ -294,8 +306,9 @@ def test_health_tiles_formatting_and_colours():
     assert "&lt;b&gt;" in page  # texts are escaped
 
 
-def test_global_styles_install_the_rolling_digits_once_per_run():
-    """D-074: the invisible script that rolls changed KPI digits is mounted by apply_global_styles (main.py)."""
+def test_global_styles_install_the_page_scripts_once_per_run():
+    """The invisible scripts that roll changed KPI digits (D-074) and let a finger scroll the page over a chart
+    (D-137) are mounted by apply_global_styles (main.py)."""
     from streamlit.testing.v1 import AppTest
 
     def page():
@@ -306,7 +319,32 @@ def test_global_styles_install_the_rolling_digits_once_per_run():
 
     at = AppTest.from_function(page).run()
     assert not at.exception, at.exception
-    assert len(at.get("bidi_component")) == 1
+    assert len(at.get("bidi_component")) == 2
+
+
+def test_no_chart_offers_to_upload_its_data(monkeypatch):
+    """D-136: plotly.js has a "Share chart..." button, on by default, that sends the figures to Plotly's server."""
+    import streamlit as st
+    from ui import charts, live_chart
+
+    from finance_analytics.config import APP_DIR
+
+    configs = []
+    monkeypatch.setattr(live_chart, "available", lambda: True)
+    monkeypatch.setattr(live_chart, "live_plotly", lambda fig, *, key, config: configs.append(config))
+    monkeypatch.setattr(st, "plotly_chart", lambda fig, **options: configs.append(options["config"]))
+    series = pd.Series([1.0, 2.0], index=pd.to_datetime(["2025-01-06", "2025-01-07"]))
+    fig = charts.area_total(series, name="Wartość", mode="light")
+    charts.show(fig, key="page")
+    charts.show(fig, key="live", live=True)
+    charts.show_detail(fig, key="detail")
+    charts.show_spark(fig, key="spark")
+    assert len(configs) == 4
+    assert all(c["showSendToCloud"] is False and c["plotlyServerURL"] == "" for c in configs)
+    # Every page draws its charts through ui.charts, so with these settings.
+    direct = [p.name for p in APP_DIR.rglob("*.py")
+              if any(call in p.read_text(encoding="utf-8") for call in ("st.plotly_chart(", "live_plotly(fig, key"))]
+    assert direct == ["charts.py"]
 
 
 def test_kpi_row_can_leave_empty_places_after_the_last_tile():

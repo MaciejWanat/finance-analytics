@@ -153,6 +153,12 @@ def test_migration_0009_recreates_instruments_and_forces_a_rebuild(tmp_path, exp
         ("S&P 500 Equal Weight UCITS ETF", "RSP"),
         ("S&P 500 Minimum Volatility UCITS ETF", None),
         ("S&P 500 Health Care Sector UCITS ETF", None),
+        ("S&P 500 Banks UCITS ETF", None),  # one industry is not the index (D-132)
+        ("MSCI World Real Estate UCITS ETF", None),
+        ("MSCI World Defence UCITS ETF", None),
+        ("Nasdaq-100 Biotechnology UCITS ETF", None),
+        ("S&P 500 Buyback UCITS ETF", None),
+        ("HSBC MSCI World UCITS ETF", "URTH"),
         ("S&P 500 2x Leveraged Daily Swap", None),
         ("S&P 500 Daily Inverse Swap", None),
         ("NASDAQ 100 UCITS ETF", "QQQ"),

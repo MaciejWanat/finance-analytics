@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -13,9 +14,12 @@ from conftest import go_online
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
 from finance_analytics.market import cache, nbp, yahoo
+from finance_analytics.market.auto import daily_update_due
+from finance_analytics.market.intraday import store_bars, update_intraday
 from finance_analytics.market.update import update_market
 from finance_analytics.mock.xtb_export import write_mock_export
 from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER
+from finance_analytics.portfolio.valuation import data_version
 from finance_analytics.sources.sync import import_xtb, sync
 
 TODAY = date(2026, 11, 16)  # a Monday
@@ -347,3 +351,122 @@ def test_gold_is_stored_as_a_price_in_zloty_and_not_fetched_again(conn):
     nbp.update_gold(conn, date(2025, 3, 3), date(2025, 3, 10), fetch=lambda s, e: asked.append((s, e)) or [])
     assert asked[-1] == (date(2025, 3, 10), date(2025, 3, 10))  # only today again: it may still change
     assert nbp.update_gold(conn, None, date(2025, 3, 10)).fetched == 0  # no portfolio, nothing fetched
+
+
+# ------------------------------------------------------------------- the days Yahoo leaves out (D-130)
+WARSAW = ZoneInfo("Europe/Warsaw")
+
+
+def warsaw(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=WARSAW)
+
+
+class GapClient(FakePriceClient):
+    """Every weekday costs 100, a day still in session `partial`; the days in `lost` are not in the answer."""
+
+    def __init__(self, partial=None, lost=()):
+        super().__init__()
+        self.partial, self.lost = partial or {}, {date.fromisoformat(d) for d in lost}
+
+    def history(self, ticker, start, end):
+        found = super().history(ticker, start, end)
+        prices = [(d, self.partial.get(d.isoformat(), 100.0)) for d, _ in found.prices if d not in self.lost]
+        return yahoo.History(prices=prices, currency="USD" if prices else None, name=ticker)
+
+
+def fetch(conn, client, moment: str, ticker: str = "VUAA.L") -> None:
+    now = warsaw(moment)
+    yahoo.update_prices(conn, {ticker: date(2026, 9, 1)}, now.date(), client=client, now=now)
+
+
+def saved(conn, ticker: str = "VUAA.L", since: str = "2026-12-17") -> dict[str, float]:
+    return dict(conn.execute("SELECT date, close FROM prices WHERE ticker = ? AND date >= ? ORDER BY date",
+                             (ticker, since)))
+
+
+def quotes_within(conn, ticker: str, points: dict[str, float]) -> None:
+    store_bars(conn, [(ticker, warsaw(moment), price) for moment, price in points.items()], warsaw("2026-12-22 12:00"))
+
+
+FRIDAY_AND_MONDAY = {"2026-12-18 12:20": 101.0, "2026-12-18 17:25": 103.0, "2026-12-18 17:30": 103.5,
+                     "2026-12-21 09:05": 104.0, "2026-12-21 17:25": 105.0}
+
+
+def test_a_day_yahoo_leaves_out_ends_with_its_last_quote_until_the_close_comes(conn):
+    """The case of 22.12.2026: Friday's price was fetched at noon, then Yahoo gave neither Friday nor Monday."""
+    fetch(conn, GapClient(partial={"2026-12-18": 101.0}), "2026-12-18 12:24")
+    assert saved(conn) == {"2026-12-17": 100.0, "2026-12-18": 101.0}
+    quotes_within(conn, "VUAA.L", FRIDAY_AND_MONDAY)
+    gap = GapClient(partial={"2026-12-22": 106.0}, lost=("2026-12-18", "2026-12-21"))
+    fetch(conn, gap, "2026-12-22 11:54")
+    assert saved(conn) == {"2026-12-17": 100.0, "2026-12-18": 103.5, "2026-12-21": 105.0, "2026-12-22": 106.0}
+    # Still missing nine days later: asked for again from the first of them, further back than the usual five days.
+    fetch(conn, gap, "2026-12-29 11:54")
+    gap.calls.clear()
+    fetch(conn, gap, "2026-12-30 11:54")
+    assert gap.calls[0][1] == date(2026, 12, 18) and saved(conn)["2026-12-18"] == 103.5
+    # Yahoo's close wins once it comes, and nothing is left to ask for again.
+    fetch(conn, GapClient(), "2026-12-30 18:30")
+    assert saved(conn)["2026-12-18"] == saved(conn)["2026-12-21"] == 100.0
+    assert conn.execute("SELECT COUNT(*) FROM unconfirmed_closes").fetchone()[0] == 0
+
+
+def test_quotes_that_come_after_the_prices_fill_the_day_and_the_pages_see_it(tmp_path):
+    settings = Settings(data_dir=tmp_path / "data")
+    with closing(connect(settings.db_path)) as conn:
+        migrate(conn)
+        fetch(conn, GapClient(partial={"2026-12-18": 101.0}), "2026-12-18 12:24")
+        fetch(conn, GapClient(lost=("2026-12-18", "2026-12-21")), "2026-12-22 18:30")
+        assert saved(conn) == {"2026-12-17": 100.0, "2026-12-18": 101.0, "2026-12-22": 100.0}  # nothing better yet
+    before = data_version(settings.db_path)
+
+    class Bars:
+        def __init__(self, points):
+            self.points = points
+
+        def bars(self, ticker, interval="5m"):
+            return [(warsaw(moment), price) for moment, price in self.points.items()]
+
+    now = warsaw("2026-12-22 18:35")
+    update_intraday(settings, ["VUAA.L"], manual=True, client=Bars(FRIDAY_AND_MONDAY), now=now)
+    filled = data_version(settings.db_path)
+    with closing(connect(settings.db_path)) as conn:
+        assert saved(conn)["2026-12-18"] == 103.5 and saved(conn)["2026-12-21"] == 105.0
+    assert filled != before
+    # A price corrected in place changes neither the number of prices nor their last day, but the pages must see it.
+    update_intraday(settings, ["VUAA.L"], manual=True, client=Bars({"2026-12-18 17:30": 103.7}), now=now)
+    assert data_version(settings.db_path) != filled
+
+
+def test_a_final_close_yahoo_loses_later_stays(conn):
+    quotes_within(conn, "VUAA.L", FRIDAY_AND_MONDAY)
+    fetch(conn, GapClient(), "2026-12-18 22:20")  # long after London's close: final
+    fetch(conn, GapClient(lost=("2026-12-18",)), "2026-12-21 22:20")
+    assert saved(conn) == {"2026-12-17": 100.0, "2026-12-18": 100.0, "2026-12-21": 100.0}
+
+
+def test_only_finished_sessions_count_as_left_out(conn):
+    """The US: no session on Thanksgiving, a day still trading is not missing, and the post-market is not the close."""
+    quotes_within(conn, "NVDA", {"2026-12-21 21:55": 50.0, "2026-12-21 22:00": 51.0, "2026-12-21 23:00": 59.0,
+                                 "2026-12-22 15:35": 52.0})
+    client = GapClient(lost=("2026-11-26", "2026-12-21", "2026-12-22"))
+    fetch(conn, client, "2026-12-22 18:00", "NVDA")
+    assert saved(conn, "NVDA", "2026-12-18") == {"2026-12-18": 100.0, "2026-12-21": 51.0}
+    assert [day for (day,) in conn.execute("SELECT date FROM unconfirmed_closes")] == ["2026-12-21"]
+
+
+def test_the_migration_has_the_last_days_asked_for_again(conn, tmp_path):
+    """It is not known which prices of an older database came from the middle of a session."""
+    today = datetime.now(UTC).date()
+    days = [(today - timedelta(n)).isoformat() for n in (2, 30)]
+    conn.executemany("INSERT INTO prices (ticker, date, close, currency) VALUES (?, ?, 1, 'USD')",
+                     [("VUAA.L", day) for day in days] + [("XAU.NBP", days[0])])
+    cache.record(conn, "yahoo", "VUAA.L", today - timedelta(40), today - timedelta(1))
+    conn.execute("DROP TABLE unconfirmed_closes")
+    conn.execute("PRAGMA user_version = 15")
+    conn.commit()
+    assert not daily_update_due(tmp_path / "m.db", datetime.now(UTC).astimezone())
+    migrate(conn)
+    assert daily_update_due(tmp_path / "m.db", datetime.now(UTC).astimezone())  # at once, not in six hours
+    marked = [tuple(row) for row in conn.execute("SELECT ticker, date, left_out FROM unconfirmed_closes")]
+    assert marked == [("VUAA.L", days[0], 0)]

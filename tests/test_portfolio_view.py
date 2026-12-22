@@ -20,6 +20,7 @@ from test_analysis_pages import PAGES, data_dir  # noqa: F401  (a fixture)
 
 from finance_analytics import reports
 from finance_analytics.config import DATA_DIR_ENV, Settings
+from finance_analytics.market import live as market_live
 from finance_analytics.market.intraday import store_bars, update_intraday
 from finance_analytics.market.live import store_quotes
 from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER, INTRADAY_TICKER
@@ -30,6 +31,12 @@ from finance_analytics.preferences import Preferences, save_preferences
 
 PERIODS = ["1D", "1T", "1M", "1R", "Maks."]
 WHOLE, STOCKS, CASH = Slice(), Slice(frozenset({"stock"})), Slice(frozenset({"cash"}))
+
+
+@pytest.fixture(autouse=True)
+def at_any_hour(monkeypatch):
+    """The tests quote US shares "now": after midnight in Warsaw such a price is still yesterday's (D-133)."""
+    monkeypatch.setattr(market_live, "us_day", lambda moment: moment.astimezone().date())
 
 
 @pytest.fixture(scope="module")
@@ -191,6 +198,62 @@ def test_a_quote_the_shortcut_cannot_take_values_the_history_again(live, monkeyp
         assert_view_is_right(live, page_state(live, "Maks."), monkeypatch)
     finally:
         data._valuation.clear()
+
+
+@pytest.fixture(scope="module")
+def traded_today(live, tmp_path_factory):
+    """A copy of the data in which one stock was bought today and another sold out, both for amounts not known yet: they
+    are worth today's price and rate, so the flows of a part move with every quote (D-121)."""
+    settings = Settings(data_dir=tmp_path_factory.mktemp("traded") / "data")
+    shutil.copytree(live.data_dir, settings.data_dir)
+    noon = f"{date.today()}T12:00:00+00:00"
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        bought, sold = conn.execute(
+            "SELECT p.account_id, p.instrument_id FROM positions p JOIN instruments i ON i.id = p.instrument_id "
+            "WHERE p.close_time IS NULL AND i.asset_class = 'stock' AND i.yahoo_ticker IS NOT NULL "
+            "GROUP BY p.account_id, p.instrument_id ORDER BY i.xtb_symbol LIMIT 2").fetchall()
+        conn.execute("INSERT INTO positions (account_id, position_id, instrument_id, side, volume, open_time, "
+                     "open_price) VALUES (?, 'today', ?, 'BUY', 4, ?, 55)", (*bought, noon))
+        conn.execute("UPDATE positions SET close_time = ?, close_price = 60, sale_value = NULL "
+                     "WHERE close_time IS NULL AND account_id = ? AND instrument_id = ?", (noon, *sold))
+        conn.commit()
+    return settings
+
+
+@pytest.mark.parametrize("period", ["1D", "1M", "Maks."])
+@pytest.mark.parametrize("part", [STOCKS, CASH], ids=["stocks", "cash"])
+def test_a_filter_on_a_day_with_trades(traded_today, monkeypatch, period, part):
+    from ui.data import cached_valuation, live_key
+
+    quotes = base_quotes(traded_today)
+    store_quotes(traded_today, quotes, datetime.now(UTC))
+    state = page_state(traded_today, period, part=part)
+    flows = set()
+    for seed in range(2):
+        store_quotes(traded_today, moved(quotes, 70 + seed), datetime.now(UTC))
+        assert_view_is_right(traded_today, state, monkeypatch)
+        v = cached_valuation(live_key(traded_today)[0], part)
+        flows.add(float(v.flows.loc[v.flows["date"] == state.end, "amount_pln"].sum()))
+    assert len(flows) == 2  # today's flows did move with the quotes
+
+
+def test_a_new_price_keeps_the_flows_of_a_filter(live, monkeypatch):
+    """Without a trade today only the last day of the part is new: its flows are the kept ones."""
+    from ui.data import cached_valuation, history_valuation, live_key
+
+    from finance_analytics.portfolio import slicing
+
+    counted, original = [], slicing.part_flows
+    monkeypatch.setattr(slicing, "part_flows", lambda v: counted.append(1) or original(v))
+    part = Slice(frozenset({"stock", "cash"}))  # not used elsewhere: nothing of it is kept yet
+    values = set()
+    for seed in range(3):
+        store_quotes(live, moved(base_quotes(live), 80 + seed), datetime.now(UTC))
+        key, _ = live_key(live)
+        v = cached_valuation(key, part)
+        values.add(float(v.total.iloc[-1]))
+        assert v.flows is history_valuation(key, part).flows
+    assert len(values) == 3 and len(counted) == 1
 
 
 # ---------------------------------------------------------------------------------------- the "Dzisiaj" sparkline
@@ -396,8 +459,8 @@ def test_many_prices_keep_only_a_few_views_and_no_valuations(live):
     gc.collect()
     kept = [o for o in gc.get_objects() if isinstance(o, (Headline, Valuation))]
     assert sum(isinstance(o, Headline) for o in kept) <= 8
-    # The history (2), the valuations (2) and the filtered ones (2), with room for the ones tests hold.
-    assert sum(isinstance(o, Valuation) for o in kept) <= 8
+    # The history (2), the valuations (2) and the filtered ones of both (2 + 2), with room for the ones tests hold.
+    assert sum(isinstance(o, Valuation) for o in kept) <= 10
 
 
 # ------------------------------------------------------------------------------------------------------- the page

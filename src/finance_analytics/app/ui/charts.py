@@ -338,16 +338,18 @@ def drawdown_chart(series: pd.Series, *, mode: Mode, height: int = 220) -> go.Fi
     """Underwater chart: how far below its previous peak the series is (values <= 0)."""
     color = TOKENS[mode].bad
     series = _weekdays(series)
+    deepest = float(-series.min()) if series.notna().any() else 0.0
+    decimals = 0 if deepest >= 0.05 else 1 if deepest >= 0.005 else 2  # else several ticks would all read "0%"
     fig = _base(mode, height)
     _axis_for(fig, series.index)
     fig.add_trace(
         go.Scatter(
             x=_x(series.index), y=series.values, name="Spadek od szczytu", mode="lines",
             line={"color": color, "width": 2}, fill="tozeroy", fillcolor=_rgba(color, 0.10),
-            hovertemplate="%{y:.1%}<extra></extra>",
+            hovertemplate=f"%{{y:.{min(decimals + 1, 2)}%}}<extra></extra>",
         )
     )
-    fig.update_yaxes(tickformat=".0%", rangemode="tozero")
+    fig.update_yaxes(tickformat=f".{decimals}%", rangemode="tozero")
     fig.update_layout(showlegend=False)
     return fig
 
@@ -558,6 +560,7 @@ _RANGE_BUTTONS = [
     {"label": "Maks.", "step": "all"},
 ]
 DETAIL_CONFIG = {**PLOTLY_CONFIG, "scrollZoom": True, "displayModeBar": True}
+SPARK_CONFIG = {**PLOTLY_CONFIG, "displayModeBar": False}
 
 
 def detail_chart(
@@ -639,7 +642,7 @@ def show_detail(fig: go.Figure, *, key: str, view: str | None = None) -> None:
 
 def show_spark(fig: go.Figure | dict, *, key: str) -> None:
     """A KPI tile sparkline; live, since the tiles redraw with every live tick."""
-    _render(fig, key=key, config={"displayModeBar": False}, live=True)
+    _render(fig, key=key, config=SPARK_CONFIG, live=True)
 
 
 def show(fig: go.Figure | live_chart.ReadyFigure, *, key: str | None = None, live: bool = False,

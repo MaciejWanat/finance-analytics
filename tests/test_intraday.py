@@ -6,6 +6,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -19,6 +20,7 @@ from finance_analytics.market.network import OfflineError
 from finance_analytics.portfolio.intraday import (
     DayWindow,
     Span,
+    by_us_day,
     day_total,
     day_window,
     intraday_values,
@@ -261,3 +263,88 @@ def test_hourly_bars_never_replace_finer_ones_and_older_reads_are_coarse(tmp_pat
     # A fetch that only corrects a price (the same moments) is a new version too (D-111).
     market_intraday.update_intraday(settings, ["NVDA"], manual=True, hourly=True, client=Bars(), now=now)
     assert market_intraday.version(settings.db_path, hour)[0] == 2
+
+
+def test_the_moment_of_the_us_close_holds_the_closing_price(tmp_path):
+    """D-131: a 5-minute bar is saved at its start, so the one at 16:00 in New York is already the post-market's. The
+    session's last bar takes its place: at 16:00, on Christmas Eve at 13:00, also when nothing traded after it."""
+    def ny(text: str) -> datetime:
+        return datetime.fromisoformat(text).replace(tzinfo=NEW_YORK).astimezone(UTC)
+
+    bars = [(ny(moment), price) for moment, price in (
+        ("2026-12-22 15:50", 100.0), ("2026-12-22 15:55", 101.0),
+        ("2026-12-22 16:00", 109.0), ("2026-12-22 16:05", 108.0),
+        ("2026-12-23 15:40", 102.0),  # a fund that trades rarely
+        ("2026-12-24 12:55", 103.0), ("2026-12-24 13:00", 111.0),
+        ("2026-12-28 11:00", 104.0))]
+    now = ny("2026-12-28 11:02")
+    fixed = dict(market_intraday.with_us_close("VOO", bars, now))
+    assert [fixed[ny(end)] for end in ("2026-12-22 16:00", "2026-12-23 16:00", "2026-12-24 13:00")] == [101, 102, 103]
+    assert fixed[ny("2026-12-22 16:05")] == 108.0 and len(fixed) == len(bars) + 1  # the rest is as it was
+    assert max(fixed) == ny("2026-12-28 11:00")  # a session still running has no close yet
+    for other in ("^GSPC", "USDPLN=X", "VUAA.L"):
+        assert market_intraday.with_us_close(other, bars, now) == bars
+
+    class Bars:
+        def bars(self, ticker, interval="5m"):
+            return bars
+
+    settings = Settings(data_dir=tmp_path / "data")
+    market_intraday.update_intraday(settings, ["VOO"], manual=True, client=Bars(), now=now)
+    with market_intraday.quote_lookup(settings.db_path) as lookup:
+        assert lookup("VOO", ny("2026-12-22 16:00"))[1] == 101.0
+
+
+# ------------------------------------------------------------------- the US post-market around midnight (D-133)
+WARSAW = ZoneInfo("Europe/Warsaw")
+
+
+def warsaw(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=WARSAW)
+
+
+def frame(quotes: dict[str, dict[str, float]]) -> pd.DataFrame:
+    return pd.DataFrame({ticker: pd.Series({pd.Timestamp(warsaw(t)).tz_convert("UTC"): p for t, p in points.items()})
+                         for ticker, points in quotes.items()}).sort_index()
+
+
+NIGHTS = {"NVDA": {"2026-01-06 21:55": 110.0, "2026-01-06 22:00": 110.0, "2026-01-07 01:00": 116.0,
+                   "2026-01-07 10:00": 112.0, "2026-01-07 22:00": 120.0, "2026-01-07 23:30": 90.0,
+                   "2026-01-08 01:30": 88.0}}
+
+
+def test_a_finished_day_ends_at_the_us_close_on_its_curve():
+    """The day is valued at the close, but the last quote before midnight was the post-market's: a fall after the
+    close raised the whole curve of that day, and started the next one lower."""
+    v = value_portfolio(make_inputs(lots=[lot()], prices=PRICES, fx=FX, ledger=LEDGER), DAY.date())
+    start, end = warsaw("2026-01-07 00:00"), warsaw("2026-01-08 00:00")
+    window = DayWindow(DAY, D("2026-01-06"), start, end, end)
+    curve = intraday_values(v, window, by_us_day(frame(NIGHTS), end)).total
+    shares = v.daily[(v.daily["date"] == DAY) & (v.daily["kind"] == "position")]["value_pln"].sum()
+    rest = v.total[DAY] - shares
+    assert curve.iloc[-1] == pytest.approx(v.total[DAY])
+    assert curve[warsaw("2026-01-07 22:00")] == pytest.approx(v.total[DAY])
+    assert curve[warsaw("2026-01-07 23:30")] == pytest.approx(rest + shares * 90 / 120)  # it was so that evening
+    for moment in ("2026-01-07 00:00", "2026-01-07 01:30", "2026-01-07 09:55"):  # from the close of the day before
+        assert curve[warsaw(moment)] == pytest.approx(rest + shares * 110 / 120), moment
+    assert curve[warsaw("2026-01-07 10:00")] == pytest.approx(rest + shares * 112 / 120)
+
+
+def test_us_prices_count_on_their_new_york_day():
+    others = {"VUAA.L": {"2026-01-07 00:30": 70.0}, "USDPLN=X": {"2026-01-07 00:30": 4.0},
+              "^GSPC": {"2026-01-07 00:30": 6000.0}}
+    raw = frame({**NIGHTS, **others})
+    before = raw.copy()
+    counted = by_us_day(raw, warsaw("2026-01-08 09:00"))
+    pd.testing.assert_frame_equal(raw, before)  # shared between redraws: never changed in place
+    # Both midnights added, both nights' quotes gone.
+    assert counted["NVDA"].dropna().tolist() == [110.0, 110.0, 110.0, 112.0, 120.0, 90.0, 120.0]
+    assert counted["NVDA"][warsaw("2026-01-07 00:00")] == 110.0 and counted["NVDA"][warsaw("2026-01-08 00:00")] == 120.0
+    for ticker, points in others.items():
+        assert counted[ticker].dropna().tolist() == list(points.values())
+    # That evening the post-market still counts, as in the live valuation; over a weekend Friday's close stays.
+    evening = by_us_day(raw[raw.index <= warsaw("2026-01-07 23:40")], warsaw("2026-01-07 23:40"))
+    assert evening["NVDA"].dropna().iloc[-1] == 90.0
+    friday = frame({"NVDA": {"2026-01-09 22:00": 100.0, "2026-01-10 01:00": 95.0}})
+    assert by_us_day(friday, warsaw("2026-01-12 09:00"))["NVDA"].dropna().tolist() == [100.0] * 4
+    assert by_us_day(pd.DataFrame(), warsaw("2026-01-12 09:00")).empty

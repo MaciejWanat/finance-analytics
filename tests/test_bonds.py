@@ -51,6 +51,15 @@ def test_tenth_working_day_skips_weekends_and_polish_holidays():
     assert B.working_days_before(date(2025, 7, 1), 10) == date(2025, 6, 16)
 
 
+def test_the_remembered_working_days_are_the_counted_ones():
+    counted = B.working_days_before.__wrapped__
+    for _ in range(2):  # the second time from memory
+        for month in range(12 * 12):
+            first = B.add_months(date(2018, 1, 1), month)
+            for count in (1, 10):
+                assert B.working_days_before(first, count) == counted(first, count)
+
+
 # ----------------------------------------------------------------------------- hand-computed
 
 

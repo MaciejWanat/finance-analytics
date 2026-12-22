@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import shutil
+import sqlite3
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+from test_analysis_pages import data_dir  # noqa: F401  (a fixture)
+from test_live_redraw import inputs  # noqa: F401  (a fixture)
 
+from finance_analytics.config import APP_DIR, DATA_DIR_ENV, Settings
+from finance_analytics.portfolio import attribution, valuation
 from finance_analytics.portfolio import bonds as B
 from finance_analytics.portfolio import scenarios as S
 from finance_analytics.portfolio import tax as T
@@ -259,3 +268,98 @@ def test_from_the_first_day_the_alternatives_get_the_deposit_not_its_close():
     assert S.sock(values, money, DAYS[0]).value.iloc[[0, -1]].tolist() == [1000, 1200]
     assert S.priced_shadow(price, values, money, {}, DAYS[0]).value.iloc[[0, -1]].tolist() == [1000, 1200]
     assert S.sock(values, money, DAYS[1]).value.iloc[[0, -1]].tolist() == [990, 1190]
+
+
+# --------------------------------------------------------------- what is worked out once per data version
+
+
+def same_lines(got: dict, want: dict) -> None:
+    assert got.keys() == want.keys()
+    for key, line in want.items():
+        assert (got[key] is None) == (line is None), key
+        if line is None:
+            continue
+        pd.testing.assert_series_equal(got[key].value, line.value, check_exact=True)
+        assert (got[key].tax, got[key].max_debt, got[key].note) == (line.tax, line.max_debt, line.note), key
+        if line.fx_daily is not None:
+            pd.testing.assert_series_equal(got[key].fx_daily, line.fx_daily, check_exact=True)
+
+
+def test_shared_inputs_give_the_lines_of_fresh_ones(inputs):  # noqa: F811
+    """What the periods, bond types and tax modes share is worked out once and none of them changes it."""
+    raw, today = inputs
+    v = valuation.value_portfolio(raw, today)
+    wrappers = {a: w if isinstance(w, str) else None
+                for a, w in zip(raw.accounts["account_id"], raw.accounts["tax_wrapper"], strict=True)}
+
+    def fresh() -> S.Inputs:
+        return S.Inputs(v, wrappers, raw.bonds.lots, raw.bonds.params(), raw.bonds.market())
+
+    shared, end = fresh(), v.total.index[-1]
+    before = shared.values.copy(), shared.fx_daily.copy(), shared.gains.copy()
+    for start in (v.total.index[0], end - pd.Timedelta(days=365), end - pd.Timedelta(days=30)):
+        for kind, taxes in (("EDO", S.REAL), ("ROR", S.AFTER_TAX), ("EDO", S.AFTER_TAX)):
+            same_lines(S.lines(shared, start, bond_kind=kind, taxes=taxes),
+                       S.lines(fresh(), start, bond_kind=kind, taxes=taxes))
+    pd.testing.assert_frame_equal(shared.values, before[0], check_exact=True)
+    pd.testing.assert_series_equal(shared.fx_daily, before[1], check_exact=True)
+    pd.testing.assert_frame_equal(shared.gains, before[2], check_exact=True)
+    pd.testing.assert_series_equal(shared.fx_daily, attribution.fx_pnl(v).sum(axis=1), check_exact=True)
+    pd.testing.assert_frame_equal(shared.gains, T.lot_gains(v.lots, v.daily, v.fx, wrappers, end), check_exact=True)
+
+
+REBUILT = "UPDATE source_files SET imported_at = '2999-01-01T00:00:00+00:00'"  # what a sync does
+FETCHED = ("INSERT INTO fetch_log (source, key, date_from, date_to, fetched_at) "
+           "VALUES ('test', 'x', '2024-01-01', '2024-01-01', '2999-01-01T00:00:00+00:00')")  # a market update
+CHANGES = {
+    "bond series": ("UPDATE bond_series SET first_rate = first_rate + 3", REBUILT),
+    "dividend tax": ("UPDATE cash_ledger SET amount = amount * 2 WHERE type = 'WHT'", REBUILT),
+    "revised CPI": ("UPDATE cpi_monthly SET mom = mom + 0.5", FETCHED),
+    "prices": ("UPDATE prices SET close = close * 1.1 WHERE date >= date('now', '-20 days')", FETCHED),
+}
+
+
+def open_page(period: str = "Maks.") -> AppTest:
+    at = AppTest.from_file(str(APP_DIR / "views" / "what_if.py"), default_timeout=120)
+    at.session_state["whatif_period"] = period
+    at.session_state["whatif_taxes"] = "Na rękę"
+    at.session_state["whatif_real"] = True
+    return at.run()
+
+
+def shown(at: AppTest) -> tuple[list[pd.DataFrame], list[str]]:
+    assert not at.exception, at.exception
+    return [d.value for d in at.dataframe], [h.proto.body for h in at.get("html")]
+
+
+def same_page(got: tuple, want: tuple) -> bool:
+    return got[1] == want[1] and len(got[0]) == len(want[0]) and all(
+        a.equals(b) for a, b in zip(got[0], want[0], strict=True))
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_the_page_prepares_its_data_once_until_they_change(data_dir, tmp_path, monkeypatch, change):  # noqa: F811
+    settings = Settings(data_dir=tmp_path / "data")
+    shutil.copytree(data_dir.data_dir, settings.data_dir)
+    monkeypatch.setenv(DATA_DIR_ENV, str(settings.data_dir))
+    reads, load = [], valuation.load_bond_inputs
+    monkeypatch.setattr(valuation, "load_bond_inputs", lambda db_path: reads.append(db_path) or load(db_path))
+
+    at = open_page()
+    before = shown(at)
+    assert before[0] and before[1]
+    assert same_page(shown(at.run()), before)
+    year = shown(open_page("1R"))
+    assert not same_page(year, before)
+    assert len(reads) == 1  # every period from the same data
+
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        for statement in CHANGES[change]:
+            conn.execute(statement)
+        conn.commit()
+    after, year_after = shown(at.run()), shown(open_page("1R"))
+    assert len(reads) == 2
+    assert not same_page(after, before)
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    assert same_page(after, shown(open_page())) and same_page(year_after, shown(open_page("1R")))

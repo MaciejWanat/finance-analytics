@@ -9,7 +9,8 @@ delays a page, and writes to `live_quotes`; pages only read the database. Two so
 - **stream**: one connection to Yahoo's streaming service, subscribed to every followed symbol (`live.live_symbols`);
   Yahoo pushes every new price. Ticks are saved at most once a second; the connection is rebuilt after a drop
   (5 s, then longer pauses up to a minute), the subscription follows the holdings every 5 minutes, and tickers
-  the stream stays silent about while a market trades are polled every 5 minutes instead.
+  the stream stays silent about while a market trades are polled every 5 minutes instead; currencies right after
+  connecting and then every 2 minutes, as each values every position in it (D-134).
 
 It also keeps the 5-minute bars of the "1D" range (`market.intraday`, D-070): when it starts, then every
 15 minutes while some market or currencies trade; and the hourly bars of 1T and 1M (D-097) along with them, when it
@@ -44,7 +45,9 @@ IDLE_TIMEOUT = 120.0  # seconds without a page view after which the feed stops
 QUIET_POLL = 300.0  # poll cadence while only currencies trade
 RATE_LIMIT_PAUSE = 120.0
 RESUBSCRIBE_EVERY = 300.0  # follow the holdings (a new purchase) in stream mode
+RATE_SUFFIX = "=X"  # Yahoo's currency pairs
 SILENT_AFTER = 300.0  # a subscribed ticker without a tick for this long is polled instead
+SILENT_RATE_AFTER = 120.0  # a currency sooner, and at once when the stream has not sent it yet (D-134)
 RECONNECT_DELAYS = (5.0, 10.0, 20.0, 40.0, 60.0)
 INTRADAY_EVERY = 900.0  # 5-minute bars for the 1D range (D-070)
 HOURLY_EVERY = 6 * 3600.0  # hourly bars for 1T and 1M (D-097): the 5-minute ones cover the last days meanwhile
@@ -154,6 +157,8 @@ class LiveFeed:
         self._subscribed: set[str] = set()
         self._buffer: dict[str, tuple[float, str | None]] = {}
         self._last_tick: dict[str, float] = {}
+        self._heard: set[str] = set()  # symbols the stream has sent a price of
+        self._next_rate_poll = 0.0
         self._next_connect = 0.0
         self._failures = 0
         self._next_resubscribe = 0.0
@@ -301,6 +306,7 @@ class LiveFeed:
         with self._lock:
             self._buffer[symbol] = quote
             self._last_tick[symbol] = self._last_message = self.clock()
+            self._heard.add(symbol)
 
     def _listen(self, stream: Stream) -> None:
         try:
@@ -389,6 +395,8 @@ class LiveFeed:
             self._muted = False  # the stream works (again)
         if moment >= self._next_resubscribe:
             self._resubscribe()
+        if moment >= self._next_rate_poll and fx_trading(now):
+            self._poll_silent_rates(now, moment)
         if moment >= self._next_silent_poll:
             self._poll_silent(now)
 
@@ -444,12 +452,27 @@ class LiveFeed:
         if not markets_active(now):
             return
         with self._lock:
-            silent = sorted(s for s in self._subscribed if moment - self._last_tick.get(s, 0.0) >= SILENT_AFTER)
-        if not silent:
+            silent = sorted(s for s in self._subscribed
+                            if not s.endswith(RATE_SUFFIX) and moment - self._last_tick.get(s, 0.0) >= SILENT_AFTER)
+        self._poll_these(now, silent)
+
+    def _poll_silent_rates(self, now: datetime, moment: float) -> None:
+        """Poll the currencies the stream does not send: Yahoo leaves out single ones (USD/PLN on 2026-12-22, with
+        EUR/PLN and GBP/PLN every few seconds). Until a live rate comes, everything in that currency is valued at the
+        NBP rate, so this does not wait `SILENT_AFTER`, and it goes on at night, when only currencies trade."""
+        self._next_rate_poll = moment + (SILENT_RATE_AFTER if markets_active(now) else QUIET_POLL)
+        with self._lock:
+            silent = sorted(s for s in self._subscribed if s.endswith(RATE_SUFFIX) and
+                            (s not in self._heard or moment - self._last_tick[s] >= SILENT_RATE_AFTER))
+        self._poll_these(now, silent)
+
+    def _poll_these(self, now: datetime, tickers: list[str]) -> None:
+        """Poll `tickers` next to a working stream."""
+        if not tickers:
             return
         try:
-            report = update_live(self.settings, now=now, client=self.poll_client, tickers=silent)
-        except Exception:  # the stream keeps working; the next try is in 5 minutes
+            report = update_live(self.settings, now=now, client=self.poll_client, tickers=tickers)
+        except Exception:  # the stream keeps working; the next try is in a few minutes
             return
         if report.updated:
             self._set("stream", "live", quote=now)

@@ -13,7 +13,7 @@ import pandas as pd
 import streamlit as st
 from ui.charts import HOVER_PLN, current_mode, line_chart, show
 from ui.components import Answer, answer_cards, empty_state, page_header, section, table
-from ui.data import load_valuation, period_start, require_valued_data
+from ui.data import live_key, load_valuation, period_start, require_valued_data
 from ui.fmt import fmt_date, fmt_money, fmt_pct, plural
 from ui.glossary import G
 from ui.theme import TOKENS
@@ -32,7 +32,7 @@ from finance_analytics.portfolio.returns import (
     twr_index,
 )
 from finance_analytics.portfolio.slicing import without_accounts
-from finance_analytics.portfolio.valuation import MODEL_VERSION, data_version, load_bond_inputs, market_days
+from finance_analytics.portfolio.valuation import load_bond_inputs, market_days
 from finance_analytics.preferences import Preferences, PreferencesError, load_preferences, save_preferences
 
 PERIODS = ["1M", "3M", "YTD", "1R", "3L", "Maks."]
@@ -55,15 +55,43 @@ try:
     preferences = load_preferences(settings)
 except PreferencesError:  # the sidebar reports a broken settings file
     preferences = Preferences()
-v, _ = load_valuation(settings, live=False)  # daily, cached per data version (D-098)
-BANK_IDS = frozenset(reports.bank_accounts(settings.db_path)["id"])
-vi = without_accounts(v, BANK_IDS) if BANK_IDS else v
+
+
+# ------------------------------------------------------------------------------------------- once per data version
+@st.cache_resource(show_spinner=False, max_entries=2)
+def investments(key: tuple, _v) -> scenarios.Inputs:
+    """The investments (D-102) with every known bond series, prepared from hundreds of rows. Shared between runs and
+    sessions: never change it in place."""
+    db, banks = Path(key[0]), key[-1]
+    bonds = load_bond_inputs(db)
+    return scenarios.Inputs(without_accounts(_v, banks), reports.tax_wrappers(db), bonds.lots, bonds.params(),
+                            bonds.market())
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def days_of(key: tuple, _vi) -> tuple[pd.DataFrame | None, pd.DatetimeIndex]:
+    """The CPI level on every day of the investments (None without CPI) and their market days (D-063)."""
+    cpi = reports.cpi_monthly(Path(key[0]))
+    return inflation.daily_from_cpi(cpi, _vi.total.index)[1] if not cpi.empty else None, market_days(_vi)
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def dividends_paid(key: tuple, _vi) -> pd.DataFrame:
+    paid = payments(*load_events(Path(key[0])))
+    return paid[paid["account_id"].isin(_vi.daily["account_id"].unique())]
+
+
+live_free, _ = live_key(settings, live=False)  # daily, cached per data version (D-098)
+v, _ = load_valuation(settings, key=live_free)
+# The database, its data version, the day and the model version; the bank accounts left out of every answer.
+KEY = (*live_free.history, tuple(sorted(reports.bank_accounts(settings.db_path)["id"])))
+inputs = investments(KEY, v)
+vi = inputs.v
 total = vi.total
 if total.empty or not (total.abs() > 0).any():
     empty_state("Brak inwestycji", "Odpowiedzi dotyczą rachunków XTB i obligacji skarbowych, a w danych są tylko konta "
                 "bankowe. Zaimportuj historię konta z XTB albo dodaj obligacje.", icon=":material/help:")
     st.stop()
-KEY = (str(settings.db_path), data_version(settings.db_path), date.today(), MODEL_VERSION)
 
 # ------------------------------------------------------------- period, taxes and inflation (scope the whole page)
 period_col, taxes_col, real_col = st.columns([3, 1.6, 1], vertical_alignment="bottom")
@@ -75,8 +103,7 @@ with taxes_col:
                                  required=True, help=G["whatif_taxes"])
 after_tax = taxes == AFTER_TAX
 
-cpi = reports.cpi_monthly(settings.db_path)
-daily_cpi = inflation.daily_from_cpi(cpi, total.index)[1] if not cpi.empty else None
+daily_cpi, trading_days = days_of(KEY, vi)
 cpi_factor = None
 if daily_cpi is not None:
     level = daily_cpi["level"].reindex(total.index)
@@ -109,43 +136,33 @@ def on_day(amount: float, day: pd.Timestamp) -> float:
     return amount * float(factor.asof(day)) if factor is not None and day >= factor.index[0] else amount
 
 
-values_shown, inside_shown = scaled(total), scaled(inside)
-start_value = opening_capital(values_shown, scaled(flows), start)  # "Maks.": the first deposit (D-126)
+values_shown, flows_shown, inside_shown = scaled(total), scaled(flows), scaled(inside)
+start_value = opening_capital(values_shown, flows_shown, start)  # "Maks.": the first deposit (D-126)
 paid_in = start_value + float(inside_shown.sum())  # the start value and the net flows, the base of every result
 result_now = float(values_shown.iloc[-1]) - paid_in
 
 
 # ------------------------------------------------------------------------------------------- cached answers
 @st.cache_data(show_spinner="Liczę alternatywy…", max_entries=12)
-def section_a(key: tuple, start: pd.Timestamp, kind: str, taxes: str, _vi) -> dict:
-    bonds = load_bond_inputs(Path(key[0]))
-    inputs = scenarios.Inputs(_vi, reports.tax_wrappers(Path(key[0])), bonds.lots, bonds.params(), bonds.market())
-    return scenarios.lines(inputs, start, bond_kind=kind, taxes=taxes)
+def section_a(key: tuple, start: pd.Timestamp, kind: str, taxes: str, _inputs) -> dict:
+    return scenarios.lines(_inputs, start, bond_kind=kind, taxes=taxes)
 
 
 @st.cache_data(show_spinner="Liczę odpowiedzi…", max_entries=12)
-def answers(key: tuple, start: pd.Timestamp, from_first: bool, _vi) -> dict:
-    db = Path(key[0])
-    end = _vi.total.index[-1]
-    wrappers = reports.tax_wrappers(db)
-    paid = payments(*load_events(db))
-    paid = paid[paid["account_id"].isin(set(_vi.daily["account_id"]))]
-    by_symbol = paid.groupby("symbol")[["wht_pln", "gross_pln"]].sum()
+def answers(key: tuple, start: pd.Timestamp, from_first: bool, _inputs, _paid) -> dict:
+    db, v = Path(key[0]), _inputs.v
+    end = v.total.index[-1]
+    by_symbol = _paid.groupby("symbol")[["wht_pln", "gross_pln"]].sum()
     wht = (by_symbol["wht_pln"] / by_symbol["gross_pln"]).where(by_symbol["gross_pln"] > 0).dropna().to_dict()
-    flows = _vi.flows.groupby("date")["amount_pln"].sum().sort_index()
-    gains = tax_rules.lot_gains(_vi.lots, _vi.daily, _vi.fx, wrappers, end)
-    bonds = load_bond_inputs(db)
-    held = _vi.daily[_vi.daily["date"] == end].groupby("account_id")["value_pln"].sum()
+    flows = v.flows.groupby("date")["amount_pln"].sum().sort_index()
+    held = v.daily[v.daily["date"] == end].groupby("account_id")["value_pln"].sum()
     return {
-        "sales": insights.unsold(_vi, start, end, reports.dividend_actions(db), wht),
-        "buys": insights.purchases(_vi, start, end, from_first_day=from_first),
-        "timing": insights.timing(_vi.total, flows, start, end),
-        "costs": insights.costs(_vi, reports.charges(db), gains, bonds.lots, bonds.params(), bonds.market(),
-                                wrappers, start, end),
-        "gains": gains,
-        "paid": paid,
-        "wrappers": wrappers,
-        "ikze_value": float(sum(held.get(a, 0.0) for a, w in wrappers.items() if w == tax_rules.IKZE)),
+        "sales": insights.unsold(v, start, end, reports.dividend_actions(db), wht),
+        "buys": insights.purchases(v, start, end, from_first_day=from_first),
+        "timing": insights.timing(v.total, flows, start, end),
+        "costs": insights.costs(v, reports.charges(db), _inputs.gains, _inputs.bond_lots, _inputs.params,
+                                _inputs.data, _inputs.wrappers, start, end),
+        "ikze_value": float(sum(held.get(a, 0.0) for a, w in _inputs.wrappers.items() if w == tax_rules.IKZE)),
     }
 
 
@@ -153,8 +170,7 @@ def answers(key: tuple, start: pd.Timestamp, from_first: bool, _vi) -> dict:
 section("Gdybym zrobił inaczej",
         f"Te same wpłaty i wypłaty od {fmt_date(start)} do {fmt_date(end)} w innych inwestycjach, {UNIT}, razem ze "
         "zmianami kursów walut.", help=G["whatif_shadow"] + " " + G["whatif_lines"])
-bond_inputs = load_bond_inputs(settings.db_path)
-bond_kinds = [k for k in bond_math.TYPES if scenarios.first_sale(k, bond_inputs.params()) is not None]
+bond_kinds = [k for k in bond_math.TYPES if scenarios.first_sale(k, inputs.params) is not None]
 unit_col, bond_col = st.columns([3, 1], vertical_alignment="bottom")
 with unit_col:
     unit = st.segmented_control("Pokaż", [RESULT, VALUE], default=RESULT, key="whatif_unit", required=True,
@@ -163,7 +179,7 @@ with bond_col:
     kind = st.selectbox("Typ obligacji", bond_kinds or ["EDO"], key="whatif_bond",
                         index=bond_kinds.index("EDO") if "EDO" in bond_kinds else 0,
                         format_func=lambda k: f"{k} · {bond_math.TYPES[k].name}", help=G["whatif_bond_type"])
-lines = section_a(KEY, start, kind, scenarios.AFTER_TAX if after_tax else scenarios.REAL, vi)
+lines = section_a(KEY, start, kind, scenarios.AFTER_TAX if after_tax else scenarios.REAL, inputs)
 
 mode = current_mode()
 palette = TOKENS[mode].series
@@ -241,7 +257,8 @@ table(
     height="content",
 )
 
-data = answers(KEY, start, FROM_FIRST, vi)
+paid = dividends_paid(KEY, vi)
+data = answers(KEY, start, FROM_FIRST, inputs, paid)
 
 
 def signed(amount: float) -> str:
@@ -349,12 +366,11 @@ else:
         + ". Bez dopłaty podatku od dywidend i kosztu przewalutowania.",
         G["whatif_costs"], details=costs_table, details_label="Podatki i opłaty według rodzaju i roku")
 
-wrappers = data["wrappers"]
-if not any(tax_rules.wrapped(wrappers.get(a)) for a in set(vi.daily["account_id"])):
+if not any(tax_rules.wrapped(inputs.wrappers.get(a)) for a in vi.daily["account_id"].unique()):
     wrapper_card = Answer("Ile zaoszczędziłem dzięki IKE/IKZE?", "–", "Nie masz kont IKE ani IKZE.",
                           G["whatif_wrappers"])
 else:
-    saved = insights.wrapper_savings(data["gains"], data["paid"], start, end, after_tax=after_tax,
+    saved = insights.wrapper_savings(inputs.gains, paid, start, end, after_tax=after_tax,
                                      ikze_value=data["ikze_value"])
     parts = [f"{fmt_money(saved.realised, decimals=0)} od zysków ze sprzedaży",
              f"{fmt_money(saved.dividends, decimals=0)} od dywidend"]
@@ -374,21 +390,21 @@ average_card = Answer(
     f"Wynik {signed(result_now)} w ciągu {plural(days, 'dnia', 'dni', 'dni')}.", G["whatif_average"],
     tone=tone(result_now), sub=f"{signed(result_now / days * insights.DAYS_PER_MONTH)} miesięcznie")
 
-twr = period_return(twr_index(values_shown, scaled(flows)), start, end)
+index = twr_index(values_shown, flows_shown)
+twr = period_return(index, start, end)
 first_card = Answer(
     "Ile jest dziś wart mój pierwszy tysiąc złotych?", fmt_money(1000 * (1 + twr), decimals=0),
     f"Tyle miałbyś, gdybyś {fmt_date(start)} wpłacił 1 000 zł i niczego nie wypłacał ({fmt_pct(twr)} TWR"
     + (" realnie)." if real_view else ")."), G["whatif_first_1000"], tone=tone(1000 * twr))
 
-days_table = insights.daily_results(values_shown, scaled(flows))
-days_table = days_table[(days_table.index > start) & days_table.index.isin(market_days(vi))]
+days_table = insights.daily_results(values_shown, flows_shown)
+days_table = days_table[(days_table.index > start) & days_table.index.isin(trading_days)]
 if days_table.empty:
     extremes_card = Answer("Najlepszy i najgorszy dzień?", "–", "Za mało dni handlowych w tym okresie.",
                            G["whatif_extremes"])
 else:
     best_day, worst_day = days_table["result"].idxmax(), days_table["result"].idxmin()
     run, run_from, run_to = insights.longest_run(days_table["result"])
-    index = twr_index(values_shown, scaled(flows))
     stacked = monthly_returns(index[index.index >= start] / index.asof(start)).drop(columns="year").stack()
 
     def extremes_details() -> None:
@@ -427,7 +443,7 @@ else:
 
 # "Kiedy dojdę do X zł?": the target and both assumptions saved in config/settings.yaml (D-101).
 value_now = float(total.iloc[-1])
-auto_rate = period_xirr(values_shown, scaled(flows), first, end)
+auto_rate = period_xirr(values_shown, flows_shown, first, end)
 auto = {"goal_target": insights.next_round_target(value_now),
         "goal_monthly": round(insights.average_monthly_deposit(flows, end), -1),
         "goal_rate": round(auto_rate, 4) if auto_rate is not None else 0.0}

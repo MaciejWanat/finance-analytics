@@ -37,13 +37,16 @@ from finance_analytics.portfolio.intraday import (
     DayWindow,
     Intraday,
     Span,
+    SpanTotals,
+    by_us_day,
     day_total,
     day_window,
     intraday_values,
+    span_totals,
     span_values,
     span_window,
 )
-from finance_analytics.portfolio.slicing import Slice, slice_valuation
+from finance_analytics.portfolio.slicing import Slice, slice_live, slice_valuation
 from finance_analytics.portfolio.today import today_result
 from finance_analytics.portfolio.valuation import (
     MODEL_VERSION,
@@ -317,11 +320,21 @@ def portfolio_filter(settings: Settings) -> Slice:
     return part
 
 
+# The filtered part of the history, once per data version: read-only like the history, live quotes are put on it.
+@st.cache_resource(show_spinner=False, max_entries=2)
+def _sliced_history(db_path: str, version: tuple, today: date, model: int, digest: str | None, classes: tuple,
+                    symbols: tuple, _estimate: Estimate | None) -> Valuation:
+    return slice_valuation(_base(db_path, version, today, model, _estimate),
+                           Slice(frozenset(classes), frozenset(symbols)))
+
+
 @st.cache_resource(show_spinner=False, max_entries=2)
 def _sliced(db_path: str, version: tuple, today: date, live: tuple, model: int, digest: str | None, classes: tuple,
             symbols: tuple, _estimate: Estimate | None) -> Valuation:
     whole = _valuation(db_path, version, today, live, model, digest, _estimate)
-    return slice_valuation(whole, Slice(frozenset(classes), frozenset(symbols)))
+    kept = _sliced_history(db_path, version, today, model, digest, classes, symbols, _estimate)
+    return slice_live(whole, Slice(frozenset(classes), frozenset(symbols)),
+                      _base(db_path, version, today, model, _estimate), kept, *(dict(quotes) for quotes in live))
 
 
 @dataclass(frozen=True)
@@ -429,8 +442,11 @@ def cached_valuation(key: LiveKey, part: Slice) -> Valuation:
 
 def history_valuation(key: LiveKey, part: Slice) -> Valuation:
     """The valuation of `part` without live quotes. With `on_history(key)`, `cached_valuation` is the same on every
-    day but the last."""
-    return slice_valuation(_base(key.db_path, key.version, key.today, key.model, key.estimate), part)
+    day but the last. Shared like it."""
+    if part.active:
+        return _sliced_history(key.db_path, key.version, key.today, key.model, key.digest, tuple(sorted(part.classes)),
+                               tuple(sorted(part.symbols)), key.estimate)
+    return _base(key.db_path, key.version, key.today, key.model, key.estimate)
 
 
 def on_history(key: LiveKey) -> bool:
@@ -519,15 +535,16 @@ def _older_quotes(db_path: str, start: datetime, until: datetime, version: tuple
 
 def _saved_quotes(settings: Settings, start: datetime, end: datetime, now: datetime, *, coarse: bool) -> pd.DataFrame:
     """`read_intraday` from `start` to `end`: the rows before the current hour from the cache, the current hour's read
-    on every call. `coarse`: of the older ones only those on full and half hours (1T, 1M, D-097)."""
+    on every call. `coarse`: of the older ones only those on full and half hours (1T, 1M, D-097). US prices are on
+    their New York day, as in the valuation (`by_us_day`, D-133)."""
     cut = settled(now)
     older = _older_quotes(str(settings.db_path), start, min(cut, end), intraday_version(settings.db_path, cut), coarse)
     recent = read_intraday(settings.db_path, cut, end, lookback=timedelta(0)) if end >= cut else None
     if recent is None or recent.empty:
-        return older
+        return by_us_day(older, end)
     if older.empty:
-        return recent
-    return pd.concat([older.iloc[:older.index.searchsorted(recent.index[0])], recent])
+        return by_us_day(recent, end)
+    return by_us_day(pd.concat([older.iloc[:older.index.searchsorted(recent.index[0])], recent]), end)
 
 
 def load_day_quotes(settings: Settings, window: DayWindow, now: datetime | None = None) -> pd.DataFrame:
@@ -589,3 +606,12 @@ def load_span(settings: Settings, v: Valuation, first: pd.Timestamp, now: dateti
     with (D-113)."""
     sq = load_span_quotes(settings, v, first, now)
     return sq, span_values(v, sq.span, estimated_quotes(sq.quotes, estimate.twins) if estimate else sq.quotes)
+
+
+def load_span_totals(settings: Settings, v: Valuation, first: pd.Timestamp, now: datetime | None = None,
+                     estimate: Estimate | None = None, *,
+                     leave_out: frozenset[str] = frozenset()) -> tuple[SpanQuotes, SpanTotals]:
+    """`load_span` summed at each moment, also without the accounts in `leave_out`: for live redraws (D-111)."""
+    sq = load_span_quotes(settings, v, first, now)
+    quotes = estimated_quotes(sq.quotes, estimate.twins) if estimate else sq.quotes
+    return sq, span_totals(v, sq.span, quotes, leave_out=leave_out)

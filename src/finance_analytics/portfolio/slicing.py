@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pandas as pd
 
-from finance_analytics.portfolio.valuation import CASH_SYMBOL, Valuation, rates_at
+from finance_analytics.portfolio.valuation import CASH_SYMBOL, Valuation, apply_live, rates_at
 
 FLOW_COLUMNS = ["date", "account_id", "symbol", "asset_class", "amount_pln"]
 QTY_NOISE = 1e-9  # a change of quantity below this is rounding, not a trade
@@ -67,7 +67,7 @@ def _position_flows(v: Valuation, calendar: pd.DatetimeIndex) -> pd.DataFrame:
     pos = v.daily[v.daily["kind"] == "position"]
     if pos.empty or calendar.empty:
         return pd.DataFrame(columns=["date", "account_id", "symbol", "amount_pln"])
-    # Tables day x position as plain arrays: with the filter on, every new live price comes through here (D-111).
+    # Tables day x position as plain arrays: on a day with a trade, every new live price comes through here (D-111).
     groups = pos.groupby(["account_id", "symbol"], sort=True)
     column, day = groups.ngroup().to_numpy(), calendar.get_indexer(pos["date"])
     positions = groups["currency"].last().reset_index()  # one row per column
@@ -190,3 +190,24 @@ def slice_valuation(v: Valuation, part: Slice) -> Valuation:
                    lots=lots.reset_index(drop=True), income=income.reset_index(drop=True), last_day=last)
 
 
+def traded_on_last_day(v: Valuation) -> bool:
+    """Whether anything was bought or sold on the last day of `v`. Only then do live quotes change the flows of its
+    parts: a trade is worth that day's rate, and its price too where the amount is not known or a sale left no row."""
+    if v.total.empty:
+        return False
+    return bool((v.lots[["open_date", "close_date"]] == v.total.index[-1]).to_numpy().any())
+
+
+def slice_live(v: Valuation, part: Slice, history: Valuation, kept: Valuation, live_prices: dict[str, float],
+               live_fx: dict[str, float]) -> Valuation:
+    """`slice_valuation(v, part)` on every new live price, without the flows of the whole history again (D-111).
+
+    `v`: the `history` with the quotes; `kept`: `slice_valuation(history, part)`. The quotes change only the last day of
+    the rows, so they are put on the kept part instead. In full when the flows follow the quotes too
+    (`traded_on_last_day`: of anything, as the cash of a trade is a flow of the account's cash), or when `v` is not the
+    history with the quotes on its last day but a new valuation (`apply_live` refused)."""
+    if v.lots is history.lots and not traded_on_last_day(history):
+        live = apply_live(kept, live_prices, live_fx)
+        if live is not None:
+            return live
+    return slice_valuation(v, part)

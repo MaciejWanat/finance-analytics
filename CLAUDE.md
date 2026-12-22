@@ -77,7 +77,7 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0015_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0016_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
@@ -100,6 +100,7 @@ report, never from memory.
     - `update.py`: works out what the portfolio needs (tickers, currencies of accounts, bank balances and prices) and runs the incremental update;
     - `yahoo.py` for prices, splits and dividends; `nbp.py` for FX rates and the gold price (D-104); `gus.py` for the CPI (D-025);
     - `cache.py` for the covered ranges (`fetch_log`);
+    - `closes.py`: days whose daily close Yahoo left out or has not confirmed; the last quote of the day stands in (D-130);
     - `live.py`: live quotes in online mode (polling client, `live_quotes`); `auto.py`: the daily auto-update schedule and
       its thread (D-111).
     - `feed.py`: the background live price feed: polling or Yahoo's stream, in its own thread (D-069).
@@ -132,7 +133,7 @@ report, never from memory.
   `.streamlit/config.toml` (theme, privacy settings, D-011) applies. Its modules import each other as `ui.*`.
   - `main.py`: navigation (Analiza: Portfel, Zwroty, Porównanie, Portfele modelowe, Co by było, gdyby…, Optymalizacja podatkowa, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
     Aplikacja: Ustawienia; Deweloper with `--dev`) and the sidebar fragment (inbox check, online refresh, mode badge).
-  - `views/`: one page per file.
+  - `views/`: one page per file. `returns.py` keeps its figures too (D-135): a new input must join its `VIEW_KEY`.
   - `ui/`: the design layer. Pages build everything through it:
     - `components.py` (page header, section, KPI row, table, empty state), `charts.py` (chart builders, `show`),
       `theme.py` (palette, light/dark tokens), `fmt.py` (Polish number, money and date formatting),

@@ -28,6 +28,7 @@ from finance_analytics.portfolio.estimate import (
     price_factor,
     prices_now,
 )
+from finance_analytics.portfolio.intraday import by_us_day
 from finance_analytics.portfolio.valuation import load_inputs, value_portfolio
 from finance_analytics.preferences import Preferences, load_preferences, save_preferences
 from finance_analytics.sources.instruments import is_hedged, us_twin
@@ -263,6 +264,11 @@ def test_the_twins_come_with_an_explicit_request_offline_too(tmp_path, data_dir)
         conn.execute("UPDATE instruments SET twin = NULL")
         conn.commit()
     assert update_twins(settings, client=None) is None  # nothing to ask for, so no request at all
+    with closing(sqlite3.connect(settings.db_path)) as conn:  # but a day Yahoo's daily prices left out needs quotes too
+        conn.execute("INSERT OR REPLACE INTO unconfirmed_closes (ticker, date, left_out) "
+                     "VALUES ('IWDA.L', '2026-12-21', 1)")
+        conn.commit()
+    assert update_twins(settings, client=Bars()).rows
 
 
 def test_the_etfs_of_the_portfolio_and_their_twins(portfolio):
@@ -428,3 +434,51 @@ def test_the_nights_post_market_does_not_move_the_new_day():
     friday["VOO"]["2026-12-21 10:05"] = 618.0
     monday = prices_now([IN_DOLLARS], at("2026-12-21 10:10"), {}, last, lookup_of(friday))
     assert monday["VUAA.L"] == pytest.approx(101.0 * 1.03)
+
+
+def test_the_curves_follow_the_same_night_rule():
+    """D-133: the last estimated quote of a night is the price of today's valuation, so the curve ends where it does."""
+    quotes = {"VOO": {"2026-12-18 17:30": 600.0, "2026-12-18 22:00": 612.0, "2026-12-18 23:30": 610.0,
+                      "2026-12-19 01:30": 606.0},
+              "VUAA.L": {"2026-12-18 17:25": 101.0}}
+    last = {"VUAA.L": (pd.Timestamp("2026-12-18"), 101.0)}
+    for moment in ("2026-12-19 00:00", "2026-12-19 01:45", "2026-12-20 12:00"):
+        saved = frame_of(quotes)
+        curve = estimated_quotes(by_us_day(saved[saved.index <= at(moment)], at(moment)), [IN_DOLLARS])["VUAA.L"]
+        now = prices_now([IN_DOLLARS], at(moment), {}, last, lookup_of(quotes))
+        assert curve.dropna().iloc[-1] == pytest.approx(now["VUAA.L"]) == pytest.approx(101.0 * 1.02), moment
+
+
+# London closes at 13:30 in Warsaw on Christmas Eve, two hours before the US opens, and next trades on the 29th. The
+# twin does not trade in the pre-market: its last price before London's close is from the evening before.
+CHRISTMAS = {
+    "VOO": {"2026-12-23 22:00": 600.0, "2026-12-24 15:35": 606.0, "2026-12-24 19:00": 612.0, "2026-12-28 15:32": 615.0,
+            "2026-12-28 22:00": 624.0},
+    "VUAA.L": {"2026-12-23 17:30": 99.0, "2026-12-24 13:25": 100.0},
+}
+
+
+def test_after_an_early_close_the_twin_is_followed_from_the_us_open():
+    """D-132: what the US did before its first price is not known and left out; its session counts."""
+    lookup, close = lookup_of(CHRISTMAS), at("2026-12-24 13:25")
+    assert price_factor(IN_DOLLARS, close, at("2026-12-24 15:00"), lookup) == 1.0  # the US has not opened
+    assert price_factor(IN_DOLLARS, close, at("2026-12-24 15:33"), lookup) == 1.0  # nor has the twin traded
+    assert price_factor(IN_DOLLARS, close, at("2026-12-24 19:00"), lookup) == pytest.approx(612 / 606)
+    days = pd.date_range("2026-12-24", "2026-12-28")
+    factors = past_factors([IN_DOLLARS], days, {"VUAA.L": days[:1]}, WARSAW, lookup)["VUAA.L"]
+    assert factors.tolist() == pytest.approx([612 / 606] * 4 + [624 / 606])
+    # With a price near 13:30 nothing changes: the twin is followed from there.
+    early = {**CHRISTMAS, "VOO": {**CHRISTMAS["VOO"], "2026-12-24 13:20": 603.0}}
+    assert price_factor(IN_DOLLARS, close, at("2026-12-24 19:00"), lookup_of(early)) == pytest.approx(612 / 603)
+    # A first price hours after the open means that the quotes were not saved, not that nothing traded.
+    late = {"VOO": {"2026-12-23 22:00": 600.0, "2026-12-24 18:00": 609.0, "2026-12-24 19:00": 612.0}}
+    assert price_factor(IN_DOLLARS, close, at("2026-12-24 19:00"), lookup_of(late)) == 1.0
+
+
+def test_the_curve_after_an_early_close_follows_the_same_rule():
+    lookup, frame = lookup_of(CHRISTMAS), frame_of(CHRISTMAS)
+    curve = estimated_quotes(frame, [IN_DOLLARS])["VUAA.L"].dropna()
+    for moment, price in curve.items():
+        seen, own = lookup("VUAA.L", moment.to_pydatetime())
+        assert price == pytest.approx(own * price_factor(IN_DOLLARS, seen, moment.to_pydatetime(), lookup)), moment
+    assert curve.iloc[-1] == pytest.approx(100 * 624 / 606)

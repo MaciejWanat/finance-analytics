@@ -207,7 +207,7 @@ def costs(v, charges: pd.DataFrame, gains: pd.DataFrame, bond_lots: pd.DataFrame
     """
     rate = tax_rules.RatesD1(v.fx)
     rows: list[tuple[str, pd.Timestamp, float]] = []
-    accounts = set(v.daily["account_id"])
+    accounts = set(v.daily["account_id"].unique())
     inside = charges[(charges["date"] > start) & (charges["date"] <= end) & charges["account_id"].isin(accounts)]
     kinds = {"WHT": "wht", "INTEREST_TAX": "interest_tax", "FEE": "fee"}
     for row in inside.itertuples(index=False):

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from finance_analytics.portfolio import returns
 from finance_analytics.portfolio.returns import (
     annualize,
     daily_returns,
@@ -203,6 +205,83 @@ def test_xirr_curve_since_a_later_day_keeps_the_rate_from_the_start():
     recent = xirr_curve(values, flows, days[0], "D", since=D("2025-12-01"))
     assert recent.index[0] == D("2025-12-02") and recent.index[-1] == days[-1]
     pd.testing.assert_series_equal(recent, whole[whole.index > D("2025-12-01")])
+
+
+def one_by_one(values: pd.Series, flows: pd.Series, start, freq: str, since=None) -> pd.Series:
+    """`xirr_curve` the plain way: `period_xirr` for each day, without a rate where there is none."""
+    after = values[values.index > (max(start, since) if since is not None else start)]
+    ends = after.groupby(pd.Grouper(freq=freq)).tail(1).index
+    rates = {end: period_xirr(values, flows.groupby(level=0).sum(), start, end) for end in ends}
+    return pd.Series({day: rate for day, rate in rates.items() if rate is not None}, dtype=float)
+
+
+def assert_same_curve(values: pd.Series, flows: pd.Series, start, freq: str = "D", since=None) -> pd.Series:
+    curve, expected = xirr_curve(values, flows, start, freq, since), one_by_one(values, flows, start, freq, since)
+    assert curve.index.tolist() == expected.index.tolist()  # the same days have no rate
+    assert curve.tolist() == pytest.approx(expected.tolist(), rel=1e-9, abs=1e-9)
+    return curve
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_xirr_curve_is_the_plain_solver_for_every_day(seed):
+    """All days are solved together; on random values and flows the rates and the days without one are the same."""
+    rnd = np.random.default_rng(seed)
+    days = pd.date_range("2022-03-01", periods=int(rnd.integers(30, 700)))
+    paid = np.zeros(len(days))
+    when = np.sort(rnd.integers(0, len(days), int(rnd.integers(1, 40))))
+    when[0] = 0 if seed % 2 else when[0]  # on the first day, or the history starts empty
+    amounts = np.round(rnd.normal(800, 1500, len(when)), 2) * rnd.choice([0, 1, 1, 1], len(when))  # withdrawals, zeros
+    np.add.at(paid, when, amounts)
+    moves = np.exp(rnd.choice([-0.002, 0, 0.0005]) + rnd.choice([0.001, 0.01, 0.05]) * rnd.standard_normal(len(days)))
+    values, held = np.zeros(len(days)), 0.0
+    for i, move in enumerate(moves):
+        held = max((held + paid[i]) * move, 0.0)
+        values[i] = held
+    series_of_values, flows = pd.Series(values, index=days), pd.Series(amounts, index=days[when])
+    start = days[0] if seed % 3 else days[int(rnd.integers(0, len(days) - 5))]
+    since = days[len(days) // 2] if seed % 4 == 0 else None
+    for freq in ("W-FRI", "D"):
+        assert_same_curve(series_of_values, flows, start, freq, since)
+
+
+def test_xirr_curve_on_awkward_flows():
+    days = pd.date_range("2024-01-01", periods=800)
+    grown = pd.Series(1000 * 1.0003 ** np.arange(800), index=days)
+    first_day = pd.Series([1000.0], index=[days[0]])
+    none = first_day.iloc[:0]
+    # One deposit, on the first day or before anything is worth something; two flows on the same day that cancel.
+    assert len(assert_same_curve(grown, first_day, days[0])) == 799
+    late = grown.where(grown.index >= days[100], 0.0)
+    assert assert_same_curve(late, pd.Series([1000.0], index=[days[100]]), days[0]).index[0] > days[100]
+    assert_same_curve(grown, pd.Series([1000.0, 500.0, -500.0], index=[days[0], days[50], days[50]]), days[0])
+    # All flows on one day, later than the start.
+    assert_same_curve(grown, pd.Series([700.0, 300.0], index=[days[0], days[0]]), days[0])
+    assert_same_curve(grown, pd.Series([700.0, 300.0], index=[days[9], days[9]]), days[3])
+    # A total loss, at once or withdrawn first: no rate after it, or the bisection's.
+    lost = grown.where(grown.index < days[400], 0.0)
+    assert assert_same_curve(lost, first_day, days[0]).index[-1] == days[399]
+    assert len(assert_same_curve(lost, pd.Series([1000.0, -400.0], index=[days[0], days[300]]), days[0])) == 799
+    # Nothing but money in, nothing but money out, nothing at all.
+    assert assert_same_curve(grown * 0, first_day, days[0]).empty
+    assert assert_same_curve(grown * 0, none, days[0]).empty
+    assert_same_curve(grown, pd.Series([-50.0], index=[days[20]]), days[0])
+    # A first day worth something else than was paid (D-126), a start before the history, a missing value.
+    assert_same_curve(grown * 0.98, first_day, days[0])
+    assert_same_curve(grown, first_day, days[0] - pd.Timedelta(days=5))
+    assert_same_curve(grown.where(grown.index != days[5]), first_day, days[0])
+    # Thousands of percent a year in the first days: beyond the common Newton steps, so solved one by one.
+    jump = assert_same_curve(grown * np.where(np.arange(800) > 0, 1.05, 1.0), first_day, days[0])
+    assert jump.iloc[0] > returns.XIRR_TOGETHER > jump.iloc[60] > 0
+
+
+def test_xirr_curve_solves_ordinary_days_together(monkeypatch):
+    """The point of `_period_xirrs`: the plain solver, slow for a long history, only where it is needed."""
+    days = pd.date_range("2024-01-01", periods=600)
+    values = pd.Series(1000 * 1.0002 ** np.arange(600), index=days)
+    one_by_one_calls = []
+    monkeypatch.setattr(returns, "period_xirr", lambda *args: one_by_one_calls.append(args))
+    curve = xirr_curve(values, pd.Series([1000.0, 5.0], index=[days[0], days[90]]), days[0], "D")
+    assert len(curve) == 599 and not one_by_one_calls
 
 
 def test_xirr_of_a_short_period_is_put_on_a_yearly_basis():
