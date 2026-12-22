@@ -39,7 +39,7 @@ def index_in_own_currency(close: pd.Series, calendar: pd.DatetimeIndex) -> pd.Se
 
 @dataclass(frozen=True)
 class Comparison:
-    gap: pd.Series  # portfolio value − shadow value, by day from `start` (0 on the first day)
+    gap: pd.Series  # portfolio value − shadow value, by day from `start` (0 there without `opening`)
     shadow: pd.Series  # the shadow portfolio's value, by day
     growth: pd.Series  # what one złoty put into the shadow on the first day is worth, by day: its TWR is growth − 1
     own_return: float  # the portfolio's chained return over the period, without currency moves when they are taken out
@@ -51,7 +51,7 @@ class Comparison:
 
 
 def compare(total: pd.Series, flows: pd.Series, index_level: pd.Series, start: pd.Timestamp,
-            fx_daily: pd.Series | None = None) -> Comparison | None:
+            fx_daily: pd.Series | None = None, opening: float | None = None) -> Comparison | None:
     """The portfolio against a shadow portfolio in the index, from `start` to the last day of `total` that the index
     has a close for.
 
@@ -64,6 +64,9 @@ def compare(total: pd.Series, flows: pd.Series, index_level: pd.Series, start: p
     day it grows by the index's own return and by the portfolio's currency return, `fx / value the day before`. The
     same currency moves then hit both sides, so the gap shows the choice of investments alone, not the luck of the
     exchange rates. Without it, `index_level` is the index in PLN and the shadow carries the dollar (D-080).
+
+    `opening`: the money both start with, when it is not the value on `start`: on the first day of the history the
+    first deposit, so that day's result is in the gap like any later deposit's (`returns.opening_capital`, D-126).
     """
     level = index_level.reindex(total.index)
     last = level.last_valid_index()
@@ -89,9 +92,12 @@ def compare(total: pd.Series, flows: pd.Series, index_level: pd.Series, start: p
     # Growth of one złoty in the shadow, from the first day: the index's own move times the currency move. A
     # deposit on day d buys at that day's close, so the shadow is growth × (start value + Σ flow_k / growth_k).
     growth = (level / level.iloc[0]) * (1 + fx_return).cumprod()
-    shadow = growth * (float(total.iloc[0]) + (flow / growth).cumsum())
+    first = float(total.iloc[0]) if opening is None else opening
+    shadow = growth * (first + (flow / growth).cumsum())
     # The portfolio's own return on the same terms: each day's change without the flow, less the currency move.
     daily = ((total - flow) / before).where(before > 0, 1.0).fillna(1.0)
+    if first > 0:
+        daily.iloc[0] = float(total.iloc[0]) / first  # 1 unless `opening` is given
     own = float((daily / (1 + fx_return)).prod() - 1)
     return Comparison(gap=total - shadow, shadow=shadow, growth=growth, own_return=own,
                       index_return=float(level.iloc[-1] / level.iloc[0] - 1))

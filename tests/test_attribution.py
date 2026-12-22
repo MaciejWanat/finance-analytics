@@ -94,3 +94,46 @@ def test_daily_sources_split_the_day_into_market_and_currency_and_leave_the_divi
     assert (parts["market"], parts["fx"], parts["other"]) == pytest.approx((0.0, 440.0, 22.0))
     assert parts.sum() == pytest.approx(amount)
     assert day_breakdown(sources, Today(day, None, pd.Series(dtype=float))) is None
+
+
+# ------------------------------------------------------------------------- positions without market quotes (D-128)
+
+
+def _unquoted(symbol: str, currencies=None, prices=()):
+    """10 shares bought at 100 on an account in dollars, never (or only later) quoted; the dollar rises 10 % on the
+    7th. The symbol decides how it is valued: at the user's own trades, or at cost for an unknown market."""
+    held = ("usd", 1, symbol, symbol, "stock", "XYZ", 10.0, D("2026-01-05"), None, 100.0, 1000.0)
+    return make_inputs(lots=[held], ledger=LEDGER[:2], prices=prices, fx=FX, currencies=currencies or {"NVDA": "USD"})
+
+
+@pytest.mark.parametrize("symbol", ["XYZ.US", "XYZ.UNKNOWN"])
+def test_a_position_without_quotes_keeps_its_currency_effect(symbol):
+    v = value_portfolio(_unquoted(symbol), date(2026, 1, 7))
+    assert not v.daily.loc[v.daily["kind"] == "position", "priced"].any()
+    assert fx_pnl(v)["USD"].tolist() == pytest.approx([0.0, 0.0, 400.0])
+    a = attribute(v, START, END)
+    final = a.cumulative.iloc[-1]
+    assert (final["fx"], final["price"], final["other"]) == pytest.approx((0.10, 0.0, 0.0), abs=1e-12)
+    row = a.by_instrument.set_index("symbol").loc[symbol]
+    assert (row["pnl_price"], row["pnl_fx"], row["price_change"]) == pytest.approx((0.0, 400.0, 0.0))
+
+
+def test_the_first_quote_is_measured_from_the_price_used_before_it():
+    # Valued at the purchase price until the first quote on the 7th: 110, with the dollar up 10 % the same day.
+    v = value_portfolio(_unquoted("XYZ.US", {"XYZ": "USD"}, [("XYZ", D("2026-01-07"), 110.0)]), date(2026, 1, 7))
+    row = attribute(v, START, END).by_instrument.set_index("symbol").loc["XYZ.US"]
+    assert (row["pnl_price"], row["pnl_fx"]) == pytest.approx((400.0, 440.0))  # 10 x 10 x 4.0 and 10 x 110 x 0.4
+
+
+@pytest.mark.parametrize("prices", [(), [("XYZ", D("2026-01-07"), 110.0)]], ids=["never quoted", "first quote today"])
+def test_a_live_rate_finishes_the_gains_of_a_position_without_quotes(prices):
+    """`Gains.with_last_day` (D-111) gives what computing everything again gives here too."""
+    from finance_analytics.portfolio.attribution import gains
+    from finance_analytics.portfolio.valuation import apply_live
+
+    v = value_portfolio(_unquoted("XYZ.US", {"XYZ": "USD"} if prices else None, prices), date(2026, 1, 7))
+    live = apply_live(v, {}, {"USD": 4.6})
+    quick, full = gains(v).with_last_day(live), gains(live)
+    pd.testing.assert_frame_equal(quick.fx, full.fx)
+    pd.testing.assert_frame_equal(quick.sources, full.sources)
+    assert quick.fx["USD"].iloc[-1] == pytest.approx(10 * (110 if prices else 100) * 0.6)

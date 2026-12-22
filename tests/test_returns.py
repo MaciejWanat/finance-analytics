@@ -12,7 +12,9 @@ from finance_analytics.portfolio.returns import (
     daily_returns,
     drawdown,
     monthly_returns,
+    opening_capital,
     period_return,
+    period_xirr,
     returns_for,
     twr_index,
     xirr,
@@ -242,3 +244,18 @@ def test_twr_zero_base_and_object_flows_do_not_raise():
     daily = daily_returns(values, flows)
     assert daily.notna().all() and (daily.abs() != float("inf")).all()
     assert twr_index(pd.Series(0.0, index=idx), flows).eq(1.0).all()
+
+
+def test_a_period_from_the_first_day_starts_with_the_money_put_in():
+    """D-126: 10 000 zł paid in, worth 9 950 zł at that day's close and 12 000 zł a year later: the profit is 2 000 zł
+    and the annual rate is the one on 10 000 zł. A later start is measured from its close."""
+    days = pd.date_range("2025-01-01", "2026-01-01", freq="D")
+    values = pd.Series(9950.0, index=days)
+    values.iloc[-1] = 12_000.0
+    flows = pd.Series([10_000.0], index=[days[0]])
+    assert opening_capital(values, flows, days[0]) == 10_000
+    assert opening_capital(values, flows, days[1]) == 9950
+    assert opening_capital(values, flows.iloc[:0], days[0]) == 9950  # no deposit: the close
+    assert period_xirr(values, flows, days[0], days[-1]) == pytest.approx(1.2 ** (365.25 / 365) - 1, abs=1e-6)
+    assert period_xirr(values, flows, days[1], days[-1]) == pytest.approx(
+        (12_000 / 9950) ** (365.25 / 364) - 1, abs=1e-6)

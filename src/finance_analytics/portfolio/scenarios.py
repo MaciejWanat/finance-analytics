@@ -30,6 +30,7 @@ import pandas as pd
 from finance_analytics.portfolio import bonds as bond_math
 from finance_analytics.portfolio import tax as tax_rules
 from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER
+from finance_analytics.portfolio.returns import MIN_CAPITAL
 
 MSCI_WORLD_TICKER = "IWDA.L"  # iShares Core MSCI World, accumulating, USD (D-104)
 WIG20TR_TICKER = "ETFBW20TR.WA"  # Beta ETF WIG20TR, PLN (D-104)
@@ -94,8 +95,14 @@ def _events(flows: pd.DataFrame, calendar: pd.DatetimeIndex, start: pd.Timestamp
     return out
 
 
-def _start_values(values: pd.DataFrame, start: pd.Timestamp) -> dict[str, float]:
+def _start_values(values: pd.DataFrame, flows: pd.DataFrame, start: pd.Timestamp) -> dict[str, float]:
+    """The money each account starts with: its value on `start`; on the first day of the history the money put in that
+    day, as in the portfolio's own result (`returns.opening_capital`, D-126)."""
     row = values.loc[start]
+    if start == values.index[0]:
+        paid = flows[flows["date"] <= start].groupby("account_id")["amount_pln"].sum()
+        if paid.sum() > MIN_CAPITAL:
+            row = paid
     return {account: float(v) for account, v in row.items() if abs(v) > EPS}
 
 
@@ -179,7 +186,7 @@ def priced_shadow(price: pd.Series, values: pd.DataFrame, flows: pd.DataFrame, w
                                             else f"od {first_day:%d.%m.%Y}, czyli od pierwszego notowania")
     window = calendar[calendar >= first_day]
     p = price.reindex(window).to_numpy()
-    starts = _start_values(values, first_day)
+    starts = _start_values(values, flows, first_day)
     events = {a: [(i - calendar.get_loc(first_day), x) for i, x in ev]
               for a, ev in _events(flows, calendar, first_day).items()}
     total_units, total_value = np.zeros(len(window)), np.zeros(len(window))
@@ -221,7 +228,7 @@ def sock(values: pd.DataFrame, flows: pd.DataFrame, start: pd.Timestamp) -> Shad
     window = calendar[calendar >= start]
     inside = flows[(flows["date"] > start) & (flows["date"] <= calendar[-1])]
     added = inside.groupby("date")["amount_pln"].sum().reindex(window).fillna(0.0).cumsum()
-    value = float(values.loc[start].sum()) + added
+    value = sum(_start_values(values, flows, start).values()) + added
     return Shadow(value.rename(None), max_debt=max(0.0, -float(value.min())))
 
 
@@ -429,7 +436,7 @@ def bond_shadow(kind: str, params: dict[str, bond_math.SeriesParams], data: bond
         return None
     note = None if first_day <= start else f"od {first_day:%d.%m.%Y}, pierwszej serii {kind} w danych"
     window = calendar[calendar >= first_day]
-    starts = _start_values(values, first_day)
+    starts = _start_values(values, flows, first_day)
     events = {a: [(i - calendar.get_loc(first_day), x) for i, x in ev]
               for a, ev in _events(flows, calendar, first_day).items()}
     total, worst, tax = np.zeros(len(window)), 0.0, 0.0

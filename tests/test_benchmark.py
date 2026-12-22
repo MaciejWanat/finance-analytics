@@ -149,3 +149,14 @@ def test_shadow_growth_is_its_return_without_deposits():
     total = pd.Series([1000.0, 2000.0, 2200.0, 2200.0, 2420.0], index=DAYS)
     vs = compare(total, pd.Series([1000.0], index=[DAYS[1]]), index, DAYS[0])
     assert (vs.growth - 1).tolist() == pytest.approx([0.0, 0.0, 0.10, 0.10, 0.21])
+
+
+def test_the_first_deposit_starts_both_when_given():
+    """D-126: 1000 zł paid in, worth 990 zł at the first close, then both rise 10 %: the 10 zł lost on the first day
+    is part of the gap, as with any later deposit."""
+    index = pd.Series([100.0, 110.0, 110.0, 110.0, 110.0], index=DAYS)
+    total = pd.Series([990.0, 1089.0, 1089.0, 1089.0, 1089.0], index=DAYS)
+    vs = compare(total, NO_FLOWS, index, DAYS[0], opening=1000.0)
+    assert vs.shadow.tolist() == pytest.approx([1000, 1100, 1100, 1100, 1100])
+    assert vs.gap.iloc[0] == pytest.approx(-10) and vs.gap.iloc[-1] == pytest.approx(-11)
+    assert vs.own_return == pytest.approx(0.089) and vs.index_return == pytest.approx(0.10)

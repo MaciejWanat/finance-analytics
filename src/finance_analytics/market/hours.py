@@ -116,6 +116,12 @@ def last_opened_session(now: datetime) -> date:
     return previous_trading_day(day)
 
 
+def us_day(moment: datetime) -> date:
+    """The day a US quote belongs to: the one in New York. The post-market lasts until 2:00 in Warsaw, so a price from
+    just after midnight there is still the day before's (D-125)."""
+    return moment.astimezone(NEW_YORK).date()
+
+
 def last_close(now: datetime) -> datetime:
     """The most recent close of a US session at or before `now` (timezone-aware)."""
     local = now.astimezone(NEW_YORK)

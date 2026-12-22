@@ -135,6 +135,12 @@ def composition(daily: pd.DataFrame, column: str, mode: Mode, *, only_today: boo
     return Composition(wide=wide, parts=parts, colors=colors, column=column)
 
 
+def period_end(end: pd.Timestamp, day: DayWindow | None) -> pd.Timestamp:
+    """The last day of a period: `end`, the last day of the data, or in 1D (`day`, from `one_day`) the last one that
+    counts towards the "Dzisiaj" tile. Between two US sessions that is the last session, not this morning (D-124)."""
+    return end if day is None or day.last is None else min(day.last, end)
+
+
 def period_start(
     period: str, first: pd.Timestamp, end: pd.Timestamp, *, day_base: pd.Timestamp | None = None
 ) -> pd.Timestamp:

@@ -16,6 +16,8 @@ from finance_analytics.portfolio import bonds as bond_math
 from finance_analytics.portfolio import tax as tax_rules
 from finance_analytics.portfolio.returns import twr_index
 
+DAYS_PER_MONTH = 365.25 / 12
+
 
 def _technical(lots: pd.DataFrame) -> pd.Series:
     """A close made only for a stock split: at its own open price, for its own purchase value (D-051)."""
@@ -247,11 +249,13 @@ def wrapper_savings(gains: pd.DataFrame, paid: pd.DataFrame, start: pd.Timestamp
     """"Ile zaoszczędziłem dzięki IKE/IKZE?" (D-101): the tax not paid because the money was on IKE/IKZE.
 
     `gains`: `tax.lot_gains`; `paid`: `dividends.payments` (gross_pln, wht_pln, tax_wrapper). Without the PIT
-    relief for IKZE deposits (outside the portfolio).
+    relief for IKZE deposits (outside the portfolio). Sales are netted by the year they settle in, as in the PIT-38
+    estimate (`tax.realised_by_year`, D-110).
     """
     wrapped = gains[gains["wrapper"].map(tax_rules.wrapped)].dropna(subset=["gain_pln"])
     sold = wrapped[wrapped["realised"] & (wrapped["close_date"] > start) & (wrapped["close_date"] <= end)]
-    realised = sum(tax_rules.pit38(g) for g in sold.groupby(sold["close_date"].dt.year)["gain_pln"].sum())
+    year = sold["tax_year"] if "tax_year" in sold else sold["close_date"].dt.year
+    realised = sum(tax_rules.pit38(g) for g in sold.groupby(year)["gain_pln"].sum())
     on_wrapped = paid[paid["tax_wrapper"].map(tax_rules.wrapped) & (paid["date"] > start) & (paid["date"] <= end)]
     top_up = float((tax_rules.BELKA * on_wrapped["gross_pln"] - on_wrapped["wht_pln"]).clip(lower=0).sum())
     if not after_tax:
@@ -291,9 +295,13 @@ def next_round_target(value: float, step: float = 100_000.0) -> float:
 
 
 def average_monthly_deposit(flows: pd.Series, end: pd.Timestamp, months: int = 12) -> float:
-    """The average net deposit per month over the last `months` months."""
+    """The average net deposit per month over the last `months` months, or since the first one when that is later: a
+    portfolio of three months is not averaged over a year (D-129)."""
     inside = flows[(flows.index > end - pd.DateOffset(months=months)) & (flows.index <= end)]
-    return float(inside.sum()) / months
+    if inside.empty:
+        return 0.0
+    history = (end - flows.index.min()).days / DAYS_PER_MONTH
+    return float(inside.sum()) / min(months, max(1.0, history))
 
 
 @dataclass(frozen=True)

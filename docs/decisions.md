@@ -37,6 +37,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | R-018 | Answer interesting questions about the portfolio on one page: what the same money would have made elsewhere (S&P 500, MSCI World, WIG, gold, treasury bonds, bank deposits, cash under the mattress); the user's own decisions (sales, best and worst purchases, timing of deposits); costs and taxes (what was paid, what IKE/IKZE saved); curiosities (average earnings, the first 1 000 zł, best and worst days and months, inflation, when a target is reached). Details in D-098 to D-101. | 2026-12-14 |
 | R-019 | Near the end of the year, show what is worth selling to pay less capital-gains tax under Polish rules (PIT-38), and until when. | 2026-12-16 |
 | R-020 | The app runs well on a small computer (Raspberry Pi 3 Model B, 1 GB of memory): short loads and little CPU while a page stays open, with the same numbers, at the redraw pace the user sets and with every setting, the price stream every second included. | 2026-12-16 |
+| R-021 | Turn the gap to a model portfolio (D-116) into a plan the user can carry out: which instrument to buy or sell, on which account, for how much and about how many shares, for a transfer, buying only, or a deposit. Offline, from the data the app already has (R-015). | 2026-12-22 |
 
 ---
 
@@ -219,7 +220,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - Live values are labelled with the time of the quote.
 
 ### D-022 Return metrics: TWR, XIRR, drawdown
-- **Date:** 2026-11-16 · **Status:** Accepted (R-005); the timing of withdrawals in TWR superseded by D-122
+- **Date:** 2026-11-16 · **Status:** Accepted (R-005); the timing of withdrawals in TWR superseded by D-122; the start of a period from the first day refined by D-126
 - **Decision:** `portfolio/returns.py`, all in PLN.
   - **External flows** are deposits (+) and withdrawals (−) only; buys, sells, dividends and taxes are internal. Each account uses its own deposits and withdrawals.
   - **TWR:**
@@ -239,7 +240,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - In the demo, buys at mock prices are valued at real Yahoo prices the same day. That creates artificial jumps, so demo returns are illustrative only.
 
 ### D-023 Splitting the PLN return into prices, currencies and the rest
-- **Date:** 2026-11-16 · **Status:** Accepted (R-002)
+- **Date:** 2026-11-16 · **Status:** Accepted (R-002); positions without a market price added by D-128
 - **Decision:** `portfolio/attribution.py`.
   - **Daily gains per instrument**, with the quantity held overnight q, price P in the instrument's currency and NBP rate X:
     - price effect `q·(P_t − P_{t−1})·X_{t−1}`;
@@ -696,7 +697,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** real and nominal TWR agree in shape; amounts that small never come from real money.
 
 ### D-063 "Dzisiaj" tile: the result since the previous session's close
-- **Date:** 2026-11-17 · **Status:** Accepted; the grey date badge removed by D-067, which also adds counting by US sessions as an option (midnight stays the default); the sparkline is the day every 5 minutes since D-117
+- **Date:** 2026-11-17 · **Status:** Accepted; the grey date badge removed by D-067, which also adds counting by US sessions as an option (midnight stays the default); the sparkline is the day every 5 minutes since D-117; which moves make a market day refined by D-129
 - **Context:** the user wants today's gain or loss on Portfel, both as a percentage and as an amount: the percentage as the tile's number, the amount on a badge.
 - **Decision:**
   - The day is the last market day: `valuation.market_days(v)` lists the days on which some price or exchange rate moved (sessions, and today with live quotes). Weekends, holidays and days whose quotes are not fetched yet carry the previous values and are skipped, so the tile shows the last session instead of a false +0,00 %; a grey badge "sesja dd.mm" names it when it is not today. A portfolio without prices or foreign currencies uses the last day.
@@ -794,7 +795,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
   - Offline nothing changes: the feed never starts and no socket opens (tested).
 
 ### D-070 "1D" range: the day of the "Dzisiaj" tile, every 5 minutes
-- **Date:** 2026-11-18 · **Status:** Accepted; the retention of `intraday_quotes` and the hourly 1T and 1M amended by D-097
+- **Date:** 2026-11-18 · **Status:** Accepted; the retention of `intraday_quotes` and the hourly 1T and 1M amended by D-097; the last day of 1D by US sessions settled by D-124
 - **Context:** the user wants a one-day period on every chart, like the "1D" of a stock app: today's movement within the day, live. Until now every chart had daily data only (session closes); composition and sparklines were weekly or monthly.
 - **Decision:**
   - **Data:** migration 0010, table `intraday_quotes (ticker, ts, price)`, part of the market cache (cleared by `fa reset --market`, kept 10 days). Two sources: 5-minute bars from Yahoo for the held tickers and FX pairs over the last 5 days, pre-market and post-market included (`market/intraday.py`; the last bar of the previous session gives the price before an open), and every live quote (`live.store_quotes`), at most one per ticker and minute, so the line reaches "now". Online, the live feed (D-069) fetches the bars when it starts and every 15 minutes while some market or currencies trade. Offline, nothing is fetched on its own: the 1D view on Portfel offers "Pobierz notowania z dziś", an explicit request (D-031).
@@ -903,7 +904,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** the quantity history before a partial sale is complete again, so earlier charts and TWR can change slightly for such positions.
 
 ### D-080 "Czy pobiłeś giełdę?" tile: the portfolio against the S&P 500 (resolves Q-004)
-- **Date:** 2026-11-19 · **Status:** Accepted
+- **Date:** 2026-11-19 · **Status:** Accepted; the start on the first day of the history refined by D-126, the hourly comparison after inflation by D-127
 - **Context:** the user wanted a tile on Portfel answering yes or no whether the portfolio returned more than the S&P 500 in the selected period, with the amount it is ahead or behind and a chart of how that gap moved.
 - **Decision:**
   - Benchmark: the S&P 500 Total Return index (`^SP500TR` on Yahoo, dividends reinvested), in PLN at NBP USD mid rates, so it is measured like the portfolio: with dividends and with the currency. `market.update` adds it to the Yahoo tickers from the portfolio's first day (first operation, bank balance or bond purchase); USD rates follow from its price currency. It is fetched like any price: automatically only online, on request offline (D-031).
@@ -1101,7 +1102,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a large step: a new page, a tax module (D-100), new market data (D-099) and the commission columns of the XTB export (D-101).
 
 ### D-099 Section A: the same money in other investments
-- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009); the series of MSCI World, the Polish market and gold, and the deposits line, amended by D-104
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009); the series of MSCI World, the Polish market and gold, and the deposits line, amended by D-104; the start on the first day of the history refined by D-126
 - **Context:** the questions "how much would I have if I had invested only in X". The model of "Czy pobiłeś giełdę?" (D-080) already answers this for the S&P 500.
 - **Decision:**
   - **Model:** one shadow portfolio per alternative, as in D-080. On the period's first day it holds the alternative worth the portfolio's value; every later deposit buys it on its day, every withdrawal sells it. The answer is its value today and the difference to the portfolio.
@@ -1154,7 +1155,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** the commissions are read from the export (D-101).
 
 ### D-101 Sections B, C and D: decisions, costs and curiosities
-- **Date:** 2026-12-14 · **Status:** Accepted (R-018)
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the average deposit of a history shorter than a year refined by D-129
 - **Decision:**
   - **B "Moje decyzje":**
     - **"Gdybym niczego nie sprzedawał"**: every sale in the period, full or partial (D-079); a technical close for a split is not a sale (D-051). The quantity sold is valued today at price and NBP rate, plus the dividends it would have received: Yahoo dividends from the market cache × quantity, at the withholding rate seen on that instrument's own dividends (gross when there are none). That is set against the sale proceeds in PLN grown by the portfolio's TWR from the sale day, so a sale is not blamed for a rising market. The card gives the sum; a table of sales opens under it.
@@ -1340,7 +1341,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Testing:** hand-computed cases in `tests/test_tax_plan.py` and random portfolios that check every proposal against the rules above; a page test in `tests/test_analysis_pages.py`.
 
 ### D-113 "Estymacja z USA": a switch that moves European ETFs by their US twins after Europe closes
-- **Date:** 2026-12-16 · **Status:** Accepted (supersedes D-094, which was never built); the switch is remembered across sessions since D-115
+- **Date:** 2026-12-16 · **Status:** Accepted (supersedes D-094, which was never built); the switch is remembered across sessions since D-115; which US prices belong to today refined by D-125
 - **Context:** on a day when the S&P 500 rose strongly, "Dzisiaj" barely moved: ETFs on US indices bought in London or on Xetra stop trading at 17:30, and the rest of the US session reaches them at the next morning's open. D-094 planned a ninth tile for it. The user wants no more tiles, but a switch like "Po inflacji": either the US twins are taken into account, or the page shows reality.
 - **Decision:**
   - **Switch** "Estymacja z USA" on Portfel, next to "Po inflacji", off by default and kept for the session like it. It changes the whole page: tiles, main chart, "Alokacja dziś" and "Bieżące pozycje". Other pages always show reality. Its tooltip names each held ETF's twin and the ETFs without one. Disabled, with the reason, when no held ETF has a twin or the twins have no quotes yet.
@@ -1369,7 +1370,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Testing:** `test_the_switch_is_remembered`; `test_without_twins_or_their_quotes_the_switch_says_why` with the choice saved on.
 
 ### D-116 "Portfele modelowe": today's allocation against published model portfolios (R-017)
-- **Date:** 2026-12-17 · **Status:** Accepted (resolves Q-008)
+- **Date:** 2026-12-17 · **Status:** Accepted (resolves Q-008); the split of a deposit superseded by D-123
 - **Context:** R-017. The research (*Integrations research*, "Model portfolios") found the source: Marcin Iwuć's portfolio calculator publishes nine ready-made portfolios in three risk profiles, built from 15 asset classes. His blog publishes only his own portfolio, the same as the calculator's "Emerytura Marcina". The user accepted the recommended answers to Q-008.
 - **Decision:**
   - **Model classes:** every holding gets one of the calculator's 15 classes, `model_class`, in four groups:
@@ -1490,6 +1491,8 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-009 | Data sources for "Co by było, gdyby…" (D-099, D-101), to check before building: (a) NBP MIR statistics: which series of new household deposits (term, PLN), file format, history from when; (b) a total-return MSCI World series on Yahoo (accumulating ETF or index, currency, history); (c) WIG with dividends on Yahoo, otherwise the line is dropped; (d) the NBP gold price API: still published, from 2013; (e) commissions: the columns are in the schema, but the sample shows only zeros; confirm on a masked inspector report with a non-zero commission. | Partly resolved 2026-12-14 by D-104: (b) `IWDA.L`, (c) WIG20TR from `ETFBW20TR.WA` instead of WIG, (d) yes. Open: (a) nbp.pl refuses automated access, so the deposits line waits for a file downloaded by hand; (e) the user checks a masked inspector report. |
 | Q-010 | Closing a chosen XTB position instead of the oldest (D-109): XTB says its PIT-8C will follow the choice and relies on outside tax advice; no ruling of the tax authority (KIS) was found. Does the PIT-8C for 2026 show it? | Open: check the PIT-8C for 2026 (February 2027) |
 | Q-011 | Can a position pointed at in XTB's mobile app be closed in part (D-112)? SII says only whole (2026); XTB's pages do not say. | Open: the user looks at the closing screen of a newer position in the app. If it can, every position becomes divisible in `tax_plan.units`. |
+| Q-012 | "The account holding most of an instrument" (D-123): by value or by number of shares, when it lies on several accounts with different currencies? | Open: decided on the first run on the demo data. |
+| Q-013 | Can XTB place an order on an instrument in a currency other than the account's from a PLN account without an extra step (D-123 notes the conversion cost)? | Open: the user looks at the order screen in xStation. |
 
 ---
 
@@ -1628,3 +1631,62 @@ Public data sources:
 - **Consequences:** the whole portfolio's TWR changes only on withdrawal days, by the day's move on the amount taken
   out over the capital (tiny for a partial withdrawal). Nets per day, so a filter keeping everything still equals the
   whole portfolio. The S&P 500 comparison (D-080, D-090) keeps its own rule.
+
+### D-123 "Plan transakcji": the gap to a model as orders on instruments (R-021)
+- **Date:** 2026-12-22 · **Status:** Accepted (extends D-116; supersedes its `wpłata X zł` split; settles the "bands and alerts on drift" part of D-116's *Not in scope* as a status only)
+- **Context:** D-116 ends at the class: "+20 000 zł rynki rozwinięte" does not say what to click in xStation. An open-source tracker of the same kind (checked 2026-12-21) turns the gap into purchases, with a minimum trade size and a 5/25 band. A hand-computed case also showed that the proportional split of a deposit in D-116 is not the closest to the model when a class is already over its share (classes A 20 % held 10, B 50 % held 5, C 30 % held 0, deposit 5: D-116 gives B 2,27 and C 2,73; levelling gives B 1,25 and C 3,75, both at 12,5 times their share). Settled in an interview on 2026-12-22.
+- **Decision:**
+  - **Level:** a section "Plan transakcji" under the class table of "Portfele modelowe", with the same controls (model, "Z gotówką w banku", deposit) plus the mode (przesunięcie, tylko dokupienie, wpłata) and the minimum trade. No new page. Columns: instrument, account, amount in zł, approximate shares, notes. Under it "zostaje X zł".
+  - **Which instrument:** the largest holding of the class (a sold-out one too); one line in `config/instruments.yaml` (`rebalance_buy: true`) picks another. A class the user has never held shows its amount and "wybierz instrument". The app suggests no products: no shipped list, no advice, nothing to go stale.
+  - **Which account:** the one holding most of the instrument (Q-012). The maths stays on the whole portfolio, as in D-116. When the account's cash is below the purchase the row says "brakuje X zł na koncie"; nothing moves between accounts.
+  - **Selling inside a class over its share:** in proportion to value over the class's instruments, those on IKE and IKZE first (no tax). A sale outside them keeps D-116's note on PIT-38 and the link to "Optymalizacja podatkowa"; choosing lots, FIFO and netting stay with D-109 and D-112.
+  - **Shares:** the latest valuation price and the NBP rate, as on Portfel, labelled "orientacyjnie, cena z <data>"; no XTB commission or currency spread (the note says a currency other than the account's is converted at a cost). Whole shares, or steps of 0,0001 when the instrument was ever bought in parts (the rule of D-112). Always rounded down, so more than the money is never spent; the remainders are shown as "zostaje X zł" and not moved to other classes, so the result does not depend on an order.
+  - **Minimum trade:** a field next to the deposit, 100 zł by default, kept in `config/settings.yaml` like `period`; 0 switches it off. A trade below it is dropped and its money goes to the other classes: the smallest is dropped first and the rest recomputed until every trade passes. It applies to all three modes.
+  - **Bands (5/25):** a class is "poza pasmem" when its share differs from the model's by 5 pp or by 25 % of the model's share, whichever is smaller. Only a status column and a tile ("2 z 6 klas poza pasmem") that answers whether to act; amounts are still computed to the full model. The difference carries no gain or loss colour (D-116). "Poza modelem" and "Bez klasy" have no status.
+  - **Deposit:** levelling replaces the proportional split of D-116. For an amount X find the level L with the sum over the classes of max(0, model share × L − held) = X (bisection) and buy those differences; every class bought ends at the same share-to-model ratio and a class over its share gets nothing. "Tylko dokupienie" (T = the largest value over model share) is the limit of the same rule. Without an over-share class both give the same split.
+  - **Bonds and bank cash:** bonds are bought in whole 100 zł (rounded down), on the series bought last, at "obligacjeskarbowe.pl"; a sale or early redemption is never proposed (it costs interest, D-026). A bond class over its share shows "za dużo o X zł, nie sprzedawaj przed wykupem" and the interest an early redemption would lose. Bank cash gets no trades; it only pays for purchases first, as the idle cash in D-116.
+  - **Przesunięcie with unsold bonds:** bonds and the bank cash stay as they are, and the model is scaled to the rest of the portfolio, the way D-116 treats "Poza modelem" in "tylko dokupienie". The sales and purchases then sum to zero over what can be sold. Example: 100 000 zł, model 40 % akcje, 30 % EDO, 30 % złoto; held 20 000 akcje, 50 000 EDO, 30 000 złoto: the 50 000 outside the bonds are split 40:30, the EDO is shown as 20 000 over and not sold.
+  - **Privacy:** nothing new is fetched or sent (R-015); prices and rates come from the cache.
+- **Not in scope:** XTB commission and currency spread; a list of suggested instruments; lots and FIFO within this plan; moving cash between accounts; a model's history (I-004); alerts on drift; buying on a page of its own.
+- **Testing:** hand-computed cases in `tests/test_model_portfolios.py`: the case of the context (levelling gives 1,25 and 3,75; the old split 2,27 and 2,73) and one with no class over its share where both agree; the example above (akcje and złoto share 50 000 zł as 40:30, EDO not sold); 41,67 shares rounded to 41 and a part-bought instrument to 0,0001; a minimum trade of 100 zł dropping a 43 zł row and moving the money; IKE sold before an account with tax; the band at 40 % (5 pp) and at 10 % (2,5 pp); EDO in whole 100 zł. A page test in `tests/test_analysis_pages.py`; the page's section in `docs/panels.md`.
+- **Consequences:** `portfolio/model_portfolios.py` gets an order layer over `gaps` (class values to instruments, accounts and shares) and the levelling; a `rebalance_buy` key in `instruments.yaml` and a minimum trade in `settings.yaml`; the three modes of D-116 keep their names. D-116's "Not in scope" line on bands now means alerts only. Q-012 and Q-013 are open.
+
+### D-124 "1D" ends with the day of "Dzisiaj", also between two US sessions
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-067, D-070, D-092)
+- **Context:** a review of the calculations. With "Dzisiaj" by US sessions the tile shows the last session until the next open, but the result, TWR and attribution of 1D ran to the last day of the data. In the morning they added the moves of a day that belongs to the next session, so "Wynik w okresie" in 1D differed from "Dzisiaj" and from the end of its own chart.
+- **Decision:** `intraday.DayWindow.last` is the last daily close in the day's result: the session's day by US sessions, none (now) by the calendar. `ui.data.period_end` gives the end of a period and every page with 1D uses it: Portfel, Zwroty, Porównanie, Dywidendy. The value of the portfolio and the positions table stay as of now. The TWR next to the 1D result is the tile's own.
+- **Consequences:** the "1D" of an enlarged chart (D-076) takes off only the deposits up to the day it shows, and its currency line starts from that day's base.
+- **Testing:** `test_between_two_us_sessions_1d_is_the_tiles_session`, `test_the_enlarged_charts_end_at_the_shown_day`.
+
+### D-125 US prices after midnight in Warsaw belong to the day before (estimate)
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-113)
+- **Context:** the US post-market lasts until 2:00 in Warsaw. `estimate.prices_now` took any price of a twin saved after midnight as today's. The past day is corrected to the regular close (22:00), so the post-market move landed on the new day: a Saturday became a market day and "Dzisiaj" showed it instead of Friday.
+- **Decision:** a twin's price counts as today's when it is from today in New York (`hours.us_day`); before that the last regular close counts, as for past days.
+- **Not changed:** a live quote of a US instrument held directly still counts on the local date it arrived (D-069), so with the app open after midnight its post-market can still move the new day.
+- **Testing:** `test_the_nights_post_market_does_not_move_the_new_day`.
+
+### D-126 A period from the first day starts with the first deposit, not with that day's close
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-022, D-080, D-099; restores D-058)
+- **Context:** the result in PLN was measured from the close of the period's first day. With "Maks." that left out the first day's own result, the gap between the purchase price and the close, while the TWR next to it and the profit on all deposits (D-058) had it. The filter on Portfel shows it most: a part's first day is a purchase.
+- **Decision:** `returns.opening_capital` is what a result is measured from: the close of the start, or on the first day of the history the money put in that day (its close when there was no deposit). Used by the result, `period_xirr`, `inflation.real_xirr`, the S&P 500 shadow (`benchmark.compare(opening=...)`) and the alternatives of "Co by było, gdyby…" (`scenarios._start_values`, per account), so every line starts with the same money and "Skarpeta" has no result. 1D is always measured from its base close.
+- **Testing:** `test_the_result_since_the_start_is_the_whole_profit`, `test_the_index_starts_with_the_first_deposit` and a case by hand in each module's tests.
+
+### D-127 The hourly S&P 500 comparison is made in nominal złoty
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-097, D-080)
+- **Context:** in 1T and 1M with "Po inflacji" the hourly portfolio was in today's złoty and the index nominal, so inflation counted against the portfolio only. On daily data the comparison was nominal already.
+- **Decision:** the hourly values, flows and currency moves are taken back to nominal złoty, compared, and the gap, the shadow and its growth restated afterwards, each moment by the factor of its day. The returns in the tooltip stay nominal.
+- **Testing:** `test_beating_the_market_every_hour_is_the_same_after_inflation`.
+
+### D-128 Positions without market quotes keep their price and currency effects
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-023, D-059, D-088)
+- **Context:** the split into prices and currencies skipped a position without a market price, although it is valued every day at the user's own trades or at cost (D-052) times the NBP rate. Its currency gain landed in "Inne".
+- **Decision:** `attribution._prices_used`: the market price, and on days without one the price the position is valued at, carried into the day it is sold. `Gains` keeps the prices of the last two days, so a live redraw gives the same numbers (D-111). `MODEL_VERSION` 12.
+- **Testing:** the section "positions without market quotes" in `tests/test_attribution.py`.
+
+### D-129 Only what is held makes a session; the average deposit of a short history
+- **Date:** 2026-12-22 · **Status:** Accepted (refines D-063, D-101)
+- **Context:** `market_days` looked at every downloaded series, so on a GPW holiday a portfolio of Polish shares had a "session" because the S&P 500 moved. The default monthly deposit in "Kiedy dojdę do X zł?" divided by 12 also after three months.
+- **Decision:**
+  - A market day is one on which the price or rate of something held into the day, or bought on it, moved. Cash at zero is not held.
+  - The average net deposit is over the last 12 months, or since the first deposit when that is later (at least one month).
+- **Testing:** `test_market_days_count_only_what_is_held`, `test_market_days` (against a day-by-day reference), `test_the_average_deposit_of_a_short_history_is_per_month_of_it`.

@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 from ui.charts import current_mode, show, stacked_bars
 from ui.components import Kpi, empty_state, kpi_row, page_header, section, table
-from ui.data import ONE_DAY, RANGES, load_valuation, one_day, period_start, require_valued_data
+from ui.data import ONE_DAY, RANGES, load_valuation, one_day, period_end, period_start, require_valued_data
 from ui.fmt import fmt_date, fmt_money, fmt_money_compact, fmt_pct, plural
 from ui.glossary import G
 from ui.theme import OTHER_LABEL, color_map
@@ -44,9 +44,9 @@ if paid.empty:
 period = st.segmented_control("Okres", RANGES, default="Maks.", key="dividends_period", required=True,
                               help=G["periods"])
 end = v.total.index[-1]
-day_base = one_day(settings, v).base if period == ONE_DAY else None  # 1D: the day of the "Dzisiaj" tile (D-070)
-start = period_start(period, min(paid["date"].min(), v.total.index[0]), end, day_base=day_base)
-window = paid[(paid["date"] > start) & (paid["date"] <= end)] if period != "Maks." else paid
+DAY = one_day(settings, v) if period == ONE_DAY else None  # 1D: the day of the "Dzisiaj" tile (D-070)
+start = period_start(period, min(paid["date"].min(), v.total.index[0]), end, day_base=DAY.base if DAY else None)
+window = paid[(paid["date"] > start) & (paid["date"] <= period_end(end, DAY))] if period != "Maks." else paid
 
 if paid["rate"].isna().any():
     st.warning("Brakuje kursów NBP dla części wypłat; przeliczą się po pobraniu danych rynkowych.",

@@ -29,7 +29,7 @@ import pandas as pd
 
 from finance_analytics.portfolio import bonds as bond_math
 
-MODEL_VERSION = 11  # bump when Valuation's fields or rules change, so UI caches are not reused
+MODEL_VERSION = 12  # bump when Valuation's fields or rules change, so UI caches are not reused
 SPLIT_TOLERANCE = 0.25  # how close open price / adjusted close must be to the split ratio
 CASH_SYMBOL = "Gotówka"  # the symbol of cash rows, broker and bank alike
 INCOME_COLUMNS = ["date", "account_id", "symbol", "amount_pln"]
@@ -111,19 +111,34 @@ class Valuation:
 
 
 def market_days(v: Valuation) -> pd.DatetimeIndex:
-    """Days on which some price or exchange rate moved: trading sessions, and today with live quotes.
+    """Days on which the price or exchange rate of something held moved: trading sessions, and today with live quotes.
 
     Weekends, holidays and days whose quotes are not fetched yet carry the previous values, so they
-    are not market days (D-063). Empty for a portfolio without prices or foreign currencies.
+    are not market days (D-063). Empty for a portfolio without prices or foreign currencies. The S&P 500, the other
+    series followed for comparisons and what was sold do not count: their session is not the portfolio's (D-129).
     """
-    frames = [frame for frame in (v.prices, v.fx.drop(columns="PLN", errors="ignore")) if not frame.empty]
+    frames = [(frame, column) for frame, column in ((v.prices, "symbol"), (v.fx, "currency")) if not frame.empty]
     if not frames:
         return pd.DatetimeIndex([])
-    days = frames[0].index  # prices and rates are on the same calendar
+    days = frames[0][0].index  # prices and rates are on the same calendar
+    row = days.get_indexer(v.daily["date"])
+    owned = (row >= 0) & (v.daily["qty"] != 0).to_numpy()  # an account's cash has a row every day, also at zero
     moved = np.zeros(len(days), dtype=bool)
-    for frame in frames:
+    for frame, column in frames:
+        # Which column of `frame` each row of `daily` follows, looked up once per name: this runs on every redraw.
+        codes, names = pd.factorize(v.daily[column])
+        if column == "symbol":
+            tickers = symbol_tickers(v)
+            names = [tickers.get(name) for name in names]  # none for bonds and cash
+        at = np.append(frame.columns.get_indexer(pd.Index(names, dtype=object)), -1)[codes]
+        known = owned & (at >= 0)
+        held = np.zeros(frame.shape, dtype=bool)
+        held[row[known], at[known]] = True
+        held[1:] |= held[:-1].copy()  # held overnight and sold that day
+        if "PLN" in frame.columns:
+            held[:, frame.columns.get_loc("PLN")] = False
         steps = np.diff(frame.to_numpy(dtype=float), axis=0)
-        moved[1:] |= (np.abs(steps) > 0).any(axis=1)  # NaN (no price yet) is not a move
+        moved[1:] |= ((np.abs(steps) > 0) & held[1:]).any(axis=1)  # NaN (no price yet) is not a move
     return pd.DatetimeIndex(days[moved])
 
 

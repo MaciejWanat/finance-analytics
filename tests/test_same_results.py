@@ -126,9 +126,17 @@ def test_costs_flows_and_income_at_the_rate_of_their_day(v, inputs):  # noqa: F8
 
 
 def test_market_days(v):
+    """Day by day: something held into the day, or bought on it, has a new price or rate (D-129)."""
+    rows = v.daily[(v.daily["kind"] != "bond") & (v.daily["qty"] != 0)]
+    tickers = v.lots.drop_duplicates("symbol").set_index("symbol")["ticker"]
+    names = {day: set(group["symbol"].map(tickers).dropna()) | set(group["currency"]) - {"PLN"}
+             for day, group in rows.groupby("date")}
     wide = pd.concat([v.prices, v.fx.drop(columns="PLN")], axis=1)
-    moved = (wide.diff().abs() > 0).any(axis=1)
-    pd.testing.assert_index_equal(market_days(v), pd.DatetimeIndex(wide.index[moved]))
+    moved = wide.diff().abs() > 0
+    want = [day for day in wide.index
+            if moved.loc[day, sorted(names.get(day, set()) | names.get(day - timedelta(days=1), set()))].any()]
+    assert 0 < len(want) < int(moved.any(axis=1).sum())  # the days before the first position do not count
+    pd.testing.assert_index_equal(market_days(v), pd.DatetimeIndex(want), check_names=False, exact=False)
 
 
 def test_bond_inputs_still_offer_every_series(inputs):  # noqa: F811

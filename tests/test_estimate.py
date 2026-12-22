@@ -413,3 +413,18 @@ def test_without_twins_or_their_quotes_the_switch_says_why(tmp_path, data_dir, m
         conn.commit()
     toggle = switch(open_page(settings, monkeypatch))
     assert toggle.disabled and "instruments.yaml" in toggle.help
+
+
+def test_the_nights_post_market_does_not_move_the_new_day():
+    """D-125: a US price from 0:00 to 2:00 in Warsaw is still the day before's. On a Saturday it made a session of a
+    day without one, and on a weekday it moved the ETF until the next US pre-market."""
+    friday = {"VOO": {"2026-12-18 17:30": 600.0, "2026-12-18 22:00": 612.0, "2026-12-18 23:30": 610.0,
+                      "2026-12-19 01:30": 606.0}}
+    last = {"VUAA.L": (pd.Timestamp("2026-12-18"), 101.0)}
+    for moment in ("2026-12-19 01:45", "2026-12-19 12:00", "2026-12-20 12:00", "2026-12-21 08:00"):
+        assert prices_now([IN_DOLLARS], at(moment), {}, last, lookup_of(friday)) == pytest.approx(
+            {"VUAA.L": 101.0 * 1.02}), moment
+    # The next US pre-market, from 10:00 on Monday, counts before Europe's price of that day is known.
+    friday["VOO"]["2026-12-21 10:05"] = 618.0
+    monday = prices_now([IN_DOLLARS], at("2026-12-21 10:10"), {}, last, lookup_of(friday))
+    assert monday["VUAA.L"] == pytest.approx(101.0 * 1.03)

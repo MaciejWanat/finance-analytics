@@ -419,3 +419,119 @@ def test_portfel_redraws_on_the_fragments_own_timer(live, monkeypatch, period):
         assert not at.exception, at.exception
         shown.add(at.metric[0].value)
     assert len(shown) == 2
+
+
+# ------------------------------------------------------------------------ the figures of a tile agree with each other
+
+
+def tile_of(view, label: str):
+    return next(tile for tile in view.tiles if tile.label == label)
+
+
+@pytest.mark.parametrize("real", [False, True])
+def test_between_two_us_sessions_1d_is_the_tiles_session(live, real):
+    """D-124: at 10:00 "Dzisiaj" by US sessions still shows the last session. The result, its chart and the TWR of 1D
+    are that session's too: this morning's prices belong to the next one."""
+    from ui.data import cached_valuation, day_of, live_key, period_end
+    from ui.portfolio_view import compute_headline
+
+    store_quotes(live, moved(base_quotes(live), 41), datetime.now(UTC))
+    now = datetime.now().astimezone().replace(hour=10, minute=0, second=0, microsecond=0).astimezone(UTC)
+    key, live_at = live_key(live)
+    v = cached_valuation(key, WHOLE)
+    window = day_of(v, by_us_session=True, now=now)
+    end = v.total.index[-1]
+    assert window.last == window.day < end and period_end(end, window) == window.day
+    assert period_end(end, None) == end and period_end(end, day_of(v, by_us_session=False, now=now)) == end
+    state = dataclasses.replace(page_state(live, "1D", real=real, us=True), start=window.base)
+    view = compute_headline(live, state, key, live_at, now)
+    today, result = tile_of(view, "Dzisiaj"), tile_of(view, "Wynik w okresie")
+    assert result.value == today.badges[0][0]
+    assert float(result.series.iloc[-1]) == pytest.approx(today.badges[0][1], abs=0.01)
+    assert result.delta.startswith(today.value.split(",")[0])
+    invest, flows, _ = investments(live, v)
+    if not real:
+        inside = flows[(flows.index > window.base) & (flows.index <= window.day)].sum()
+        assert today.badges[0][1] == pytest.approx(
+            invest.total[window.day] - invest.total[window.base] - inside, abs=0.01)
+
+
+@pytest.mark.parametrize("part", [WHOLE, STOCKS], ids=["whole", "stocks"])
+def test_the_result_since_the_start_is_the_whole_profit(live, part):
+    """D-126: "Maks." is the value less everything put in, the day of the first purchase included."""
+    from ui.data import cached_valuation, live_key
+    from ui.fmt import fmt_money
+    from ui.portfolio_view import compute_headline
+
+    store_quotes(live, moved(base_quotes(live), 43), datetime.now(UTC))
+    key, live_at = live_key(live)
+    view = compute_headline(live, page_state(live, "Maks.", part=part), key, live_at, datetime.now(UTC))
+    invest, flows, _ = investments(live, cached_valuation(key, part))
+    profit = float(invest.total.iloc[-1] - flows.sum())
+    result = tile_of(view, "Wynik w okresie")
+    assert result.value == fmt_money(profit, decimals=0, signed=True)
+    assert float(result.series.iloc[-1]) == pytest.approx(profit)
+    if part is STOCKS:  # bought at a price other than that day's close
+        assert abs(float(result.series.iloc[0])) > 0.01
+
+
+@pytest.mark.parametrize("real", [False, True])
+def test_the_index_starts_with_the_first_deposit(live, real):
+    """D-126: a part of the portfolio first bought when the S&P 500 is known already. Its line starts with the money
+    paid, so its result starts at zero, and the two results are as far apart as the tile says."""
+    from ui.data import cached_valuation, live_key
+    from ui.portfolio_view import INDEX_NAME, compute_headline
+
+    store_quotes(live, moved(base_quotes(live), 59), datetime.now(UTC))
+    key, live_at = live_key(live)
+    lots = cached_valuation(key, WHOLE).lots
+    first = lots[lots["asset_class"] == "stock"].groupby("symbol")["open_date"].min()
+    late = Slice(symbols=frozenset(first[first > "2024-10-07"].index[:1]))
+    assert late.symbols
+    view = compute_headline(live, page_state(live, "Maks.", part=late, real=real), key, live_at, datetime.now(UTC))
+    result, gap = tile_of(view, "Wynik w okresie").series, tile_of(view, "Czy pobiłeś giełdę?").series
+    index = next(trace for trace in view.draw("Wynik", True).data if trace.name == INDEX_NAME)
+    assert abs(float(result.iloc[0])) > 0.01  # bought at a price other than that day's close
+    assert float(index.y[0]) == pytest.approx(0, abs=0.01)
+    assert float(gap.iloc[0]) == pytest.approx(float(result.iloc[0]), abs=0.01)
+    if not real:  # in today's złoty a deposit's złoty and the shadow's are restated on different days
+        assert float(result[gap.index[-1]] - index.y[-1]) == pytest.approx(float(gap.iloc[-1]), abs=0.01)
+
+
+@pytest.mark.parametrize("period", ["1T", "1M"])
+def test_beating_the_market_every_hour_is_the_same_after_inflation(live, period):
+    """D-127: the index is nominal, so both sides are compared in nominal złoty and the gap is restated afterwards. The
+    last day's złoty is today's, so the final gap and both returns do not depend on "Po inflacji"."""
+    import re
+
+    from ui.data import live_key
+    from ui.portfolio_view import compute_headline
+
+    store_quotes(live, moved(base_quotes(live), 47), datetime.now(UTC))
+    key, live_at = live_key(live)
+    shown = {}
+    for real in (False, True):
+        view = compute_headline(live, page_state(live, period, real=real), key, live_at, datetime.now(UTC))
+        assert not view.hours_missing
+        tile = tile_of(view, "Czy pobiłeś giełdę?")
+        shown[real] = (tile.value, tile.delta, re.search(r"walut zarobił .* w dolarach", tile.help).group(0))
+    assert shown[True] == shown[False]
+
+
+def test_the_enlarged_charts_end_at_the_shown_day(live):
+    """The "1D" of an enlarged chart (D-076) holds what was held at the end of the day it shows, so only the deposits
+    up to that day are taken off (D-124)."""
+    from ui.data import cached_valuation, day_of, live_key
+    from ui.portfolio_view import compute_headline
+
+    store_quotes(live, moved(base_quotes(live), 53), datetime.now(UTC))
+    key, live_at = live_key(live)
+    now = datetime.now(UTC)
+    view = compute_headline(live, page_state(live, "Maks.", us=True), key, live_at, now)
+    v = cached_valuation(key, WHOLE)
+    invest, flows, _ = investments(live, v)
+    day = day_of(v, by_us_session=True, now=now).day
+    curve = tile_of(view, "Wynik w okresie").series_today()
+    assert float(curve.iloc[-1]) == pytest.approx(invest.total[day] - flows[flows.index <= day].sum(), abs=0.01)
+    paid = tile_of(view, "Wpłacony kapitał").series_today()
+    assert paid.nunique() == 1 and float(paid.iloc[0]) == pytest.approx(flows[flows.index <= day].sum())

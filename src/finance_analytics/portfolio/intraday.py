@@ -52,11 +52,14 @@ class DayWindow:
     start: datetime
     end: datetime  # the end of the day, or now while it lasts
     until: datetime  # the end of the day even while it lasts: the chart's x-axis runs to here
+    # The last daily close in the day's result (`today.Today.until`): the period "1D" ends there (D-124). None: now.
+    last: pd.Timestamp | None = None
 
 
 def day_window(day: pd.Timestamp, *, by_us_session: bool, now: datetime) -> DayWindow:
     """Calendar day: midnight to midnight (local). US session (D-067): from the previous session's close to the end
-    of the session's calendar day, so moves between sessions count towards it, as on the tile."""
+    of the session's calendar day, so moves between sessions count towards it, as on the tile. Before the next open
+    that day is over, and the morning after it is not in its result (`last`)."""
     local = now.astimezone().tzinfo
     midnight = datetime.combine(day.date(), datetime.min.time(), tzinfo=local)
     until = midnight + timedelta(days=1)
@@ -65,7 +68,8 @@ def day_window(day: pd.Timestamp, *, by_us_session: bool, now: datetime) -> DayW
         start = datetime.combine(base, closing_time(base), tzinfo=NEW_YORK).astimezone(local)
     else:
         base, start = (day - pd.Timedelta(days=1)).date(), midnight
-    return DayWindow(day, pd.Timestamp(base), start, min(now.astimezone(local), until), until)
+    return DayWindow(day, pd.Timestamp(base), start, min(now.astimezone(local), until), until,
+                     last=day if by_us_session else None)
 
 
 @dataclass

@@ -24,7 +24,13 @@ from finance_analytics.portfolio import bonds as bond_math
 from finance_analytics.portfolio import inflation, insights, scenarios
 from finance_analytics.portfolio import tax as tax_rules
 from finance_analytics.portfolio.dividends import load_events, payments
-from finance_analytics.portfolio.returns import monthly_returns, period_return, period_xirr, twr_index
+from finance_analytics.portfolio.returns import (
+    monthly_returns,
+    opening_capital,
+    period_return,
+    period_xirr,
+    twr_index,
+)
 from finance_analytics.portfolio.slicing import without_accounts
 from finance_analytics.portfolio.valuation import MODEL_VERSION, data_version, load_bond_inputs, market_days
 from finance_analytics.preferences import Preferences, PreferencesError, load_preferences, save_preferences
@@ -40,7 +46,6 @@ LABELS = {
 NO_DATA = "brak notowań"
 MONTHS = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień",
           "październik", "listopad", "grudzień"]
-DAYS_PER_MONTH = 365.25 / 12
 
 page_header("Co by było, gdyby…", "Ile dałyby te same pieniądze gdzie indziej, co zmieniły Twoje decyzje i ile "
             "kosztowały podatki i opłaty. Do tego kilka ciekawostek o Twoich inwestycjach.")
@@ -105,7 +110,7 @@ def on_day(amount: float, day: pd.Timestamp) -> float:
 
 
 values_shown, inside_shown = scaled(total), scaled(inside)
-start_value = float(values_shown.asof(start))
+start_value = opening_capital(values_shown, scaled(flows), start)  # "Maks.": the first deposit (D-126)
 paid_in = start_value + float(inside_shown.sum())  # the start value and the net flows, the base of every result
 result_now = float(values_shown.iloc[-1]) - paid_in
 
@@ -367,7 +372,7 @@ days = max((end - start).days, 1)
 average_card = Answer(
     "Ile średnio zarabiam?", f"{signed(result_now / days)} dziennie",
     f"Wynik {signed(result_now)} w ciągu {plural(days, 'dnia', 'dni', 'dni')}.", G["whatif_average"],
-    tone=tone(result_now), sub=f"{signed(result_now / days * DAYS_PER_MONTH)} miesięcznie")
+    tone=tone(result_now), sub=f"{signed(result_now / days * insights.DAYS_PER_MONTH)} miesięcznie")
 
 twr = period_return(twr_index(values_shown, scaled(flows)), start, end)
 first_card = Answer(
@@ -408,7 +413,7 @@ else:
 if daily_cpi is None:
     inflation_card = Answer("Ile zjadła inflacja?", "–", "Brak danych o inflacji (CPI z GUS).", G["whatif_inflation"])
 else:
-    nominal = float(total.iloc[-1]) - float(total.asof(start)) - float(inside.sum())
+    nominal = float(total.iloc[-1]) - opening_capital(total, flows, start) - float(inside.sum())
     real = inflation.real_profit(total, flows, daily_cpi, None if FROM_FIRST else start, end)
     if real is None:
         inflation_card = Answer("Ile zjadła inflacja?", "–", "CPI z GUS zaczyna się później niż ten okres.",

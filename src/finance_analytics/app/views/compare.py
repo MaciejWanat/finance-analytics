@@ -16,6 +16,7 @@ from ui.data import (
     load_intraday,
     load_valuation,
     one_day,
+    period_end,
     period_start,
     require_valued_data,
 )
@@ -95,8 +96,8 @@ def colours(keys: list[str], mode) -> dict[str, str]:
 # ---------------------------------------------------------------------------------------------- page filter
 period = st.segmented_control("Okres", RANGES, default="1R", key="compare_period", required=True,
                               help=G["periods"])
-end = total.index[-1]
 DAY = one_day(settings, v) if period == ONE_DAY else None
+end = period_end(total.index[-1], DAY)
 start = period_start(period, total.index[0], end, day_base=DAY.base if DAY else None)
 
 left, right = st.columns([3, 1], vertical_alignment="bottom")

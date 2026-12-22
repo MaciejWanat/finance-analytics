@@ -20,6 +20,7 @@ from ui.data import (
     load_span,
     load_valuation,
     one_day,
+    period_end,
     period_start,
     require_valued_data,
 )
@@ -47,8 +48,8 @@ total = v.total
 period = st.segmented_control(
     "Okres", RANGES, default="Maks.", key="returns_period", required=True, help=G["periods"]
 )
-end = total.index[-1]
 DAY = one_day(settings, v) if period == ONE_DAY else None
+end = period_end(total.index[-1], DAY)
 start = period_start(period, total.index[0], end, day_base=DAY.base if DAY else None)
 days = (end - start).days
 INTRADAY_TREND = "15min"
@@ -357,7 +358,7 @@ table(
 # ---------------------------------------------------------------------------------- monthly grid
 section("Zwroty miesięczne", "TWR całego portfela w każdym miesiącu i roku, od początku historii.",
         help=G["monthly_returns"])
-grid = monthly_returns(returns_for(total, flows, total.index[0], end).index)
+grid = monthly_returns(returns_for(total, flows, total.index[0], total.index[-1]).index)
 left, right = st.columns([5, 1], gap="medium")
 with left:
     show(returns_heatmap(grid, mode=mode), key="monthly")

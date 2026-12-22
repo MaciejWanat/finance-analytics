@@ -192,6 +192,21 @@ def test_market_days_skip_days_without_quotes_and_include_live_today():
     assert market_days(live)[-1] == D("2026-01-09")
 
 
+def test_market_days_count_only_what_is_held():
+    """D-129: the S&P 500 followed for the comparison, a currency not held and a position already sold do not make a
+    session. 6th: the index; 7th: NVDA; 8th: NVDA's last day, sold; 9th: NVDA after the sale; 10th: the euro."""
+    from finance_analytics.portfolio.valuation import market_days
+
+    prices = [("NVDA", D("2026-01-05"), 100.0), ("NVDA", D("2026-01-07"), 110.0), ("NVDA", D("2026-01-08"), 111.0),
+              ("NVDA", D("2026-01-09"), 112.0),
+              ("^SP500TR", D("2026-01-05"), 100.0), ("^SP500TR", D("2026-01-06"), 101.0)]
+    fx = [("USD", D("2026-01-05"), 4.0), ("EUR", D("2026-01-05"), 4.3), ("EUR", D("2026-01-10"), 4.4)]
+    v = value_portfolio(make_inputs(lots=[lot(close_date="2026-01-08")], prices=prices, fx=fx,
+                                    ledger=[("pln", D("2026-01-05"), "DEPOSIT", 1000.0)],
+                                    currencies={"NVDA": "USD", "^SP500TR": "USD"}), date(2026, 1, 10))
+    assert list(market_days(v)) == [D("2026-01-07"), D("2026-01-08")]
+
+
 def test_market_days_empty_without_prices_or_foreign_currencies():
     from finance_analytics.portfolio.valuation import market_days
 

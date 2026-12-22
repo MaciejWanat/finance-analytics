@@ -167,7 +167,8 @@ def real_xirr(values: pd.Series, flows: pd.Series, daily: pd.DataFrame,
     real_values = todays_zloty(values[values.index <= end], daily)
     if real_values.empty or real_values.index[0] > max(start, values.index[0]):
         return None
-    inside = flows[(flows.index > start) & (flows.index <= end)]
+    # From the first day the deposit of that day is needed too: it is the money put in (`opening_capital`, D-126).
+    inside = flows[((flows.index > start) | (start <= values.index[0])) & (flows.index <= end)]
     real_flows = in_todays_zloty(inside, daily, end)
     if real_flows.isna().any():
         return None

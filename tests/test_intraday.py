@@ -124,6 +124,8 @@ def test_window_by_calendar_day_and_by_us_session():
     monday = day_window(D("2026-11-16"), by_us_session=True, now=now)
     assert monday.base == D("2026-11-13")  # Friday's session
     assert monday.start == datetime(2026, 11, 13, 16, 0, tzinfo=NEW_YORK)  # from its close
+    # The result of a session ends with its day; by the calendar it runs to now (D-124).
+    assert monday.last == D("2026-11-16") and calendar.last is None
 
 
 def test_intraday_bars_are_stored_read_and_pruned(tmp_path):

@@ -96,3 +96,27 @@ def test_the_projection_month_for_a_fixed_rate_and_deposit():
 def test_the_longest_run_of_positive_days():
     results = pd.Series([5, 3, -1, 2, 2, 2, 0, 1], index=pd.date_range("2025-01-01", periods=8))
     assert I.longest_run(results) == (3, pd.Timestamp("2025-01-04"), pd.Timestamp("2025-01-06"))
+
+
+def test_ike_savings_net_sales_by_the_year_they_settle_in():
+    """D-110: a loss of 1000 zł sold on 31.12.2025 settles in 2026, so it lowers the gain of 2026 and not of 2025."""
+    gains = pd.DataFrame({"wrapper": "IKE", "realised": True, "gain_pln": [2000.0, -1000.0, 3000.0],
+                          "close_date": pd.to_datetime(["2025-06-02", "2025-12-31", "2026-03-02"]),
+                          "tax_year": [2025, 2026, 2026]})
+    paid = pd.DataFrame({"tax_wrapper": pd.Series(dtype=object), "date": pd.Series(dtype="datetime64[ns]"),
+                         "gross_pln": pd.Series(dtype=float), "wht_pln": pd.Series(dtype=float)})
+    saved = I.wrapper_savings(gains, paid, pd.Timestamp("2025-01-01"), pd.Timestamp("2026-06-30"))
+    assert saved.realised == pytest.approx(0.19 * 2000 + 0.19 * 2000)
+    only_2025 = I.wrapper_savings(gains, paid, pd.Timestamp("2025-01-01"), pd.Timestamp("2025-12-31"))
+    assert only_2025.realised == pytest.approx(0.19 * 2000)
+
+
+def test_the_average_deposit_of_a_short_history_is_per_month_of_it():
+    """D-129: 1000 zł a month for three months is 1000 zł a month, not 250 zł."""
+    end = pd.Timestamp("2026-03-31")
+    short = pd.Series(1000.0, index=pd.to_datetime(["2026-01-01", "2026-02-01", "2026-03-01"]))
+    assert I.average_monthly_deposit(short, end) == pytest.approx(1000, rel=0.05)
+    assert I.average_monthly_deposit(short.iloc[-1:], pd.Timestamp("2026-03-03")) == 1000  # at least one month
+    long = pd.Series(1000.0, index=pd.date_range("2024-01-01", "2026-03-01", freq="MS"))
+    assert I.average_monthly_deposit(long, end) == pytest.approx(1000)
+    assert I.average_monthly_deposit(long[long.index < "2025-01-01"], end) == 0

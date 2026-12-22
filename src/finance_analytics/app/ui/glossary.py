@@ -94,13 +94,13 @@ G: dict[str, str] = {
     "beat_market": (
         "Sprawdza, czy w wybranym okresie Twoje inwestycje zyskały więcej, niż gdybyś po prostu kupował indeks S&P "
         "500 (500 największych spółek z USA, z reinwestowanymi dywidendami). Punktem odniesienia jest portfel-cień: "
-        "na początku okresu ma w indeksie tyle, ile był wart Twój portfel, każdą Twoją wpłatę tego samego dnia "
-        "wydaje na indeks, a każdą wypłatę pokrywa ze sprzedaży indeksu. Cień trzyma te same waluty co Ty: gdy euro "
-        "drożeje, zyskuje na tym tak samo jak Twoje spółki z Europy. Kursy walut nie decydują więc o wyniku "
-        "porównania; liczy się tylko, czy Twoje wybory (spółki, obligacje, gotówka, moment zakupów) dały więcej niż "
-        "indeks. Konta bankowe się nie liczą: cień ma w banku to samo co Ty, a pensja i wydatki nie oznaczają kupna "
-        "ani sprzedaży indeksu. Kwota to różnica między Twoim portfelem a tym cieniem. Wykres pokazuje, jak ta "
-        "różnica zmieniała się w czasie."
+        "na początku okresu ma w indeksie tyle, ile był wart Twój portfel (od początku historii: tyle, ile wtedy "
+        "wpłaciłeś), każdą Twoją wpłatę tego samego dnia wydaje na indeks, a każdą wypłatę pokrywa ze sprzedaży "
+        "indeksu. Cień trzyma te same waluty co Ty: gdy euro drożeje, zyskuje na tym tak samo jak Twoje spółki z "
+        "Europy. Kursy walut nie decydują więc o wyniku porównania; liczy się tylko, czy Twoje wybory (spółki, "
+        "obligacje, gotówka, moment zakupów) dały więcej niż indeks. Konta bankowe się nie liczą: cień ma w banku to "
+        "samo co Ty, a pensja i wydatki nie oznaczają kupna ani sprzedaży indeksu. Kwota to różnica między Twoim "
+        "portfelem a tym cieniem. Wykres pokazuje, jak ta różnica zmieniała się w czasie."
     ),
     "beat_market_no_investments": (
         "Do porównania z S&P 500 liczą się tylko inwestycje (rachunki XTB i obligacje), a w wybranej części portfela "
@@ -543,10 +543,11 @@ G: dict[str, str] = {
     ),
     "whatif_shadow": (
         "Każda linia to te same pieniądze w innej inwestycji: pierwszego dnia okresu ma tyle, ile były warte Twoje "
-        "inwestycje, każda wpłata dokupuje ją tego samego dnia, a każda wypłata sprzedaje. Wszystko w złotych po "
-        "średnim kursie NBP, więc zmiany kursów walut też się liczą. Każdy rachunek liczony jest osobno, więc "
-        "pieniądze wpłacone na IKE są na IKE także w alternatywie. Gdy wypłata jest większa niż wartość alternatywy, "
-        "brakująca kwota jest długiem bez odsetek, spłacanym z kolejnych wpłat."
+        "inwestycje (od początku historii: tyle, ile wtedy wpłaciłeś), każda wpłata dokupuje ją tego samego dnia, a "
+        "każda wypłata sprzedaje. Wszystko w złotych po średnim kursie NBP, więc zmiany kursów walut też się liczą. "
+        "Każdy rachunek liczony jest osobno, więc pieniądze wpłacone na IKE są na IKE także w alternatywie. Gdy "
+        "wypłata jest większa niż wartość alternatywy, brakująca kwota jest długiem bez odsetek, spłacanym z kolejnych "
+        "wpłat."
     ),
     "whatif_lines": (
         "S&P 500: indeks z dywidendami (^SP500TR). MSCI World: fundusz iShares Core MSCI World (IWDA, akumulujący). "
@@ -623,8 +624,9 @@ G: dict[str, str] = {
     "whatif_goal": (
         "Wyliczenie na podstawie założeń, nie prognoza ani porada: co miesiąc wartość rośnie zgodnie z roczną stopą "
         "(procent składany co miesiąc) i dochodzi wpłata. Domyślnie cel to następne pełne 100 000 zł, wpłata to "
-        "średnia wpłata netto z ostatnich 12 miesięcy, a stopa to „Rocznie od początku” Twoich inwestycji (przy „Po "
-        "inflacji” realna). Cel i założenia zmienisz pod kartą; zapisują się lokalnie w ustawieniach."
+        "średnia miesięczna wpłata netto z ostatnich 12 miesięcy (przy krótszej historii od pierwszej wpłaty), a stopa "
+        "to „Rocznie od początku” Twoich inwestycji (przy „Po inflacji” realna). Cel i założenia zmienisz pod kartą; "
+        "zapisują się lokalnie w ustawieniach."
     ),
     # Optymalizacja podatkowa (D-109)
     "tax_method": (

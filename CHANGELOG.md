@@ -6,6 +6,25 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- With "Dzisiaj" counted by US sessions, the 1D period on Portfel, Zwroty, Porównanie and Dywidendy now ends with the
+  session the tile shows. Before the US open it also took in this morning's prices, so "Wynik w okresie" and its TWR
+  could differ from "Dzisiaj" and from their own chart (D-124).
+- "Estymacja z USA": US post-market prices from midnight to 2:00 no longer move the new day. On a Saturday they made a
+  session of a day without one, and "Dzisiaj" showed it instead of Friday (D-125).
+- "Wynik w okresie" on "Maks." is the whole profit again, the first day's result included; it was left out when the
+  first purchase was made at a price other than that day's close, mostly with the filter on. The same for XIRR from
+  the first day, the S&P 500 comparison and "Co by było, gdyby…" (D-126).
+- "Czy pobiłeś giełdę?" in 1T and 1M with "Po inflacji" compared a real portfolio with a nominal index; the gap and
+  both returns now match the ones without the switch (D-127).
+- The currency gain of positions without market quotes is counted as currency, not as "Inne", in "Wynik na walutach",
+  the "Dzisiaj" breakdown and the split on Zwroty, where such positions are now listed too (D-128).
+- A day on which only the S&P 500, a currency you do not hold or an instrument already sold moved no longer counts as
+  a session for "Dzisiaj" (D-129).
+- "Co by było, gdyby…": the tax saved on IKE/IKZE nets sales by the year they settle in, like the PIT-38 estimate
+  (D-110); the default monthly deposit of a history shorter than a year is averaged over its own months (D-129).
+
 ## [0.18.2] - 2026-12-19
 
 ### Fixed

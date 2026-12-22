@@ -66,6 +66,16 @@ def period_return(index: pd.Series, start: pd.Timestamp, end: pd.Timestamp) -> f
     return float(index.asof(end) / first - 1)
 
 
+def opening_capital(values: pd.Series, flows: pd.Series, start: pd.Timestamp) -> float:
+    """What a period's result in PLN is measured from: the close of `start`. A period from the first day of the history
+    starts with the money put in on that day instead, so that day's result counts too (D-126), as in the TWR next to it
+    (`period_return`) and in the profit on all deposits (D-058). Without a deposit that day: its close."""
+    if start > values.index[0]:
+        return float(values.asof(start))
+    paid = float(flows[flows.index <= values.index[0]].sum()) if len(flows) else 0.0
+    return paid if paid > MIN_CAPITAL else float(values.iloc[0])
+
+
 def change_since(
     values: pd.Series, flows: pd.Series, base: pd.Timestamp, end: pd.Timestamp | None = None
 ) -> tuple[float, float] | None:
@@ -158,8 +168,10 @@ def xirr(cashflows: Sequence[tuple[date, float]], *, guess: float = 0.1) -> floa
 
 
 def period_xirr(values: pd.Series, flows: pd.Series, start: pd.Timestamp, end: pd.Timestamp) -> float | None:
-    """XIRR of a window: the start value counts as money put in, the end value as money taken out."""
-    start_value = float(values.asof(start)) if start >= values.index[0] else 0.0
+    """XIRR of a window: the start value counts as money put in, the end value as money taken out. From the first day
+    of the history the money put in is that day's deposit (`opening_capital`, D-126)."""
+    start = max(start, values.index[0])
+    start_value = opening_capital(values, flows, start)
     inside = flows[(flows.index > start) & (flows.index <= end)]
     cashflows = [(start.date(), -start_value)] if start_value else []
     cashflows += [(d.date(), -float(a)) for d, a in inside.items()]

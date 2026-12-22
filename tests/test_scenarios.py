@@ -247,3 +247,15 @@ def test_a_bond_line_before_the_first_series_starts_with_it(shipped):
     shadow = S.bond_shadow("EDO", params, data, values, NO_FLOWS, {}, days[0])
     assert shadow.start == pd.Timestamp("2019-01-01") and shadow.value.iloc[0] == 250
     assert shadow.note == "od 01.01.2019, pierwszej serii EDO w danych"
+
+
+def test_from_the_first_day_the_alternatives_get_the_deposit_not_its_close():
+    """D-126: 1000 zł paid in on the first day, worth 990 zł at its close: the alternatives start with 1000 zł, so
+    "Skarpeta" ends without a result. From a later day they start with the value of that day."""
+    values = frame({"A": 990.0})
+    values.loc[DAYS[1]:, "A"] = 990.0
+    money = flows(("2025-01-01", "A", 1000.0), ("2025-01-05", "A", 200.0))
+    price = pd.Series(10.0, index=DAYS)
+    assert S.sock(values, money, DAYS[0]).value.iloc[[0, -1]].tolist() == [1000, 1200]
+    assert S.priced_shadow(price, values, money, {}, DAYS[0]).value.iloc[[0, -1]].tolist() == [1000, 1200]
+    assert S.sock(values, money, DAYS[1]).value.iloc[[0, -1]].tolist() == [990, 1190]

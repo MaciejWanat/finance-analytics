@@ -25,7 +25,7 @@ from datetime import date, datetime, time, timedelta, tzinfo
 import numpy as np
 import pandas as pd
 
-from finance_analytics.market.hours import Exchange, last_close
+from finance_analytics.market.hours import Exchange, last_close, us_day
 from finance_analytics.market.settlement import market_of
 from finance_analytics.portfolio.valuation import Valuation, symbol_tickers
 
@@ -115,8 +115,9 @@ def prices_now(twins: Iterable[Twin], now: datetime, live: Mapping[str, float],
     """Today's estimated price of each ETF. `live`: today's live prices; `last`: the last saved close (day, price).
 
     The ETF's own price is the newest one saved today, which may be newer than the last live quote (the app was closed
-    when Europe closed), else the last close. US prices count as in `market.live.read_live`: those of today, and before
-    the first one the last regular close."""
+    when Europe closed), else the last close. US prices of today count, and before the first one the last regular close.
+    Today is New York's: the post-market from midnight to 2:00 in Warsaw is still the day before's, and on a Saturday it
+    would make a session of a day without one (D-125)."""
     local = now.astimezone()
     midnight, prices = local.replace(hour=0, minute=0, second=0, microsecond=0), {}
     for twin in twins:
@@ -132,7 +133,7 @@ def prices_now(twins: Iterable[Twin], now: datetime, live: Mapping[str, float],
         if now < twin.exchange.session_close(seen):  # in session: reality, to the last digit
             own = live.get(twin.ticker, own)
         us = lookup(twin.twin, now)
-        until = now if us is not None and us[0] >= midnight else last_close(now)
+        until = now if us is not None and us_day(us[0]) >= local.date() else last_close(now)
         prices[twin.ticker] = float(own) * price_factor(twin, seen, until, lookup)
     return prices
 

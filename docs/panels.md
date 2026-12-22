@@ -99,7 +99,8 @@ Profiled times are about 1.5–2× the real ones.
     `daily_sources`, vector maths, D-090). Every tile but "Wartość portfela", and the "Wynik" chart, use the
     investments (D-102, D-103): `slicing.without_accounts` drops the bank accounts (a filter of a few thousand rows)
     and TWR, XIRR, the currency gains, the sources and "Dzisiaj" run on them instead of on the whole; the whole valuation's
-    total stays for "Wartość portfela" and the "Wartość" chart; the 5-minute and hourly rows are split by account
+    total stays for "Wartość portfela" and the "Wartość" chart; the result is measured from
+    `returns.opening_capital` (D-126) and ends at `ui.data.period_end` (1D: with the tile's day, D-124); the 5-minute and hourly rows are split by account
     (one `isin` each); in 1D instead its 5-minute version (`benchmark.compare_day`, from the
     S&P 500's saved quotes, in the same read of `intraday_quotes` as the portfolio's, D-091) and the currency
     tile from the 5-minute rows (one group-by); "Rocznie od początku" (D-095): one XIRR from the first day to
@@ -115,7 +116,8 @@ Profiled times are about 1.5–2× the real ones.
     the current hour cached like in 1T and 1M). With 1T and 1M (D-097) `load_span`: the quotes
     before the current hour cached per `market.intraday.version` (the number of fetches, one query), the current hour read fresh,
     then `span_values` (every daily row × its day's hours, vectorised; ~26 000 rows in 1M), the pin to the period's
-    figures, `moment_index`, and the hourly shadow S&P 500 (`benchmark.compare` once more on the hourly values).
+    figures, `moment_index`, and the hourly shadow S&P 500 (`benchmark.compare` once more on the hourly values, in nominal
+    złoty also with "Po inflacji", D-127).
     Measured on the demo: ~35 ms (1T), ~50 ms (1M) on top of the daily work. In every period the sparkline of
     "Dzisiaj" (D-117): the tile's day every 5 minutes, the same curve as 1D's (in 1D that curve itself). Elsewhere
     one `coverage` query, `load_day_quotes` (the same cache as 1D's; `read_intraday` pivots the current hour's rows
@@ -146,7 +148,8 @@ Profiled times are about 1.5–2× the real ones.
   app at most once a minute when new live quotes arrived (`main.LIVE_PAGES`). Kept that way after measuring
   (D-071): ~170 ms per run (Maks.), ~220 ms (1D).
 - **Inputs:** `load_valuation` (the whole portfolio; the filter is on Portfel only, D-087), `cpi_monthly`,
-  `intraday_quotes` (1D; 1T and 1M every hour, D-097).
+  `intraday_quotes` (1D; 1T and 1M every hour, D-097). 1D ends with the day of "Dzisiaj" (`ui.data.period_end`, D-124),
+  except the monthly returns, always of the whole history.
 - **Computed once per data version:** the valuation of the history (`_history`).
 - **Computed on every redraw:** live valuation (`apply_live`), TWR and XIRR for the portfolio and each account,
   drawdowns, monthly returns heatmap, attribution (prices × currencies × other), the composition over time
@@ -164,7 +167,8 @@ Profiled times are about 1.5–2× the real ones.
   Zwroty. The series picker is this page's filter (D-086). On the first visit it holds "Cały portfel" and every class
   held today but cash (D-121).
 - **Inputs:** `load_valuation` (the whole portfolio), `reports.filter_options` (the
-  series offered), the S&P 500 in PLN (`load_benchmark`, when chosen), `intraday_quotes` (1D).
+  series offered), the S&P 500 in PLN (`load_benchmark`, when chosen), `intraday_quotes` (1D, which ends with the day
+  of "Dzisiaj", D-124).
 - **Computed once per data version:** the valuation of the history (`_history`); the S&P 500 in PLN.
 - **Computed on every redraw:** live valuation (`apply_live`); `compare.compare_parts`, kept while the quotes, the
   period and the chosen series stay the same (`_lines`, D-111): the parts' flows (`slicing.part_flows`, trades at the
@@ -223,7 +227,7 @@ Profiled times are about 1.5–2× the real ones.
 
 - **Refresh:** full run on load and on filter changes; like Zwroty, at most once a minute in online mode when
   new live quotes arrived (`main.LIVE_PAGES`), ~70 ms per run.
-- **Inputs:** `load_valuation` (portfolio value for the yield), dividend and withholding-tax events with NBP rates
+- **Inputs:** `load_valuation` (portfolio value for the yield, and the day 1D shows, D-124), dividend and withholding-tax events with NBP rates
   (`dividends.load_events`).
 - **Computed once per data version:** `dividend_payments` (`st.cache_data` keyed by the data version) and the
   valued history.

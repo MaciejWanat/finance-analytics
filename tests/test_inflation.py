@@ -17,6 +17,7 @@ from finance_analytics.market import gus
 from finance_analytics.market.network import OfflineError
 from finance_analytics.market.update import update_market
 from finance_analytics.portfolio import inflation
+from finance_analytics.portfolio.returns import period_xirr
 
 HEADER = "Nazwa zmiennej;Jednostka terytorialna;Sposób prezentacji;Rok;Miesiąc;Wartość;Flaga;;"
 NAME = "Wskaźnik cen towarów i usług konsumpcyjnych"
@@ -306,3 +307,15 @@ def test_real_return_with_payouts_adds_coupons_back():
     assert inflation.real_return_with_payouts(1_060.0, deposits, payouts, daily, days[-1]) == pytest.approx(
         1_110 / 1_100 - 1)
     assert inflation.real_return_with_payouts(1.0, deposits.iloc[:0], payouts, daily, days[-1]) is None
+
+
+def test_real_xirr_from_the_first_day_counts_that_days_deposit():
+    """D-126: with steady prices the real rate is the nominal one, the first day's result included."""
+    days = pd.date_range("2025-01-01", "2026-01-01", freq="D")
+    levels = inflation.price_level_index(pd.Series(100.0, index=pd.date_range("2025-01-01", periods=13, freq="MS")))
+    daily = inflation.daily_levels(levels, days)
+    values = pd.Series([9950.0] * (len(days) - 1) + [12_000.0], index=days)
+    flows = pd.Series([10_000.0], index=[days[0]])
+    for start in (days[0], days[30]):
+        assert inflation.real_xirr(values, flows, daily, start, days[-1]) == pytest.approx(
+            period_xirr(values, flows, start, days[-1]))
