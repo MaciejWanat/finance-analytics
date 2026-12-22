@@ -97,24 +97,20 @@ Python by itself if your computer has none. You need neither git nor Python befo
    On macOS `brew install uv`; on any system with Python `pip install uv`. Other ways are listed in
    the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
 
-2. **Download the wheel** of the version you want from the release page, under *Assets*. While
-   the repository is private you must be signed in to GitHub with access to it; from a terminal,
-   with the GitHub CLI:
+2. **Install the app** straight from the release; no GitHub account is needed:
 
    ```bash
-   gh release download v0.18.3 --repo MaciejWanat/finance-analytics --pattern "*.whl"
+   uv tool install https://github.com/MaciejWanat/finance-analytics/releases/download/v0.18.3/finance_analytics-0.18.3-py3-none-any.whl
    ```
 
-3. **Install it:**
-
-   ```bash
-   uv tool install finance_analytics-0.18.3-py3-none-any.whl
-   ```
+   Or download the wheel in the browser from the release page, under *Assets*, and give
+   `uv tool install` the path of the file. To update later, stop the app and run the same command
+   with the newer version; your data stays where it is.
 
    If the terminal then does not recognise `fa`, run `uv tool update-shell` once and open a new
    terminal.
 
-4. **Initialise and start:**
+3. **Initialise and start:**
 
    ```bash
    fa init        # your data folder and the database
@@ -122,7 +118,7 @@ Python by itself if your computer has none. You need neither git nor Python befo
    fa ui          # the app, on http://localhost:8501
    ```
 
-If you have git, steps 2 and 3 can be one command that builds the release straight from its tag:
+If you have git, step 2 can also build the release straight from its tag:
 `uv tool install "git+https://github.com/MaciejWanat/finance-analytics@v0.18.3"`.
 
 ### Install from source (development)

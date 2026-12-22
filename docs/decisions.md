@@ -718,7 +718,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** changes from now on are noted in `CHANGELOG.md` under an `Unreleased` heading until the next release.
 
 ### D-065 An installable package: the UI ships inside it, data in a per-user folder
-- **Date:** 2026-11-18 · **Status:** Accepted (supersedes the "no wheel" point of D-064)
+- **Date:** 2026-11-18 · **Status:** Accepted (supersedes the "no wheel" point of D-064); "the repository is private" superseded by D-138
 - **Context:** 0.9.0 ran only from a checkout. The UI (`app/`) sat outside the package, `fa ui` started Streamlit in the repository root to pick up `.streamlit/config.toml`, and the data folder was `./data` relative to the working directory. The user wants anyone to install a chosen version without git, and asked for the option of a wheel installed with uv over a Windows `.exe` installer (bundled Python of several hundred MB, unsigned-binary warnings, a Windows build per release).
 - **Decision:**
   - **UI inside the package:** `app/` moves to `src/finance_analytics/app/`, with its `.streamlit/config.toml`. It stays a folder of Streamlit scripts whose modules import each other as `ui.*`, so its files are listed in `[tool.setuptools.package-data]`; `tests/test_packaging.py` fails if a file is not covered. Streamlit may be imported only inside `app/` (a test), so the business logic stays free of UI code (D-012).
@@ -1768,3 +1768,9 @@ Public data sources:
 - **Alternatives:** `dragmode: false` in the figure: the server does not know whether the screen is a touch one, and it would take the zoom from the mouse too. `pointer-events: none`: no values on a tap.
 - **Consequences:** an ordinary chart cannot be zoomed on a phone.
 - **Testing:** in the browser on the demo at 375 and 360 px with synthetic touch events, and with a mouse on a wide screen; not on a real phone. `test_global_styles_install_the_page_scripts_once_per_run`.
+
+### D-138 The repository is public
+- **Date:** 2026-12-22 · **Status:** Accepted (supersedes "the repository is private" of D-065)
+- **Context:** while releasing 0.18.3 the repository turned out to be public on GitHub, though the README and D-065 called it private. The user confirmed that it should be.
+- **Decision:** the README installs a release with one command, `uv tool install <address of the wheel>`, without signing in to GitHub. The privacy rules stay as they are (D-014): whatever is pushed can be read by anyone at once and may be copied, so the check before a commit matters all the more.
+- **Consequences:** publishing on PyPI is still a decision of its own.
