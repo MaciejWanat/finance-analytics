@@ -22,6 +22,7 @@ from ui.data import (
     ONE_DAY,
     RANGES,
     composition,
+    daily_trend,
     live_key,
     load_intraday,
     load_span,
@@ -123,11 +124,10 @@ def compute_figures(settings: Settings, v: Valuation, period: str, start: pd.Tim
         value, index, dd = total[total.index >= start], portfolio.index, portfolio.drawdown
 
     def trend(series: pd.Series, how: str, decimals: int) -> list[float]:
-        """Sparkline points: every 15 minutes in 1D, a few a day in 1T and 1M, else weekly, or daily for a week
-        (D-078)."""
-        step = (INTRADAY_TREND if intra is not None else HOURLY_TREND[period] if hours is not None
-                else "D" if (end - start).days <= DAILY_POINTS_DAYS else "W-FRI")
-        points = getattr(series.resample(step), how)().dropna()
+        """Sparkline points: every 15 minutes in 1D, a few a day in 1T and 1M, else as in `daily_trend`."""
+        if intra is None and hours is None:
+            return daily_trend(series, (end - start).days, how).round(decimals).tolist()
+        points = getattr(series.resample(INTRADAY_TREND if intra is not None else HOURLY_TREND[period]), how)().dropna()
         if hours is not None:
             points = points[points.index.day_of_week < 5]  # like the charts' axes: no weekends
         return points.round(decimals).tolist()

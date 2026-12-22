@@ -179,7 +179,8 @@ def test_one_quote_alone_is_enough_for_new_figures(live, monkeypatch, period):
         store_quotes(live, {ticker: (price * 1.01, currency)}, datetime.now(UTC))
         view, _ = assert_view_is_right(live, state, monkeypatch)
         if ticker != INTRADAY_TICKER:
-            assert view.tiles[0].value != before.tiles[0].value
+            # The value is rounded ("824,4 tys. zł"), so a small move may show only in the change below it.
+            assert (view.tiles[0].value, view.tiles[0].delta) != (before.tiles[0].value, before.tiles[0].delta)
         elif period != "Maks.":  # the daily comparison is at closes; within the day the index moves live
             assert view.tiles[3].delta != before.tiles[3].delta
         before = view
@@ -337,6 +338,64 @@ def test_a_session_after_a_weekend_leaves_the_weekend_out():
 
 
 # ---------------------------------------------------------------------------------- when nothing is computed again
+
+
+# ------------------------------------------------------------------------------------ sparklines of longer periods
+
+
+def test_a_daily_sparkline_has_every_weekday_and_a_long_one_every_week():
+    from ui.data import daily_trend
+
+    days = pd.date_range("2026-09-20", "2026-12-19", freq="D")  # Sunday to Saturday
+    series = pd.Series(np.arange(len(days), dtype=float), index=days)
+    series.iloc[10] = np.nan  # a Wednesday without a value
+    quarter = daily_trend(series, 90)
+    assert (quarter.index[0], quarter.index[-1]) == (days[0], days[-1])  # the start and today, weekend or not
+    inner = quarter.index[1:-1]
+    assert (inner.day_of_week < 5).all() and len(inner) == np.busday_count("2026-09-20", "2026-12-20") - 1
+    pd.testing.assert_series_equal(quarter, series[quarter.index])
+    long = pd.Series(np.arange(1096, dtype=float), index=pd.date_range("2023-12-20", periods=1096))
+    assert len(daily_trend(long.iloc[-367:], 366)) > 260
+    weekly, lowest = daily_trend(long, 1095), daily_trend(long, 1095, "min")
+    assert len(weekly) == len(lowest) == 158 and weekly.iloc[-1] == long.iloc[-1] and (lowest < weekly).any()
+    assert daily_trend(series.iloc[:0], 90).empty and len(daily_trend(series.iloc[:1], 0)) == 1
+
+
+@pytest.mark.parametrize("period", ["3M", "YTD", "1R", "Maks."])
+def test_the_sparklines_of_longer_periods_are_not_a_few_corners(live, period):
+    """D-139: 3M used to have 14 points on a tile of 200 px, a year 13."""
+    from ui.data import live_key
+    from ui.portfolio_view import headline_view
+
+    store_quotes(live, moved(base_quotes(live), 40), datetime.now(UTC))
+    key, live_at = live_key(live)
+    state = page_state(live, period)
+    view = headline_view(live, state, key, live_at, datetime.now(UTC))
+    days = (state.end - state.start).days
+    weekdays = np.busday_count(state.start.date(), state.end.date())
+    for label in ("Wartość portfela", "Wynik w okresie", "Czy pobiłeś giełdę?", "Wynik na walutach",
+                  "Wpłacony kapitał", "Zysk do wpłat"):
+        tile = tile_of(view, label)
+        assert len(tile.trend) >= (weekdays - 1 if days <= 366 else days // 7), label
+        shown = tile.series.dropna()
+        assert tile.trend[-1] == pytest.approx(float(shown.iloc[-1]), abs=0.51 if tile.trend_kind == "money" else 1e-4)
+
+
+def test_the_annual_rate_leaves_out_the_first_month(live):
+    """A few days' result on a yearly basis would flatten the rest of the curve (D-139)."""
+    from ui.data import cached_valuation, live_key
+    from ui.portfolio_view import headline_view
+
+    key, live_at = live_key(live)
+    invested = investments(live, cached_valuation(key, WHOLE))[0].total
+    month_after = invested.ne(0).idxmax() + pd.Timedelta(days=30)
+    whole = tile_of(headline_view(live, page_state(live, "Maks."), key, live_at, datetime.now(UTC)),
+                    "Rocznie od początku")
+    assert month_after < whole.series.index[0] <= month_after + pd.Timedelta(days=7)
+    assert "Bez pierwszego miesiąca" in whole.series_note
+    quarter = tile_of(headline_view(live, page_state(live, "3M"), key, live_at, datetime.now(UTC)),
+                      "Rocznie od początku")
+    assert "Bez pierwszego miesiąca" not in quarter.series_note and len(quarter.trend) > 60
 
 
 @pytest.fixture

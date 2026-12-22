@@ -889,7 +889,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a redraw every second recomputes the tiles, the value chart and the positions table each time, even when no new price came (e.g. while the stream is silent, D-075).
 
 ### D-078 "1T" (a week) in the period filter
-- **Date:** 2026-11-18 · **Status:** Accepted; the sparkline of "Dzisiaj" changed by D-117
+- **Date:** 2026-11-18 · **Status:** Accepted; the sparkline of "Dzisiaj" changed by D-117, the points of the other sparklines by D-139
 - **Context:** after "1T" in the enlarged chart (D-076) the user wanted a week in the "Okres" filter too.
 - **Decision:** "1T" between "1D" and "1M" on Portfel, Zwroty and Dywidendy (`ui.data.RANGES`): the last 7 days, measured from the close seven days before the last day, like the other periods. A period of up to 14 days (`DAILY_POINTS_DAYS`) gets daily points instead of weekly ones: the tile sparklines on Portfel and Zwroty and the composition bars ("Wartość na koniec każdego dnia"). "Dzisiaj" keeps its last month of sessions.
 - **Verified in the browser** on demo data: Portfel 11.11–18.11 with daily sparklines and daily composition bars; Zwroty with daily sparklines; smoke tests of all three pages with "1T".
@@ -1048,7 +1048,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a few more Yahoo tickers per update and in the live feed. On a US holiday with Europe open the model holds the ETF flat; on a European holiday with the US open it moves while the real price stands still.
 
 ### D-095 Portfel fills its second row: "Wpłacony kapitał" back, the annual rate from the first day
-- **Date:** 2026-12-14 · **Status:** Accepted (amends the tile list of D-092); "Wpłacony kapitał" and "Zysk do wpłat" without bank accounts by D-102, "Rocznie od początku" by D-103
+- **Date:** 2026-12-14 · **Status:** Accepted (amends the tile list of D-092); "Wpłacony kapitał" and "Zysk do wpłat" without bank accounts by D-102, "Rocznie od początku" by D-103; the first month of its curve left out by D-139
 - **Context:** after D-092 the second row of tiles had two empty places (4 + 2). Seeing the page, the user asked to fill them for now, until the tiles can be chosen (I-003).
 - **Decision:**
   - **Tiles, two rows of four:** "Wartość portfela", "Dzisiaj", "Wynik w okresie", "Czy pobiłeś giełdę?"; then "Wynik na walutach", "Wpłacony kapitał", "Zysk do wpłat", "Rocznie od początku".
@@ -1774,3 +1774,14 @@ Public data sources:
 - **Context:** while releasing 0.18.3 the repository turned out to be public on GitHub, though the README and D-065 called it private. The user confirmed that it should be.
 - **Decision:** the README installs a release with one command, `uv tool install <address of the wheel>`, without signing in to GitHub. The privacy rules stay as they are (D-014): whatever is pushed can be read by anyone at once and may be copied, so the check before a commit matters all the more.
 - **Consequences:** publishing on PyPI is still a decision of its own.
+
+### D-139 Tile sparklines: every weekday up to a year, and as wide as their tile
+- **Date:** 2026-12-23 · **Status:** Accepted (changes the points of D-078; refines D-095, D-072)
+- **Context:** the user found the sparklines of "Wynik w okresie" and "Czy pobiłeś giełdę?" in 3M crude. On Portfel a period over two weeks had a point a week and one over 180 days a point a month: 14 points in 3M, 13 in YTD and 1R, 36 in 3L, on a tile about 200 px wide, next to 85 in 1M and up to 289 in "Dzisiaj". Highs and lows between the points were missing too. Separately, a sparkline kept the width it was first drawn at: after the menu was closed it filled only a part of its tile.
+- **Decision:**
+  - `ui.data.daily_trend`, shared by Portfel and Zwroty: a period up to a year (366 days) has a point every weekday, a longer one a point a week. Weekends are left out, as in 1T and 1M; the first and the last day always stay. 3M has 66 points, a year about 260, three years about 155. 1T and 1M use it only without hourly quotes.
+  - "Rocznie od początku" takes the same steps, in its "Pełny wykres" too, but leaves out the first month after the first deposit: with denser points a few days' result on a yearly basis would flatten the rest of the curve. The chart's note says so. A history under two months shows its last month.
+  - `live_chart.followWidth` watches the width of the chart's own place and has plotly.js redraw it to that width. Plotly's `responsive` option hears only the window, not the menu. The viewer's zoom stays.
+- **Alternatives:** every second or third day in a year, for less data: it misses highs and lows, and the saving is small. Every day in three years too: over a thousand points on 200 px.
+- **Consequences:** a tile sends about 6 KB of data in a year instead of under 1 KB. A redraw with a new price takes as long as before, within the noise of the measurement: 84 → 78 ms in 3M, 83 → 83 in 1R, 88 → 95 in "Maks." (demo data, a PC). The bars of "Skład portfela w czasie" keep their steps.
+- **Testing:** `test_a_daily_sparkline_has_every_weekday_and_a_long_one_every_week`, `test_the_sparklines_of_longer_periods_are_not_a_few_corners`, `test_the_annual_rate_leaves_out_the_first_month`; in the browser on the demo: every period, the menu opened and closed, the window resized, the enlarged chart with a zoom, both themes.

@@ -57,12 +57,12 @@ from finance_analytics.portfolio.valuation import Valuation, market_days
 from ui.charts import area_total, intraday_chart, result_chart
 from ui.components import Kpi
 from ui.data import (
-    DAILY_POINTS_DAYS,
     HOURLY_RANGES,
     HOURLY_TREND,
     ONE_DAY,
     LiveKey,
     cached_valuation,
+    daily_trend,
     day_of,
     history_valuation,
     index_day,
@@ -74,6 +74,7 @@ from ui.data import (
     on_history,
     period_end,
     settled,
+    trend_step,
 )
 from ui.fmt import fmt_date, fmt_money, fmt_money_compact, fmt_pct
 from ui.glossary import G
@@ -84,6 +85,7 @@ from ui.theme import ASSET_CLASS_LABELS, Mode
 RESULT, VALUE = "Wynik", "Wartość"
 INDEX_NAME = "S&P 500 za te same wpłaty"
 INTRADAY_TREND = "15min"  # sparkline points within one day
+MONTH = pd.Timedelta(days=30)
 MOVES = ["value_pln", "fx_pln", "px_pln", "rate_pln", "fx_move", "px_move"]  # what "Po inflacji" scales
 # The axes of 1D, 1T and 1M end "now". Without a new price they move on this often, not on every redraw.
 CLOCK_STEP = "5min"
@@ -379,14 +381,13 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
     # Every tile gets a sparkline over the selected period, so the tiles line up and read alike.
     cumulative_flows = flows.groupby(level=0).sum().reindex(total.index, fill_value=0.0).cumsum()
     span = (end - start).days
-    step = "D" if span <= DAILY_POINTS_DAYS else "W-FRI" if span <= 180 else "ME"
 
     def trend(series: pd.Series, decimals: int = 0) -> list[float]:
         if series.index.tz is not None and hourly:  # every hour (1T, 1M): a few points a day, no weekends
             return weekdays(series.resample(HOURLY_TREND[period]).last().dropna()).round(decimals).tolist()
         if series.index.tz is not None:  # within one day (1D)
             return series.resample(INTRADAY_TREND).last().dropna().round(decimals).tolist()
-        return series[series.index >= start].resample(step).last().dropna().round(decimals).tolist()
+        return daily_trend(series[series.index >= start], span).round(decimals).tolist()
 
     daily_result = total - opening - (cumulative_flows - cumulative_flows.asof(start))
     period_result = daily_result
@@ -605,7 +606,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
             + f". W tym okresie Twój portfel bez wpływu walut zarobił {fmt_pct(vs.own_return)}, a S&P 500 "
               f"{fmt_pct(vs.index_return)} w dolarach."
             + (f" Stan na zamknięcie indeksu z {fmt_date(gap.index[-1])}." if gap.index[-1] < end else ""),
-            trend=gap.resample(step).last().dropna().round(0).tolist(), trend_water=True,
+            trend=trend(gap), trend_water=True,
             series=gap, series_start=start,
             series_note="Twój portfel minus portfel-cień, który za te same wpłaty na inwestycje, w te same dni, "
                         "kupował indeks "
@@ -639,15 +640,23 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
             other_text = f"realnie {fmt_pct(other)}" if other is not None else None
         # The sparkline: the same rate at the end of every step of the period; within one day the last month, day
         # by day, as it hardly moves in a day.
-        since, freq = (end - pd.Timedelta(days=30), "D") if curve is not None else (start, step)
+        since, freq = (end - MONTH, "D") if curve is not None else (start, trend_step(span))
+        # Not in the first month after the first deposit: a few days' result on a yearly basis runs to thousands of
+        # percent and would flatten the rest of the curve (D-139). A history under two months shows its last month.
+        rate_from = min(total.ne(0).idxmax() + MONTH, end - MONTH)
+        first_month_left_out = rate_from > since
+        since = max(since, rate_from)
         history = xirr_history(total.iloc[:-1], flows[flows.index < end], first, freq, since)
         rates = pd.concat([history[history.index < end], pd.Series([rate], index=[end])])
         xirr_tile = Kpi(
             "Rocznie od początku", fmt_pct(rate), delta=other_text, delta_color="off", help=G["xirr_inception"],
-            trend=rates.round(4).tolist(), trend_kind="pct", trend_water=True, series=rates, series_start=since,
+            trend=daily_trend(rates, span).round(4).tolist(), trend_kind="pct", trend_water=True, series=rates,
+            series_start=since,
             series_note="Roczny zwrot (XIRR) od pierwszej wpłaty do końca każdego "
-                        + {"D": "dnia", "W-FRI": "tygodnia"}.get(freq, "miesiąca")
-                        + ". Nie zależy od wybranego okresu: zmienia się tylko z wynikiem i wpłatami.")
+                        + ("dnia" if freq == "D" else "tygodnia")
+                        + ". Nie zależy od wybranego okresu: zmienia się tylko z wynikiem i wpłatami."
+                        + (" Bez pierwszego miesiąca: wynik kilku dni w skali roku nic jeszcze nie mówi."
+                           if first_month_left_out else ""))
     deposits_shown = float(cumulative_flows.asof(shown_day.day))  # in the curves within a day, as `in_curve`
     moments = curve is not None or hcurve is not None  # the curves are moments, not days
     before_shown = pd.Series(dtype=float) if moments else fx_cumulative[fx_cumulative.index <= shown_day.base]
@@ -682,8 +691,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
         market_tile,
         Kpi("Wynik na walutach", fmt_money(fx_total, decimals=0, signed=True) if len(fx_by_currency) else "–",
             delta=None if fx_badges else "brak walut obcych", delta_color="off", badges=fx_badges, help=fx_help,
-            trend=trend(fx_cumulative) if moments
-            else fx_cumulative.resample(step).last().dropna().round(0).tolist(), trend_water=True,
+            trend=trend(fx_cumulative), trend_water=True,
             series=fx_cumulative,
             series_today=None if hcurve is not None else from_today(lambda c: fx_before_shown + invested(c).fx_part),
             series_note="Zysk (+) lub strata (−) na samych kursach walut, narastająco od początku okresu: wartość "
@@ -702,8 +710,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
             series_today=from_today(lambda c: pd.Series(deposits_shown, index=c.total.index), deposits_hours)),
         Kpi("Zysk do wpłat", fmt_pct(uw.current) if uw.current is not None else "–",
             delta=lowest, delta_color="off", help=ratio_help,
-            trend=trend(in_window_ratio, 4) if moments
-            else in_window_ratio.resample(step).last().dropna().round(4).tolist(),
+            trend=trend(in_window_ratio, 4),
             trend_kind="pct", trend_water=True, series=in_window_ratio if curve is not None else daily_ratio,
             series_today=(from_today(lambda c: (invested(c).total - deposits_shown) / deposits_shown, in_window_ratio)
                           if deposits_shown > 0 else None),

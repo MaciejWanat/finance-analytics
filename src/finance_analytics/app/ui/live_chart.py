@@ -84,6 +84,21 @@ function fitRangeButtons(layout, width) {
   if (width < 290) selector.buttons = selector.buttons.filter((button) => button.label !== "6M");
 }
 
+// The chart follows the width of its place: the menu opened or closed, the window resized. Plotly.react alone keeps
+// the width the chart was first drawn at, and Plotly's own `responsive` hears only the window (D-139).
+function followWidth(Plotly, chart) {
+  if (chart.__faWidth) return;
+  let timer = null;
+  chart.__faWidth = new ResizeObserver(() => {
+    clearTimeout(timer);  // once the menu has stopped sliding, not on every frame of it
+    timer = setTimeout(() => {
+      const width = chart.clientWidth, drawn = chart._fullLayout && chart._fullLayout.width;
+      if (chart.isConnected && width && drawn && Math.abs(width - drawn) > 1) Plotly.Plots.resize(chart);
+    }, 100);
+  });
+  chart.__faWidth.observe(chart);
+}
+
 export default function ({ parentElement, data }) {
   let chart = parentElement.querySelector(":scope > .fa-live-chart");
   if (!chart) {
@@ -101,11 +116,12 @@ export default function ({ parentElement, data }) {
     chart.__faNext = null;
     fitRangeButtons(next.layout, chart.clientWidth);
     Plotly.react(chart, next.data, next.layout, data.config).then(() => {
+      followWidth(Plotly, chart);
       if (!(next.layout && next.layout.meta && next.layout.meta.fa_fit_y)) return;
       if (!chart.__faFitListener) {
         chart.__faFitListener = true;
         chart.on("plotly_relayout", (event) => {
-          if (chart.__faFitting) return;  // our own fit
+          if (chart.__faFitting || "autosize" in event) return;  // our own fit, a new width
           const keys = Object.keys(event);
           // A box zoom sets the y-axis too: keep the viewer's choice, also across live redraws. A change of the
           // x-range alone (range buttons, the slider, wheel zoom, double-click) fits the y-axis again.

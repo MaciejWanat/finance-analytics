@@ -14,7 +14,8 @@ has a section with all five fields.
 - `st.plotly_chart` gives a chart a new element ID whenever its figure changes, and its frontend reads the figure only
   on mount: a live redraw removed the chart and drew it from scratch, empty for a frame or two (a blink). Charts in
   live fragments therefore use `ui.live_chart` (`show(..., live=True)`, `show_spark`, `show_detail`): one chart per
-  key, updated in place with `Plotly.react`, plotly.js served locally from the app's `static/` folder (D-072).
+  key, updated in place with `Plotly.react`, plotly.js served locally from the app's `static/` folder (D-072). It
+  follows the width of its place in the browser alone, without a rerun (`followWidth`, D-139).
   While a fragment runs, its elements are not dimmed (CSS in `ui.components`); a full run still dims and shows
   "Przeliczam…".
 - A fragment must draw all of its elements on every run; what it does not draw disappears. So "redraw only when
@@ -105,8 +106,9 @@ Profiled times are about 1.5–2× the real ones.
     (one `isin` each); in 1D instead its 5-minute version (`benchmark.compare_day`, from the
     S&P 500's saved quotes, in the same read of `intraday_quotes` as the portfolio's, D-091) and the currency
     tile from the 5-minute rows (one group-by); "Rocznie od początku" (D-095): one XIRR from the first day to
-    today (two with the CPI factor), its earlier points cached per data version (`xirr_history`: a few dozen days
-    solved together, ~2 ms, D-135; at most one per day of the last month in 1D); eight sparklines (plain
+    today (two with the CPI factor), its earlier points cached per data version (`xirr_history`: every day of
+    a period up to a year, else every week, without the first month, D-139; solved together, up to ~8 ms on the demo,
+    D-135); eight sparklines (`ui.data.daily_trend`: every weekday up to a year, else every week, D-139; plain
     dicts, drawn on every run); one main chart, written to JSON once per view (`live_chart.ReadyFigure`)
     (D-092): "Wynik" (`charts.result_chart`) or "Wartość" (`charts.area_total`, in 1D `charts.intraday_chart`), with
     the shadow S&P 500 line when its switch is on, and each line's return since the period start in the hover (the
@@ -135,7 +137,8 @@ Profiled times are about 1.5–2× the real ones.
     (`today_result` for the day and its base close, then `today.position_day_returns`, two group-bys). The table and
     its search are drawn on every run.
 - **Sent to the browser:** per `headline()` run: eight KPI tiles in two rows of four (D-092, D-095), with sparklines
-  (~3.5 KB each; "Dzisiaj" up to ~14 KB late in the day, a point every 5 minutes, D-117) and the main chart (~44 KB
+  (~3.5 KB each and up to ~6 KB more in YTD and 1R, D-139; "Dzisiaj" up to ~14 KB late in the day, a point every
+  5 minutes, D-117) and the main chart (~44 KB
   on Maks.). Per `positions()` run: the holdings table (~55 KB with 26 positions), every row shown (D-082). Whole page ~142 KB
   (Maks.), ~117 KB (1D), measured before D-092 (one chart fewer since, and the allocation is plain HTML instead of a chart, D-096). The main chart, the
   sparklines and the "Pełny wykres" dialog are live charts
@@ -159,7 +162,8 @@ Profiled times are about 1.5–2× the real ones.
   (`_figures`, 8 entries shared by every tab, none holding a valuation, D-135). **The key must name everything the
   figures depend on:** the live key (data version with the CPI, live quotes, day), the period with its start and end,
   in 1D the day's window, and in 1D, 1T and 1M the saved quotes (`market.intraday.version`) and the clock in steps of 5
-  minutes. The composition's bars are kept per key, "Podział" and theme (`_composition_bars`).
+  minutes. The composition's bars are kept per key, "Podział" and theme (`_composition_bars`). The tiles' sparklines
+  have the points of Portfel's (`ui.data.daily_trend`, D-139).
   When something did change: live valuation (`apply_live`), TWR and XIRR for the portfolio and each account,
   drawdowns, monthly returns heatmap, attribution (prices × currencies × other), the composition over time
   ("Skład portfela w czasie", `ui.data.composition` of every day, then bars per day, week or month; moved from

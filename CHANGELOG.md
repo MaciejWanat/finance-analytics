@@ -6,6 +6,18 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The small charts in the tiles of Portfel and Zwroty have a point every weekday in 3M, YTD and 1R, and every week in 3L
+  and "Maks.". They had one a week or a month, so 3M was drawn from 14 points and a year from 13 (D-139).
+- "Rocznie od początku": its curve starts a month after the first deposit, as the result of the first days on a yearly
+  basis says nothing yet and flattened the rest (D-139).
+
+### Fixed
+
+- Charts on Portfel follow the width of their place when the menu is opened or closed or the window is resized; they
+  kept the width they were first drawn at (D-139).
+
 ## [0.18.3] - 2026-12-22
 
 ### Changed

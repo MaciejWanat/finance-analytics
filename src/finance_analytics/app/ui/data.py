@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -69,7 +70,8 @@ ONE_DAY = "1D"  # the day of the "Dzisiaj" tile, every 5 minutes (D-070)
 HOURLY_RANGES = ("1T", "1M")  # every hour, from the hourly bars (D-097)
 # Sparkline points of the hourly ranges: a few per day is all a tile's width shows.
 HOURLY_TREND = {"1T": "2h", "1M": "6h"}
-DAILY_POINTS_DAYS = 14  # a period this short (1T) gets daily points in sparklines and bars, not weekly (D-078)
+DAILY_POINTS_DAYS = 14  # a period this short (1T) gets daily composition bars, not weekly (D-078)
+DAILY_TREND_DAYS = 366  # a period up to this long (1R) gets daily points in sparklines, a longer one weekly (D-139)
 # The portfolio filter of Portfel (D-085, D-087): asset classes and instruments, kept in the session.
 FILTER_CLASSES = "filter_classes"
 FILTER_SYMBOLS = "filter_symbols"
@@ -161,6 +163,24 @@ def period_start(
         "Maks.": first,
     }[period]
     return max(start, first)
+
+
+def trend_step(days: int) -> str:
+    """How often a sparkline of daily data over `days` has a point (D-139)."""
+    return "D" if days <= DAILY_TREND_DAYS else "W-FRI"
+
+
+def daily_trend(series: pd.Series, days: int, how: str = "last") -> pd.Series:
+    """Sparkline points of daily data over a period of `days` (D-139): every weekday up to a year, then one a week
+    (`how`: which value of the week). A tile is about 200 px wide, so fewer points than that draw visible corners.
+    Without weekends, like the hourly periods; the first and the last day always stay: the start and today."""
+    step = trend_step(days)
+    if step != "D":
+        return getattr(series.resample(step), how)().dropna()
+    series = series.dropna()
+    keep = np.asarray(series.index.day_of_week < 5).copy()
+    keep[:1] = keep[-1:] = True
+    return series[keep]
 
 
 def require_database(settings: Settings) -> None:
