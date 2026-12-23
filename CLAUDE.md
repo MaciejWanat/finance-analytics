@@ -152,6 +152,8 @@ report, never from memory.
     - `portfolio_view.py`: the figures of Portfel, computed apart from drawing them and kept until something in their key
       changes (D-111): a new input must join `_view_key`;
     - `wealth_forms.py`: the forms of "Majątek": adding, changing and removing items and debts (D-146);
+    - `saved_rows.py`: the editable table of a CSV file kept by hand (Gotówka, Majątek), built from the file, never
+      from the database (D-152);
     - `manual_data.py`: CSV download, template and validated upload for the manual files (on "Importy").
 - `scripts/`: standalone tools (inspector, privacy check, `build_places.py`). Standard library plus openpyxl only; `bench_pages.py` (page and
   redraw times on demo data, no network) uses the app itself.

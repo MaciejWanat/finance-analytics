@@ -293,14 +293,25 @@ def _wealth_sources(settings: Settings) -> list[Path]:
     return [path for path in _wealth_candidates(settings) if path.exists()]
 
 
+def _edited(settings: Settings, files: dict[Path, int]) -> bool:
+    """Whether any of `files` (path -> parser version) differs from what the last sync read: changed, new or gone."""
+    names = {path: path.relative_to(settings.data_dir).as_posix() for path in files}
+    current = {names[path]: (_sha256(path), version) for path, version in files.items() if path.exists()}
+    with closing(connect(settings.db_path)) as conn:
+        rows = conn.execute("SELECT path, sha256, parser_version FROM source_files "
+                            f"WHERE path IN ({', '.join('?' * len(names))})", list(names.values()))
+        return current != {path: (sha256, version) for path, sha256, version in rows}
+
+
 def wealth_changed(settings: Settings) -> bool:
     """Whether the files of "Majątek" were edited by hand since the last sync. Cheap: two small files (D-151)."""
-    current = {path.relative_to(settings.data_dir).as_posix(): (_sha256(path), asset_files.ASSETS_PARSER_VERSION)
-               for path in _wealth_sources(settings)}
-    names = [path.relative_to(settings.data_dir).as_posix() for path in _wealth_candidates(settings)]
-    with closing(connect(settings.db_path)) as conn:
-        rows = conn.execute("SELECT path, sha256, parser_version FROM source_files WHERE path IN (?, ?)", names)
-        return current != {path: (sha256, version) for path, sha256, version in rows}
+    return _edited(settings, dict.fromkeys(_wealth_candidates(settings), asset_files.ASSETS_PARSER_VERSION))
+
+
+def cash_changed(settings: Settings) -> bool:
+    """The same for "Gotówka": the balances, and the accounts they belong to (D-152)."""
+    return _edited(settings, {settings.accounts_file: 1,
+                              cash_files.cash_file(settings.manual_dir): cash_files.CASH_PARSER_VERSION})
 
 
 def sync(settings: Settings, *, force: bool = False) -> SyncResult:

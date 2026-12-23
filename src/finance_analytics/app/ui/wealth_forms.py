@@ -6,13 +6,11 @@ it is valued (`sources.assets.AUTO_FIELDS`).
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
 
 from finance_analytics import reports
@@ -24,6 +22,7 @@ from finance_analytics.sources.sync import sync
 from ui.components import section
 from ui.fmt import fmt_date, fmt_money, fmt_number, plural
 from ui.glossary import G
+from ui.saved_rows import saved_rows_editor, unique_labels
 
 EARLIEST = date(1900, 1, 1)  # date fields would otherwise reach only ten years back
 KIND_LABELS = {
@@ -77,9 +76,7 @@ def number(value: float | None) -> Decimal | None:
 
 def labels_of(items: asset_files.ItemsResult) -> dict[str, str]:
     """Item id -> its name, with the id when two hand-written items share a name."""
-    every = [*items.assets, *items.debts]
-    names = [item.name for item in every]
-    return {item.id: item.name if names.count(item.name) == 1 else f"{item.name} ({item.id})" for item in every}
+    return unique_labels({item.id: item.name for item in [*items.assets, *items.debts]})
 
 
 # ------------------------------------------------------------------------------------------ offers
@@ -538,57 +535,21 @@ def amounts_editor(settings: Settings, items: asset_files.ItemsResult) -> None:
             "zaznaczając go i klikając ikonę kosza. Na koniec kliknij „Zapisz zmiany”.", help=G["wealth_edit"])
     values_path = paths(settings)[1]
     names = labels_of(items)
-    ids = {label: item_id for item_id, label in names.items()}
-    # From the file itself, not from the database: saving replaces the whole file, so a row it has and the table does
-    # not would be lost (D-151). A file changed meanwhile gives a new table, never edits applied to other rows.
     found = asset_files.read_amounts(values_path, items.ids, date.today())
-    rows = sorted(found.amounts, key=lambda a: (a.day, names[a.item_id]))
-    original = pd.DataFrame([(names[a.item_id], a.day, float(a.amount), a.note) for a in rows],
-                            columns=["item", "day", "value", "notes"]).astype({"value": float})
-    file_errors = found.errors
-    edit_round = st.session_state.get("wealth_edit_round", 0)
-    content = hashlib.sha256(values_path.read_bytes() if values_path.exists() else b"").hexdigest()[:12]
-    edited = st.data_editor(
-        original, key=f"wealth_editor_{edit_round}_{content}", num_rows="dynamic", hide_index=True, width="stretch",
-        disabled=bool(file_errors),
-        column_config={
-            "item": st.column_config.SelectboxColumn("Składnik albo dług", options=list(ids), required=True),
+    saved_rows_editor(
+        values_path, [(a.item_id, a.day, a.amount, a.note) for a in found.amounts], found.errors, names,
+        state="wealth", what=("wartości", "wartościami"),
+        columns={
+            "item": st.column_config.SelectboxColumn("Składnik albo dług", options=list(names.values()),
+                                                     required=True),
             "day": st.column_config.DateColumn("Data", format="DD.MM.YYYY", min_value=EARLIEST,
                                                max_value=date.today(), required=True, help=G["wealth_date"]),
             "value": st.column_config.NumberColumn("Kwota (całość, w walucie)", format="%.2f", min_value=0.0,
                                                    required=True, help=G["wealth_amount"]),
-            "notes": st.column_config.TextColumn("Notatka", max_chars=120),
         },
+        check=lambda rows: asset_files.check_table(rows, items.ids, date.today()),
+        write=asset_files.write_amounts, saved=lambda message: run_sync(settings, message),
     )
-    changed = not edited.reset_index(drop=True).equals(original)
-    before = st.session_state.get("wealth_edited")  # what the last run showed: the round, the file, unsaved edits
-    st.session_state["wealth_edited"] = (edit_round, content, changed)
-    if before and before[0] == edit_round and before[1] != content and before[2]:
-        st.warning("Plik z wartościami zmienił się, zanim zapisano zmiany w tabeli, więc wczytano go na nowo. Wprowadź "
-                   "je jeszcze raz.", icon=":material/warning:")
-    if file_errors:
-        st.warning("Plik z wartościami ma błędne wiersze (szczegóły na dole strony). Popraw je w pliku CSV albo wgraj "
-                   "plik na stronie Importy; do tego czasu edycja w tabeli jest wyłączona, żeby ich nie skasować.",
-                   icon=":material/warning:")
-    with st.container(horizontal=True):
-        save = st.button("Zapisz zmiany", type="primary", icon=":material/save:",
-                         disabled=not changed or bool(file_errors))
-        undo = st.button("Cofnij zmiany", icon=":material/undo:", disabled=not changed)
-    if save:
-        rows = [(ids.get(r.item), r.day if pd.notna(r.day) else None, r.value,
-                 r.notes if isinstance(r.notes, str) else "") for r in edited.itertuples(index=False)]
-        clean, errors = asset_files.check_table(rows, items.ids, date.today())
-        if errors:
-            for message in errors:
-                show_error(message)
-        else:
-            asset_files.write_amounts(values_path, clean)
-            st.session_state["wealth_edit_round"] = edit_round + 1
-            run_sync(settings, f"Zapisano wartości: {plural(len(clean), 'wiersz', 'wiersze', 'wierszy')}.")
-    if undo:
-        st.session_state["wealth_edit_round"] = edit_round + 1
-        st.rerun()
-    st.caption(f"Plik `{values_path}`.")
 
 
 def valuation_changes(item: asset_files.AssetConfig, method: str, values: dict[str, object]) -> dict[str, object]:

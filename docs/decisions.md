@@ -1980,8 +1980,20 @@ Public data sources:
   - **"Pobierz ceny"** stays after a failed first download, and also fetches the prices of gold already sold.
 - **Testing:** one test for each of these.
 
+### D-152 "Gotówka": saving the table of balances loses no row of the file
+- **Date:** 2026-12-23 · **Status:** Accepted (R-007; adds to D-053, follows D-151)
+- **Context:** the table of "Zapisane salda" was filled from the database, and saving it replaces `cash_balances.csv`. So a save silently deleted the rows the database did not have: one dated in the future, which the sync skips, and one added to the file by hand since the last sync. The review of D-151 found the same on "Majątek".
+- **Decision:**
+  - The table is built from the file, read with today's date. A row dated in the future is therefore a bad row, and any bad row locks the table, as in D-053.
+  - "Gotówka" syncs when it opens and `cash_balances.csv` or `accounts.yaml` differs from the last sync (`sync.cash_changed`). The accounts count too: a balance added by hand may belong to an account added by hand.
+  - A file changed while the table is open is read again and the edits are asked for once more. The click on "Zapisz zmiany" that comes after such a change saves nothing.
+  - Two accounts with the same name and currency, possible only in a file edited by hand, are shown with their ids.
+  - Both pages use one table, `ui/saved_rows.py`.
+- **Consequences:** while the file has a row dated in the future, balances are changed only with the form or in the file.
+- **Testing:** both lost rows, a file changed before the click, and accounts with one name, on the page with a stand-in for typing into the table; each test fails on the old page.
+
 ### D-155 "Majątek": the price of a car from offers, read on a click
-- **Date:** 2026-12-23 · **Status:** Accepted by the user (R-022; supersedes the car row of D-146 and the link of D-150, revisits Q-014). D-152 to D-154 belong to work on other branches
+- **Date:** 2026-12-23 · **Status:** Accepted by the user (R-022; supersedes the car row of D-146 and the link of D-150, revisits Q-014).
 - **Context:** the user pointed out that Otomoto's terms allow reading offers with a program. Point 16 (in force since 2026-02-01) allows taking and reusing "an insubstantial part" of the list, but not repeated and systematic downloads; point 15 asks for consent for downloading materials. Art. 7 of the act on the protection of databases (Dz.U. 2024 poz. 1769) says that the owner of a public database cannot forbid taking an insubstantial part, and that a contract saying otherwise is void in this. This is our reading, not legal advice.
 - **Decision:**
   - **Only a click asks** ("Sprawdź ceny ofert"): never a page that opens, the daily update, "Pobierz ceny" or a command. As an explicit request it works in offline mode too (D-031).

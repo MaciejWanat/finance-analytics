@@ -7,7 +7,6 @@ and live quotes (`ui.data.load_net_worth`); the change of the period and the fig
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import replace
 from datetime import date
 
@@ -29,6 +28,7 @@ from ui.components import (
 from ui.data import DAILY_POINTS_DAYS, daily_trend, load_net_worth, period_start, require_database
 from ui.fmt import fmt_date, fmt_money, fmt_money_compact, fmt_number, fmt_pct, plural
 from ui.glossary import G
+from ui.saved_rows import sync_edited_files
 from ui.theme import WEALTH_GROUP_LABELS, wealth_colors
 from ui.wealth_forms import KIND_LABELS, OFFERS_MARK, SQUARE_METRES, area_names, forms, paths
 
@@ -39,7 +39,7 @@ from finance_analytics.portfolio.appraisal import Appraisal
 from finance_analytics.portfolio.net_worth import explain_change
 from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources.places import counties, place_label
-from finance_analytics.sources.sync import sync, wealth_changed
+from finance_analytics.sources.sync import wealth_changed
 
 PERIODS = ["1M", "3M", "YTD", "1R", "3L", "Maks."]
 VIEWS = ["Netto", "Skład"]
@@ -255,12 +255,7 @@ with message_slot():
             st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
                        icon=":material/warning:")
 
-if wealth_changed(settings):  # edited by hand: the forms read the files, so the figures must come from them too
-    try:
-        sync(settings)
-    except (ValueError, OSError, sqlite3.Error) as exc:
-        st.warning(f"Nie udało się wczytać zmian z plików, więc liczby są sprzed nich: {exc}",
-                   icon=":material/warning:")
+sync_edited_files(settings, wealth_changed(settings))
 items = asset_files.load_items(items_path)
 v, nw, estimates = load_net_worth(settings)
 unread = reports.wealth_without_prices(settings.db_path)

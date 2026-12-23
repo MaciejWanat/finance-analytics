@@ -158,7 +158,7 @@ Profiled times are about 1.5–2× the real ones.
 - **Inputs:** `load_net_worth` (the valuation with live quotes, `net_worth.load_wealth` and the downloaded public
   prices), `wealth_items`, `wealth_amounts`, `wealth_issues`, `bank_accounts`, `property_areas` (the county of the add,
   change and explanation blocks of a flat); the files `config/assets.yaml` and `manual/asset_values.csv` for the forms
-  and the editable table (`ui/wealth_forms.py`); `resources/places.csv` for counties and communes.
+  (`ui/wealth_forms.py`) and the editable table (`ui/saved_rows.py`); `resources/places.csv` for counties and communes.
 - **Computed once per data version:** the valued history (`_history`); the estimates of automatic items (`_appraisals`),
   keyed by the downloaded prices (`appraisal_version`, the gold price among them), the items and amounts
   (`wealth_version`) and the day; the net worth day by day (`_net_worth`), whose key has all of these and the live
@@ -287,10 +287,12 @@ Profiled times are about 1.5–2× the real ones.
 
 ## Gotówka (`views/cash.py`)
 
-- **Refresh:** full run on load and after an edit of `manual/cash_balances.csv` (form or upload, then `sync` and
-  `st.rerun()`). No timer.
-- **Inputs:** `bank_accounts`, `cash_snapshots`, `cash_issues`, `load_valuation` (bank rows of the valuation, live
-  rates on the last day in online mode).
+- **Refresh:** full run on load and after an edit of `manual/cash_balances.csv` (form, table or upload, then `sync` and
+  `st.rerun()`). No timer. Each run hashes `cash_balances.csv` and `accounts.yaml` and syncs first when they were edited
+  by hand since the last sync (`cash_changed`, D-152).
+- **Inputs:** `bank_accounts`, `cash_snapshots`, `cash_issues`, `account_kinds`, `load_valuation` (bank rows of the
+  valuation, live rates on the last day in online mode); the file `manual/cash_balances.csv` for the editable table
+  (`ui/saved_rows.py`).
 - **Computed once per data version:** the valued history (`_history`).
 - **Computed on every redraw:** live valuation (`apply_live`, only on a full run here), balances per account and
   currency, charts.
