@@ -1979,3 +1979,15 @@ Public data sources:
   - **The daily update** counts its own last run in this process too. With only "Majątek" and no portfolio nothing newer is written to `fetch_log`, and it would start again every few seconds.
   - **"Pobierz ceny"** stays after a failed first download, and also fetches the prices of gold already sold.
 - **Testing:** one test for each of these.
+
+### D-152 "Gotówka": saving the table of balances loses no row of the file
+- **Date:** 2026-12-23 · **Status:** Accepted (R-007; adds to D-053, follows D-151)
+- **Context:** the table of "Zapisane salda" was filled from the database, and saving it replaces `cash_balances.csv`. So a save silently deleted the rows the database did not have: one dated in the future, which the sync skips, and one added to the file by hand since the last sync. The review of D-151 found the same on "Majątek".
+- **Decision:**
+  - The table is built from the file, read with today's date. A row dated in the future is therefore a bad row, and any bad row locks the table, as in D-053.
+  - "Gotówka" syncs when it opens and `cash_balances.csv` or `accounts.yaml` differs from the last sync (`sync.cash_changed`). The accounts count too: a balance added by hand may belong to an account added by hand.
+  - A file changed while the table is open is read again and the edits are asked for once more. The click on "Zapisz zmiany" that comes after such a change saves nothing.
+  - Two accounts with the same name and currency, possible only in a file edited by hand, are shown with their ids.
+  - Both pages use one table, `ui/saved_rows.py`.
+- **Consequences:** while the file has a row dated in the future, balances are changed only with the form or in the file.
+- **Testing:** both lost rows, a file changed before the click, and accounts with one name, on the page with a stand-in for typing into the table; each test fails on the old page.

@@ -12,13 +12,14 @@ from ui.components import Kpi, empty_state, kpi_row, message_slot, page_header, 
 from ui.data import load_valuation, require_database
 from ui.fmt import fmt_date, fmt_money_compact, plural
 from ui.glossary import G
+from ui.saved_rows import saved_rows_editor, sync_edited_files, unique_labels
 from ui.theme import color_map
 
 from finance_analytics import reports
 from finance_analytics.config import get_settings
 from finance_analytics.sources import accounts as account_files
 from finance_analytics.sources import cash as cash_files
-from finance_analytics.sources.sync import sync
+from finance_analytics.sources.sync import cash_changed, sync
 
 STALE_DAYS = 30
 
@@ -94,6 +95,7 @@ with message_slot():
             st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
                        icon=":material/warning:")
 
+sync_edited_files(settings, cash_changed(settings))
 accounts = reports.bank_accounts(settings.db_path)
 snapshots = reports.cash_snapshots(settings.db_path)
 issues = reports.cash_issues(settings.db_path)
@@ -223,50 +225,23 @@ st.caption(":material/table_view: Salda możesz też pobrać i wgrać jako plik 
 
 section("Zapisane salda", "Kliknij komórkę, żeby ją zmienić. Wiersz dodasz na dole tabeli, a usuniesz, zaznaczając "
         "go i klikając ikonę kosza. Na koniec kliknij „Zapisz zmiany”.", help=G["balance_edit"])
-options = dict(zip(accounts["alias"] + " (" + accounts["currency"] + ")", accounts["id"], strict=True))
-names = {v: k for k, v in options.items()}
-original = snapshots.sort_values(["date", "account"]).assign(
-    konto=lambda d: d["account_id"].map(names), data=lambda d: d["date"].dt.date,
-    saldo=lambda d: d["balance"].astype(float), notatka=lambda d: d["note"].fillna(""),
-)[["konto", "data", "saldo", "notatka"]].reset_index(drop=True)
-file_errors = cash_files.read_snapshots(csv_path, reports.account_kinds(settings.db_path)).errors
-edit_round = st.session_state.get("cash_edit_round", 0)
-edited = st.data_editor(
-    original, key=f"cash_editor_{edit_round}", num_rows="dynamic", hide_index=True, width="stretch",
-    disabled=bool(file_errors),
-    column_config={
-        "konto": st.column_config.SelectboxColumn("Konto", options=list(options), required=True,
-                                                  help=G["bank_account"]),
-        "data": st.column_config.DateColumn("Data salda", format="DD.MM.YYYY", max_value=date.today(),
-                                            required=True, help=G["balance_snapshot"]),
-        "saldo": st.column_config.NumberColumn("Saldo (waluta konta)", format="%.2f", required=True,
+names = unique_labels(dict(zip(accounts["id"], accounts["alias"] + " (" + accounts["currency"] + ")", strict=True)))
+kinds = reports.account_kinds(settings.db_path)
+found = cash_files.read_snapshots(csv_path, kinds, date.today())
+saved_rows_editor(
+    csv_path, [(s.account_id, s.day, s.balance, s.note) for s in found.snapshots], found.errors, names,
+    state="cash", what=("salda", "saldami"),
+    columns={
+        "item": st.column_config.SelectboxColumn("Konto", options=list(names.values()), required=True,
+                                                 help=G["bank_account"]),
+        "day": st.column_config.DateColumn("Data salda", format="DD.MM.YYYY", max_value=date.today(),
+                                           required=True, help=G["balance_snapshot"]),
+        "value": st.column_config.NumberColumn("Saldo (waluta konta)", format="%.2f", required=True,
                                                help=G["balance"]),
-        "notatka": st.column_config.TextColumn("Notatka", max_chars=120),
     },
+    check=lambda rows: cash_files.check_table(rows, kinds, date.today()),
+    write=cash_files.write_snapshots, saved=run_sync,
 )
-changed = not edited.reset_index(drop=True).equals(original)
-if file_errors:
-    st.warning("Plik z saldami ma błędne wiersze (szczegóły na dole strony). Popraw je w pliku CSV albo wgraj plik "
-               "na stronie Importy; do tego czasu edycja w tabeli jest wyłączona, żeby ich nie skasować.",
-               icon=":material/warning:")
-with st.container(horizontal=True):  # buttons sized to their labels, side by side
-    save = st.button("Zapisz zmiany", type="primary", icon=":material/save:", disabled=not changed or bool(file_errors))
-    undo = st.button("Cofnij zmiany", icon=":material/undo:", disabled=not changed)
-if save:
-    rows = [(options.get(r.konto), r.data if pd.notna(r.data) else None, r.saldo,
-             r.notatka if isinstance(r.notatka, str) else "") for r in edited.itertuples(index=False)]
-    clean, errors = cash_files.check_table(rows, reports.account_kinds(settings.db_path), date.today())
-    if errors:
-        for message in errors:
-            st.error(message, icon=":material/error:")
-    else:
-        cash_files.write_snapshots(csv_path, clean)
-        st.session_state["cash_edit_round"] = edit_round + 1
-        run_sync(f"Zapisano salda: {plural(len(clean), 'wiersz', 'wiersze', 'wierszy')}.")
-if undo:
-    st.session_state["cash_edit_round"] = edit_round + 1
-    st.rerun()
-st.caption(f"Plik `{csv_path}`.")
 
 notes = list(v.cash_warnings)  # only notes about bank cash; positions have their own pages
 if notes or not issues.empty:
