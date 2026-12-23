@@ -262,6 +262,6 @@ def append_lot(path: Path, account_id: str, series: str, purchase: date, quantit
     append_row(path, LOT_COLUMNS, [account_id, series, purchase.isoformat(), quantity, note])
 
 
-def delete_row(path: Path, row: int) -> bool:
-    """Remove data row `row` (as numbered by read_lots) from bonds.csv. Returns whether it existed."""
-    return _delete_row(path, row)
+def delete_lot(path: Path, lot: BondLot) -> bool:
+    """Remove `lot` from bonds.csv, only if its row still holds this very purchase (D-153). Returns whether it did."""
+    return lot in read_lots(path, {lot.series}).lots and _delete_row(path, lot.row)

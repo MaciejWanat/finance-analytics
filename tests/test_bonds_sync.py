@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -80,9 +81,14 @@ def test_append_and_delete_rows(tmp_path):
     path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")  # a blank line in the middle
     files.append_lot(path, "pko", "EDO0334", date(2024, 3, 12), 5)
     assert [lot.series for lot in files.read_lots(path, KNOWN).lots] == ["EDO0735", "COI0929", "EDO0334"]
-    assert files.delete_row(path, 2)
+    first, second, third = files.read_lots(path, KNOWN).lots
+    assert files.delete_lot(path, second)
     assert [(lot.row, lot.series) for lot in files.read_lots(path, KNOWN).lots] == [(1, "EDO0735"), (2, "EDO0334")]
-    assert not files.delete_row(path, 7)
+    before = path.read_bytes()
+    assert not files.delete_lot(path, second)  # row 2 holds another purchase now
+    assert not files.delete_lot(path, third)  # there is no row 3 any more
+    assert not files.delete_lot(path, replace(first, note="b"))
+    assert path.read_bytes() == before
 
 
 def test_yaml_overrides_add_series_and_rates(tmp_path):

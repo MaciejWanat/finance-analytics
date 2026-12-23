@@ -12,6 +12,7 @@ from ui.components import Kpi, empty_state, kpi_row, message_slot, page_header, 
 from ui.data import require_database
 from ui.fmt import fmt_date, fmt_money, fmt_money_compact, fmt_pct, plural
 from ui.glossary import G
+from ui.saved_rows import sync_edited_files
 
 from finance_analytics import reports
 from finance_analytics.config import get_settings
@@ -19,7 +20,7 @@ from finance_analytics.portfolio import bonds as bond_math
 from finance_analytics.portfolio import inflation
 from finance_analytics.portfolio.valuation import MODEL_VERSION, BondInputs, data_version, load_inputs
 from finance_analytics.sources import bonds as bond_files
-from finance_analytics.sources.sync import sync
+from finance_analytics.sources.sync import bonds_changed, sync
 
 RATE_SOURCE = {
     bond_math.RATE_FIRST: "oficjalna", bond_math.RATE_FIXED: "oficjalna", bond_math.RATE_OFFICIAL: "oficjalna",
@@ -48,6 +49,19 @@ def run_sync(message: str) -> None:
     result = sync(settings)
     st.session_state["bonds_message"] = (message, result.errors)
     st.rerun()
+
+
+def refuse_delete() -> None:
+    """Forget the chosen purchase and the question about it: the file no longer holds it in that row (D-153)."""
+    st.session_state.pop("bond_choice", None)
+    st.session_state.pop("bond_delete", None)
+    st.session_state["bond_delete_refused"] = True
+
+
+def refusal_message(advice: str = "") -> None:
+    with message_slot():
+        if st.session_state.pop("bond_delete_refused", False):
+            st.warning(f"Plik `bonds.csv` zmienił się, więc niczego nie usunięto.{advice}", icon=":material/warning:")
 
 
 def purchase_form(known: set[str], accounts: pd.DataFrame) -> None:
@@ -85,8 +99,8 @@ with message_slot():
             st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
                        icon=":material/warning:")
 
-if reports.bond_series(settings.db_path).empty:
-    sync(settings)  # a database synced before bonds existed: build the bond tables now (local, no network)
+# Also a database synced before bonds existed: its bond tables are built now (local, no network).
+sync_edited_files(settings, bonds_changed(settings) or reports.bond_series(settings.db_path).empty)
 version = data_version(settings.db_path)
 known = set(reports.bond_series(settings.db_path)["series"])
 accounts = reports.bond_accounts(settings.db_path)
@@ -106,6 +120,17 @@ for lot in lots.itertuples(index=False):
     statuses.append(status)
 held = [(lot, s) for lot, s in zip(lots.itertuples(index=False), statuses, strict=True) if s is not None]
 
+# The saved purchases by their row in bonds.csv. What the user picks ("bond_choice") and is asked about ("bond_delete")
+# is kept as a purchase, never as a row number: after an edit of the file the row may hold another one.
+saved = {
+    int(r.row_no): bond_files.BondLot(int(r.row_no), r.account_id, r.series, r.purchase_date.date(), int(r.quantity),
+                                      r.note if isinstance(r.note, str) else "")
+    for r in lots.itertuples(index=False)
+}
+picked = [lot for key in ("bond_choice", "bond_delete") if (lot := st.session_state.get(key)) is not None]
+if any(not held or saved.get(lot.row) != lot for lot in picked):
+    refuse_delete()
+
 if not held:
     empty_state(
         "Nie masz jeszcze obligacji",
@@ -115,6 +140,7 @@ if not held:
         steps=["Sprawdź serię w historii rachunku w serwisie obligacji (np. EDO0736).",
                "Wpisz ją z datą zakupu i liczbą sztuk w formularzu poniżej."],
     )
+    refusal_message()
     purchase_form(known, accounts)
     if not lots.empty:
         st.caption(f"Wszystkie zapisane obligacje ({len(lots)}) są już wykupione.")
@@ -263,6 +289,7 @@ with st.expander(":material/rule: Parametry Twoich serii"):
 # ------------------------------------------------------------------------------------------ add / edit
 purchase_form(known, accounts)
 
+refusal_message(" Wybierz wiersz jeszcze raz.")
 with st.expander(f":material/list: Zapisane zakupy ({len(lots)})"):
     st.caption(f"Plik `{csv_path}`. Usuń wiersz, jeśli wpisałeś go przez pomyłkę.")
     listing = lots.assign(purchase=lots["purchase_date"].map(fmt_date))
@@ -274,23 +301,25 @@ with st.expander(f":material/list: Zapisane zakupy ({len(lots)})"):
         helps={"series": G["bond_series"], "quantity": G["bond_quantity"]},
     )
     labels = {int(r.row_no): f"wiersz {r.row_no}: {r.series}, {plural(int(r.quantity), 'sztuka', 'sztuki', 'sztuk')}, "
-              f"{fmt_date(r.purchase_date)}" for r in lots.itertuples(index=False)}
+              f"{fmt_date(r.purchase_date)}, {r.account}" for r in lots.itertuples(index=False)}
     left, right = st.columns([3, 1], vertical_alignment="bottom")
     chosen = left.selectbox("Wiersz do usunięcia", list(labels), format_func=labels.get, index=None,
                             placeholder="Wybierz wiersz")
+    st.session_state["bond_choice"] = saved.get(chosen)
     if right.button("Usuń", icon=":material/delete:", disabled=chosen is None):
-        st.session_state["bond_delete"] = chosen
+        st.session_state["bond_delete"] = saved[chosen]
     pending = st.session_state.get("bond_delete")
-    if pending is not None and pending in labels:
-        st.warning(f"Usunąć {labels[pending]} z pliku bonds.csv? Tego nie da się cofnąć w aplikacji.",
+    if pending is not None:
+        st.warning(f"Usunąć {labels[pending.row]} z pliku bonds.csv? Tego nie da się cofnąć w aplikacji.",
                    icon=":material/warning:")
         yes, no, _ = st.columns([1, 1, 4])
         if yes.button("Tak, usuń", type="primary"):
+            if not bond_files.delete_lot(csv_path, pending):
+                refuse_delete()
+                st.rerun()
+            st.session_state.pop("bond_choice", None)
             st.session_state.pop("bond_delete", None)
-            if bond_files.delete_row(csv_path, pending):
-                run_sync(f"Usunięto {labels[pending]}.")
-            else:
-                st.error("Nie znaleziono tego wiersza w pliku; odśwież stronę.", icon=":material/error:")
+            run_sync(f"Usunięto {labels[pending.row]}.")
         if no.button("Anuluj"):
             st.session_state.pop("bond_delete", None)
             st.rerun()

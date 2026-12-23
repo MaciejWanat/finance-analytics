@@ -1991,3 +1991,14 @@ Public data sources:
   - Both pages use one table, `ui/saved_rows.py`.
 - **Consequences:** while the file has a row dated in the future, balances are changed only with the form or in the file.
 - **Testing:** both lost rows, a file changed before the click, and accounts with one name, on the page with a stand-in for typing into the table; each test fails on the old page.
+
+### D-153 "Obligacje": deleting a purchase never removes another one
+- **Date:** 2026-12-23 · **Status:** Accepted (R-008, R-011; adds to D-026, follows D-152)
+- **Context:** the list of "Zapisane zakupy" and its row numbers came from the database, but "Tak, usuń" counted rows in `bonds.csv`. After a row was inserted, moved or removed by hand, another purchase was deleted, while the message named the chosen one.
+- **Decision:**
+  - The page syncs when it opens and `bonds.csv`, `bond_series.yaml` or `accounts.yaml` differs from the last sync (`sync.bonds_changed`), as "Gotówka" does.
+  - What the user picks and confirms is kept as the whole purchase, not as a row number. `bonds.delete_lot` deletes only when that row of the file still holds this very purchase: account, series, date, quantity and note.
+  - When the file changes between the choice and the confirmation, nothing is deleted, the choice is cleared and the page says why.
+  - The purchase is named with its account: the same purchase can be on two accounts.
+- **Consequences:** the purchase is not looked for in other rows of the file, so after such a change the user chooses again.
+- **Testing:** the file changed before the page opens, before "Usuń" and before "Tak, usuń", every row removed, and files that cannot be synced; each test fails on the old page.

@@ -28,6 +28,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Obligacje: deleting a saved purchase no longer removes another one when `bonds.csv` was edited by hand. The page reads
+  such an edit before it shows the list, and when the file changes before you confirm, nothing is deleted and the page
+  says so. The purchase to delete is named with its account too (D-153).
 - Gotówka: "Zapisz zmiany" under "Zapisane salda" no longer deletes balances that are in `cash_balances.csv` but were not
   read in yet: a row dated in the future now locks the table and says why, and a row added to the file by hand is read
   when the page opens (D-152).

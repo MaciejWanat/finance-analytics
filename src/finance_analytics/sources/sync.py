@@ -277,10 +277,14 @@ def _source_state(settings: Settings) -> dict[str, tuple[str, int]]:
 RESOURCE_PREFIX = "resources/"
 
 
+def _bond_candidates(settings: Settings) -> list[Path]:
+    """The user's bond files: purchases and series overrides."""
+    return [bond_files.bonds_file(settings.manual_dir), bond_files.series_overrides_file(settings.config_dir)]
+
+
 def _bond_sources(settings: Settings) -> list[Path]:
-    """The user's bond files that exist: purchases and series overrides."""
-    candidates = [bond_files.bonds_file(settings.manual_dir), bond_files.series_overrides_file(settings.config_dir)]
-    return [path for path in candidates if path.exists()]
+    """Those that exist."""
+    return [path for path in _bond_candidates(settings) if path.exists()]
 
 
 def _wealth_candidates(settings: Settings) -> list[Path]:
@@ -312,6 +316,12 @@ def cash_changed(settings: Settings) -> bool:
     """The same for "Gotówka": the balances, and the accounts they belong to (D-152)."""
     return _edited(settings, {settings.accounts_file: 1,
                               cash_files.cash_file(settings.manual_dir): cash_files.CASH_PARSER_VERSION})
+
+
+def bonds_changed(settings: Settings) -> bool:
+    """The same for "Obligacje": the purchases, the user's series and the accounts (D-153)."""
+    return _edited(settings, {settings.accounts_file: 1,
+                              **dict.fromkeys(_bond_candidates(settings), bond_files.BONDS_PARSER_VERSION)})
 
 
 def sync(settings: Settings, *, force: bool = False) -> SyncResult:
