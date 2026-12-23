@@ -276,10 +276,12 @@ Profiled times are about 1.5–2× the real ones.
 
 ## Obligacje (`views/bonds.py`)
 
-- **Refresh:** full run on load, on filter changes and after an edit of `manual/bonds.csv` (form or upload, then
-  `sync` and `st.rerun()`). No timer: bonds do not use live quotes.
+- **Refresh:** full run on load, on filter changes and after an edit of `manual/bonds.csv` (form, deletion or upload,
+  then `sync` and `st.rerun()`). No timer: bonds do not use live quotes. Each run hashes `bonds.csv`, `bond_series.yaml`
+  and `accounts.yaml` and syncs first when they were edited by hand since the last sync (`bonds_changed`, D-153).
 - **Inputs:** `bond_lots`, `bond_series`, `bond_accounts`, `bond_issues`, the shipped series and rate files,
-  `cpi_monthly`.
+  `cpi_monthly`; the file `manual/bonds.csv` when a purchase is deleted: its row is compared with the confirmed purchase
+  (`bonds.delete_lot`).
 - **Computed once per data version:** `bond_inputs` and `bond_history` (`bonds.value_lots`), both `st.cache_data`
   keyed by the data version.
 - **Computed on every redraw:** tables, KPI tiles and the value chart from the cached history.
