@@ -153,6 +153,19 @@ def test_a_failed_update_waits_before_it_tries_again(settings, monkeypatch):
     assert len(runs) == 2 and update.state().error is None
 
 
+def test_an_update_with_nothing_to_ask_for_is_not_repeated(settings, monkeypatch):
+    """Only "Majątek", no portfolio: the CPI is read once a day, so fetch_log keeps an old time after every update."""
+    save_preferences(settings, Preferences(network="online"))
+    runs = []
+    monkeypatch.setattr(auto, "last_update", lambda _: datetime(2026, 1, 1, tzinfo=UTC))
+    monkeypatch.setattr(auto, "update_market", lambda _settings: runs.append(1) or object())
+    update = DailyUpdate(settings)
+    for _ in range(5):  # the sidebar asks every few seconds
+        update.check()
+        update.wait(10)
+    assert len(runs) == 1 and update.state().finished == 1
+
+
 def test_offline_starts_no_thread(settings, monkeypatch):
     monkeypatch.setattr(auto, "update_market", lambda _: pytest.fail("a network call offline"))
     update = DailyUpdate(settings)

@@ -7,6 +7,7 @@ and live quotes (`ui.data.load_net_worth`); the change of the period and the fig
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import replace
 from datetime import date
 
@@ -38,6 +39,7 @@ from finance_analytics.portfolio.appraisal import Appraisal
 from finance_analytics.portfolio.net_worth import explain_change
 from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources.places import counties, place_label
+from finance_analytics.sources.sync import sync, wealth_changed
 
 PERIODS = ["1M", "3M", "YTD", "1R", "3L", "Maks."]
 VIEWS = ["Netto", "Skład"]
@@ -219,7 +221,8 @@ def error_text(asset: asset_files.AssetConfig, estimate: Appraisal) -> str:
 def explanations() -> None:
     """How every automatic value of a thing still owned came about."""
     today_ = date.today()
-    shown = [a for a in items.assets if a.id in estimates and (a.until is None or a.until > today_)]
+    shown = [a for a in items.assets if a.id in estimates and a.method == "auto"
+             and (a.until is None or a.until > today_)]
     if shown:
         with st.expander(":material/calculate: Jak powstały wyceny"):
             for asset in shown:
@@ -251,6 +254,12 @@ with message_slot():
             st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
                        icon=":material/warning:")
 
+if wealth_changed(settings):  # edited by hand: the forms read the files, so the figures must come from them too
+    try:
+        sync(settings)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        st.warning(f"Nie udało się wczytać zmian z plików, więc liczby są sprzed nich: {exc}",
+                   icon=":material/warning:")
 items = asset_files.load_items(items_path)
 v, nw, estimates = load_net_worth(settings)
 unread = reports.wealth_without_prices(settings.db_path)

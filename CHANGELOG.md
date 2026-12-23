@@ -28,6 +28,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Adding a balance or a bond purchase to a CSV file whose columns are in another order puts each value under its own
+  column, instead of writing a row that is then rejected (D-151).
 - "Przebuduj bazę z plików" clicked right after an import no longer shows a second, greyed-out row of buttons while it
   works; the same went for the forms on Gotówka and Obligacje saved twice in a row (D-140).
 - "Przebuduj bazę z plików" shows a spinner and cannot be clicked again until the rebuild ends, like "Importuj" (D-140).

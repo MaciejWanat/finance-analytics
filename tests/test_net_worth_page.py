@@ -24,7 +24,7 @@ from finance_analytics.sources import assets
 from finance_analytics.sources.accounts import add_bank_account
 from finance_analytics.sources.cash import append_snapshot, cash_file
 from finance_analytics.sources.places import communes
-from finance_analytics.sources.sync import sync
+from finance_analytics.sources.sync import sync, wealth_changed
 
 PAGE = str(APP_DIR / "views" / "net_worth.py")
 TILES = ["Majątek netto", "Aktywa", "Długi", "Zmiana w okresie"]
@@ -569,3 +569,92 @@ def test_gold_waits_for_prices_that_reach_back_to_its_first_day(settings):
     with closing(connect(settings.db_path)) as conn, conn:
         cache.record(conn, "nbp_gold", "XAU", date(2013, 1, 2), TODAY)  # NBP has none before
     assert reports.wealth_without_prices(settings.db_path) == set()
+
+
+# ------------------------------------------------------------------------------------------ files edited by hand
+
+
+def test_a_file_changed_by_hand_is_read_when_the_page_opens(settings):
+    add_flat_with_loan(settings)
+    with assets.values_file(settings.manual_dir).open("a", encoding="utf-8") as file:
+        file.write(f"mieszkanie,{TODAY.isoformat()},900000,\n")
+    assert wealth_changed(settings)
+    assert listed(run()).loc["Mieszkanie", "Wartość (zł)"] == 900000
+    assert not wealth_changed(settings)
+
+
+def test_an_automatic_item_made_manual_by_hand(settings):
+    add_sales(settings)
+    flat = add_auto_flat(settings)
+    path = assets.assets_file(settings.config_dir)
+    text = path.read_text(encoding="utf-8")
+    path.write_text("\n".join(line for line in text.splitlines() if "method" not in line and "county" not in line),
+                    encoding="utf-8")
+    assert not assets.load_items(path).errors
+    # The files cannot be read in now, so the estimates are still those of before.
+    settings.accounts_file.write_text("accounts: [", encoding="utf-8")
+    at = run()
+    assert "Nie udało się wczytać zmian z plików" in texts(at.warning)
+    assert at.text_input(key=f"change_name_{flat}_0")  # everything below the table is there
+    settings.accounts_file.unlink()
+    at = run()
+    assert not at.warning and at.text_input(key=f"change_name_{flat}_0")
+    assert "Nie ma jeszcze czego pokazać" in texts(at.markdown)  # no value of its own yet
+
+
+def test_a_row_dated_in_the_future_locks_the_table(settings):
+    """Saving replaces the whole file, so a row the table cannot show would be lost."""
+    add_flat_with_loan(settings)
+    with assets.values_file(settings.manual_dir).open("a", encoding="utf-8") as file:
+        file.write(f"kredyt,{(TODAY + timedelta(days=30)).isoformat()},299000,z harmonogramu\n")
+    at = run()
+    assert "ma błędne wiersze" in texts(at.warning) and button(at, "Zapisz zmiany").disabled
+
+
+def test_a_values_file_in_another_encoding_stops_the_forms_before_anything_is_saved(settings):
+    add_flat_with_loan(settings)
+    values = assets.values_file(settings.manual_dir)
+    values.write_bytes((values.read_text(encoding="utf-8") + "mieszkanie,2020-01-01,1,działka\n").encode("cp1250"))
+    at = run()
+    assert "nie jest zapisany w UTF-8" in texts(at.error)
+    assert not any(b.label == "Dodaj składnik" for b in at.button)
+
+
+def test_dates_and_shares_only_a_file_can_hold(settings):
+    path = assets.assets_file(settings.config_dir)
+    path.write_text("assets:\n- {id: dom, name: Dom, kind: house, share: 0.005, since: 1880-05-01, "
+                    f"until: {(TODAY + timedelta(days=60)).isoformat()}}}\n", encoding="utf-8")
+    assert not assets.load_items(path).errors
+    at = run()
+    assert at.date_input(key="change_until_dom_0").value == TODAY + timedelta(days=60)
+    button(at, "Zapisz składnik").click().run()
+    assert not at.exception and "Nic się nie zmieniło" in texts(at.info)
+
+
+def test_zero_for_an_automatic_item_asks_for_the_day_of_sale(settings):
+    add_sales(settings)
+    flat = add_auto_flat(settings)
+    at = run()
+    at.number_input(key="amount_value_0").set_value(0.0)
+    button(at, "Zapisz wartość").click().run()
+    assert "„Sprzedane”" in texts(at.error)
+    assert not assets.values_file(settings.manual_dir).exists()
+    # Written by hand it is reported, not silently left out.
+    assets.append_amount(assets.values_file(settings.manual_dir), flat, TODAY, Decimal(0))
+    assert "kwota 0 zł nie liczy się" in texts(run().markdown)
+
+
+def test_edits_of_a_file_changed_meanwhile_are_asked_for_again(settings):
+    add_flat_with_loan(settings)
+    at = run()
+    round_, content, changed = at.session_state["wealth_edited"]
+    assert not changed
+    at.session_state["wealth_edited"] = (round_, content, True)  # AppTest cannot type into the table
+    at.run()
+    assert "zanim zapisano" not in texts(at.warning)
+    at.session_state["wealth_edited"] = (round_, content, True)
+    with assets.values_file(settings.manual_dir).open("a", encoding="utf-8") as file:
+        file.write(f"mieszkanie,{TODAY.isoformat()},900000,\n")
+    at.run()
+    assert "zanim zapisano" in texts(at.warning)
+    assert "zanim zapisano" not in texts(at.run().warning)

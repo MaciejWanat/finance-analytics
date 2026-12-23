@@ -104,6 +104,12 @@ def _dataset(settings: Settings, dataset: Dataset) -> None:
                           icon=":material/description:", key=f"{dataset.key}_template", width="stretch")
     st.caption(f"Kolumny: `{','.join(dataset.columns)}`. Daty RRRR-MM-DD, separator `,` albo `;`. {dataset.hint}")
 
+    try:
+        (saved or b"").decode("utf-8-sig")
+    except UnicodeDecodeError:  # rows cannot be added to it
+        st.error(f"{dataset.file_name}: zapisany plik nie jest w UTF-8. Zapisz go ponownie jako CSV UTF-8.",
+                 icon=":material/error:")
+        return
     round_ = st.session_state.get(f"{dataset.key}_round", 0)
     upload = st.file_uploader(f"Wgraj plik CSV: {dataset.title.lower()}", type="csv",
                               key=f"{dataset.key}_upload_{round_}", help=G["csv_import"])

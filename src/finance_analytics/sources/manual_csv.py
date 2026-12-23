@@ -25,13 +25,20 @@ def template(columns: Sequence[str]) -> str:
 
 
 def append_row(path: Path, columns: Sequence[str], values: Sequence[object]) -> None:
-    """Add one row at the end of the file (created with a header when missing or empty)."""
+    """Add one row at the end of the file (created with a header when missing or empty).
+
+    A file edited by hand may have its columns in another order, or more of them: each value goes under its own column,
+    and a value whose column is missing (a note) goes at the end.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     new = not path.exists() or not path.read_text(encoding="utf-8-sig").strip()
     if not new:
         text = path.read_text(encoding="utf-8-sig")
         delimiter = dialect(text)
         prefix = "" if text.endswith("\n") else "\n"
+        header = next(csv.reader(io.StringIO(text), delimiter=delimiter))
+        named = dict(zip(columns, values, strict=True))
+        values = [named.pop(column, "") for column in header] + [v for v in named.values() if v != ""]
     else:
         delimiter, prefix = ",", ""
     buffer = io.StringIO()

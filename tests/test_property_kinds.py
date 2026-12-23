@@ -257,8 +257,14 @@ def test_gold_is_asked_for_by_the_button_from_the_day_it_was_got(conn, settings)
     assert auto.last_update(settings.db_path) is None  # the daily update of share prices is not postponed
 
 
-def test_sold_gold_is_not_asked_for_again(conn, settings):
-    auto_item(conn, "gold", county=None, until="2025-05-10")
+def test_sold_gold_is_asked_for_until_its_history_is_there(conn, settings):
+    auto_item(conn, "gold", county=None, since="2015-05-10", until="2020-05-10")
+    assert reports.wealth_without_prices(settings.db_path) == {"gold"}  # so the page shows its button
+    asked = []
+    update_property_prices(settings, today=TODAY, clients=Kinds().clients, manual=True,
+                           gold_fetch=lambda start, end: asked.append(start) or [(date(2015, 5, 11), 140.0)])
+    assert asked == [date(2015, 5, 3)]
+    assert reports.wealth_without_prices(settings.db_path) == set()
     report = update_property_prices(settings, today=TODAY, clients=Kinds().clients, manual=True,
                                     gold_fetch=lambda *a: pytest.fail("asked"))
     assert report.gold == 0

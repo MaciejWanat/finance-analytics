@@ -11,8 +11,12 @@ from datetime import date
 
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
+from finance_analytics.market import cache
 from finance_analytics.market.gus import CpiFetch, CpiReport, fetch_cpi, update_cpi
 from finance_analytics.market.nbp import (
+    GOLD_FIRST_DAY,
+    GOLD_KEY,
+    GOLD_SOURCE,
     Fetch,
     FxReport,
     GoldFetch,
@@ -87,6 +91,13 @@ def gold_items(conn: sqlite3.Connection) -> list[tuple[date, date | None]]:
     ).fetchall()
     return [(date.fromisoformat(since), date.fromisoformat(until) if until else None)
             for since, until in rows if since]
+
+
+def _gold_wanted(conn: sqlite3.Connection, today: date) -> list[date]:
+    """First days of the gold that still needs prices: held now, or sold and its history not covered yet."""
+    first, last = cache.coverage(conn, GOLD_SOURCE, GOLD_KEY) or (date.max, date.min)
+    return [since for since, until in gold_items(conn)
+            if until is None or until > today or first > max(since, GOLD_FIRST_DAY) or last < until]
 
 
 def closed_until(conn: sqlite3.Connection) -> dict[str, date]:
@@ -189,8 +200,16 @@ def update_market(
     with _one_at_a_time, closing(connect(settings.db_path)) as conn:
         migrate(conn)
         with market_update(settings.db_path):
-            return _update(conn, today, price_client, fx_fetch, cpi_fetch, gold_fetch, property_clients, manual,
-                           progress)
+            report, total = _update(conn, today, price_client, fx_fetch, cpi_fetch, gold_fetch, progress)
+        # Last and apart: a large county takes minutes, and the new share prices must not wait for it (D-151). Held on
+        # its own, because every saved quarter would otherwise count as new data for all pages.
+        with market_update(settings.db_path):
+            report.property_prices = update_property(
+                conn, today, clients=property_clients, force=manual,
+                # Its downloads come on top of the steps before, so the total grows only when something is due.
+                progress=progress and (lambda item, done, more: progress("property", item, total + done, total + more)),
+            )
+        return report
 
 
 def update_property_prices(
@@ -202,15 +221,15 @@ def update_property_prices(
     manual: bool = False,
     progress: Progress | None = None,
 ) -> PropertyReport:
-    """Only the public prices of "Majątek" (D-145, D-146), for its button: property, indexes and, when gold valued
-    automatically is held, the NBP gold price. `manual` as in `update_market` (D-031)."""
+    """Only the public prices of "Majątek" (D-145, D-146), for its button: property, indexes and, when there is
+    gold valued automatically, the NBP gold price. `manual` as in `update_market` (D-031)."""
     if not manual:
         require_online(settings)
     today = today or date.today()
     with _one_at_a_time, closing(connect(settings.db_path)) as conn:
         migrate(conn)
         with market_update(settings.db_path):
-            held = [since for since, until in gold_items(conn) if until is None or until > today]
+            held = _gold_wanted(conn, today)
             steps = 0  # of the property downloads; the gold price is one more, asked for last
 
             def moved(item: str, done: int, total: int) -> None:
@@ -230,8 +249,8 @@ def update_property_prices(
 
 
 def _update(conn: sqlite3.Connection, today: date, price_client: PriceClient | None, fx_fetch: Fetch,
-            cpi_fetch: CpiFetch, gold_fetch: GoldFetch, property_clients: PropertyClients | None, manual: bool,
-            progress: Progress | None) -> MarketReport:
+            cpi_fetch: CpiFetch, gold_fetch: GoldFetch, progress: Progress | None) -> tuple[MarketReport, int]:
+    """Everything but the prices of "Majątek", and the number of its steps."""
     tickers, unresolved = needed_tickers(conn)
     first = portfolio_start(conn, tickers)
     tickers = with_benchmark(conn, tickers)
@@ -254,9 +273,4 @@ def _update(conn: sqlite3.Connection, today: date, price_client: PriceClient | N
     gold = update_gold(conn, gold_first, today, fetch=gold_fetch)
     step("gus", "", len(tickers) + 2)
     cpi = update_cpi(conn, today, fetch=cpi_fetch)  # monthly data, fetched at most once a day (D-025)
-    # Last: its downloads come on top of the steps above, so the total grows only when something is due.
-    flats = update_property(
-        conn, today, clients=property_clients, force=manual,
-        progress=progress and (lambda item, done, more: progress("property", item, total + done, total + more)),
-    )
-    return MarketReport(prices=prices, fx=fx, unresolved=unresolved, cpi=cpi, gold=gold, property_prices=flats)
+    return MarketReport(prices=prices, fx=fx, unresolved=unresolved, cpi=cpi, gold=gold), total

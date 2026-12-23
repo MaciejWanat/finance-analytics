@@ -283,10 +283,24 @@ def _bond_sources(settings: Settings) -> list[Path]:
     return [path for path in candidates if path.exists()]
 
 
+def _wealth_candidates(settings: Settings) -> list[Path]:
+    """The files of "Majątek": the items and their amounts (D-144)."""
+    return [asset_files.assets_file(settings.config_dir), asset_files.values_file(settings.manual_dir)]
+
+
 def _wealth_sources(settings: Settings) -> list[Path]:
-    """The files of "Majątek" that exist: the items and their amounts (D-144)."""
-    candidates = [asset_files.assets_file(settings.config_dir), asset_files.values_file(settings.manual_dir)]
-    return [path for path in candidates if path.exists()]
+    """Those that exist."""
+    return [path for path in _wealth_candidates(settings) if path.exists()]
+
+
+def wealth_changed(settings: Settings) -> bool:
+    """Whether the files of "Majątek" were edited by hand since the last sync. Cheap: two small files (D-151)."""
+    current = {path.relative_to(settings.data_dir).as_posix(): (_sha256(path), asset_files.ASSETS_PARSER_VERSION)
+               for path in _wealth_sources(settings)}
+    names = [path.relative_to(settings.data_dir).as_posix() for path in _wealth_candidates(settings)]
+    with closing(connect(settings.db_path)) as conn:
+        rows = conn.execute("SELECT path, sha256, parser_version FROM source_files WHERE path IN (?, ?)", names)
+        return current != {path: (sha256, version) for path, sha256, version in rows}
 
 
 def sync(settings: Settings, *, force: bool = False) -> SyncResult:
@@ -442,6 +456,9 @@ def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
     values_path = asset_files.values_file(settings.manual_dir)
     items = asset_files.load_items(items_path)
     amounts = asset_files.read_amounts(values_path, items.ids, date.today())
+    assets = {a.id: a for a in items.assets}
+    zeros = [f"{assets[a.item_id].name}, {a.day:%d.%m.%Y}: {asset_files.ZERO_HINT}." for a in amounts.amounts
+             if asset_files.ignored_zero(assets.get(a.item_id), a.amount)]
     file_ids = {}
     for path in _wealth_sources(settings):
         kind, rows = (("config", {"wealth_items": len(items.ids)}) if path == items_path
@@ -460,6 +477,10 @@ def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
                 (file_ids.get(path), message),
             )
             result.errors.append(message)
+    conn.executemany(
+        "INSERT INTO import_issues (source_file_id, account_id, severity, message) VALUES (?, NULL, 'warning', ?)",
+        [(file_ids.get(values_path), message) for message in zeros],
+    )
     # Assets first: a debt's linked_id refers to one.
     rows = [{
         "id": a.id, "side": "asset", "name": a.name, "kind": a.kind, "currency": a.currency,

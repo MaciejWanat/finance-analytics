@@ -396,11 +396,11 @@ def property_coverage(db_path: Path) -> pd.DataFrame:
 
 def wealth_without_prices(db_path: Path) -> set[str]:
     """Ids of the automatically valued items of "Majątek" whose prices were not downloaded yet; of gold, not as far back
-    as it is held. One whose county was read but has no such sales is not among them: another download would bring
-    nothing."""
+    as it is held. A download that failed leaves only its error behind, so it does not count. One whose county was
+    read but has no such sales is not among them: another download would bring nothing."""
     items = _query(db_path, "SELECT id, kind, county, since FROM wealth_items WHERE side = 'asset' AND method = 'auto'")
     read = {(r.source, r.key): r.date_from for r in
-            _query(db_path, "SELECT source, key, date_from FROM fetch_log WHERE date_to IS NOT NULL").itertuples()}
+            _query(db_path, "SELECT source, key, date_from FROM fetch_log WHERE date_from <= date_to").itertuples()}
     first_gold = GOLD_FIRST_DAY.isoformat()
 
     def needed(kind: str, county: str | None) -> list[tuple[str, str]]:

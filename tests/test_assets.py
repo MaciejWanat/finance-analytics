@@ -426,3 +426,24 @@ def test_what_each_kind_needs(paths, kind, changes, message):
     with pytest.raises(ValueError, match=message):
         add_kind(path, kind, **changes)
     assert not path.exists()
+
+
+def test_amounts_go_under_their_own_columns(tmp_path):
+    """A file edited by hand may have its columns in any order, and more of them."""
+    path = tmp_path / "asset_values.csv"
+    path.write_text("date;skąd;item_id;amount\n2025-01-01;akt;dom;500000\n", encoding="utf-8")
+    files.append_amount(path, "dom", date(2026, 1, 2), Decimal("520000"))
+    assert path.read_text(encoding="utf-8").splitlines()[-1] == "2026-01-02;;dom;520000"
+    read = files.read_amounts(path, {"dom"})
+    assert not read.errors and [a.amount for a in read.amounts] == [500000, 520000]
+
+
+def test_what_stops_adding_amounts(tmp_path):
+    path = tmp_path / "asset_values.csv"
+    assert files.values_problem(path) is None
+    path.write_text("item_id,date,amount\n", encoding="utf-8")
+    assert files.values_problem(path) is None
+    path.write_text("item_id,date\n", encoding="utf-8")
+    assert "brak kolumn ['amount']" in files.values_problem(path)
+    path.write_bytes("item_id,date,amount,note\ndom,2026-01-01,1,działka\n".encode("cp1250"))
+    assert "UTF-8" in files.values_problem(path)

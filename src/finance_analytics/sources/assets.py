@@ -34,6 +34,9 @@ from finance_analytics.sources.places import PLACE_CODE, counties
 
 ASSETS_PARSER_VERSION = 3
 AMOUNT_COLUMNS = ["item_id", "date", "amount", "note"]
+NOT_UTF8 = "{name}: plik nie jest zapisany w UTF-8. Zapisz go jako CSV UTF-8."
+ZERO_HINT = ("kwota 0 zł nie liczy się przy wycenie automatycznej; jeśli już tego nie masz, wpisz dzień w polu "
+             "„Sprzedane”")
 
 HEADER = """\
 # Assets and debts shown on the "Majątek" page. This file is private: data/ is git-ignored.
@@ -495,8 +498,30 @@ def read_amounts(path: Path, ids: set[str], today: date | None = None) -> Amount
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
-        return AmountsResult(errors=[f"{path.name}: plik nie jest zapisany w UTF-8. Zapisz go jako CSV UTF-8."])
+        return AmountsResult(errors=[NOT_UTF8.format(name=path.name)])
     return parse_amounts(text, path.name, ids, today)
+
+
+def values_problem(path: Path) -> str | None:
+    """Why nothing can be added to asset_values.csv, or None. Asked before an item is saved, so that it is never left
+    without the amount entered with it."""
+    if not path.exists():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return NOT_UTF8.format(name=path.name)
+    if not text.strip():
+        return None
+    header = next(csv.reader(io.StringIO(text), delimiter=dialect(text)))
+    missing = [c for c in AMOUNT_COLUMNS[:3] if c not in header]
+    return f"{path.name}: brak kolumn {missing}; oczekiwane: {','.join(AMOUNT_COLUMNS)}" if missing else None
+
+
+def ignored_zero(asset: AssetConfig | DebtConfig | None, amount: Decimal) -> bool:
+    """0 for a thing still owned and valued automatically: it is no price to start from, so it does not count
+    (D-151)."""
+    return isinstance(asset, AssetConfig) and asset.method == "auto" and asset.until is None and amount == 0
 
 
 def append_amount(path: Path, item_id: str, day: date, amount: Decimal, note: str = "") -> None:

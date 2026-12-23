@@ -153,7 +153,8 @@ Profiled times are about 1.5–2× the real ones.
 
 - **Refresh:** full run on load, on every control of the page (also "Rodzaj", "Jak wyceniać" and "Miasto lub powiat",
   which stand outside their forms) and after saving a form (then `sync` and `st.rerun()`). "Pobierz ceny" takes two
-  runs, as on "Dane rynkowe", then `st.rerun()`. No timer.
+  runs, as on "Dane rynkowe", then `st.rerun()`. No timer. Each run hashes the two files of the page and syncs first when
+  they were edited by hand since the last sync (`wealth_changed`, D-151).
 - **Inputs:** `load_net_worth` (the valuation with live quotes, `net_worth.load_wealth` and the downloaded public
   prices), `wealth_items`, `wealth_amounts`, `wealth_issues`, `bank_accounts`, `property_areas` (the county of the add,
   change and explanation blocks of a flat); the files `config/assets.yaml` and `manual/asset_values.csv` for the forms

@@ -17,6 +17,7 @@ from finance_analytics.market import property as rcn
 from finance_analytics.market.network import OfflineError
 from finance_analytics.market.property import PropertyClients, PropertyError, Sale, update_property
 from finance_analytics.market.update import update_market, update_property_prices
+from finance_analytics.portfolio.valuation import data_version
 from finance_analytics.sources.reset import ResetChoice, reset_data
 
 TODAY = date(2026, 11, 16)
@@ -445,3 +446,50 @@ def test_reset_clears_the_cached_prices(settings, conn):
     reset_data(settings, ResetChoice(exports=False, manual=False, accounts=False, market=True))
     for table in ("property_sales", "property_places", "price_series"):
         assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+
+# ------------------------------------------------------------ answers that cannot be right
+
+
+def test_an_empty_answer_keeps_the_stored_prices_and_is_an_error(conn, settings):
+    add_item(conn, county="0264")
+    update_property(conn, TODAY, clients=Fake(flats=3).clients)
+    count = "SELECT (SELECT COUNT(*) FROM property_sales), (SELECT COUNT(*) FROM price_series)"
+    before, covered = tuple(conn.execute(count).fetchone()), days(conn)
+    empty = PropertyClients(sales=lambda *a, **k: [], medians=lambda unit: [], country=lambda: [],
+                            name=lambda area: None, pause=lambda seconds: None)
+    report = update_property(conn, TODAY + timedelta(days=40), clients=empty)
+    assert {"Rejestr cen: Wrocław", "GUS, ceny mieszkań: Wrocław"} <= set(report.errors)
+    assert "pusta odpowiedź" in report.errors["Rejestr cen: Wrocław"]
+    assert tuple(conn.execute(count).fetchone()) == before and days(conn) == covered  # so it is tried again
+
+
+def test_a_county_with_hardly_any_sales_may_have_none(conn):
+    add_item(conn, county="0264")
+    update_property(conn, TODAY, clients=Fake().clients)  # one a quarter: five in the year read again
+    fake = Fake(flats=0)
+    report = update_property(conn, TODAY + timedelta(days=40), clients=fake.clients)
+    assert fake.asked("sales") and not report.errors
+
+
+def test_a_failed_first_download_still_waits_for_prices(conn, settings):
+    add_item(conn, county="0264")
+    (item,) = reports.wealth_without_prices(settings.db_path)
+    report = update_property(conn, TODAY, clients=Fake(fail_from=date(2030, 1, 1)).clients)
+    assert report.errors
+    assert reports.wealth_without_prices(settings.db_path) == {item}
+
+
+def test_new_rates_are_seen_while_property_prices_are_still_downloading(conn, settings):
+    go_online(settings)
+    add_item(conn, county="0264")
+    before, during = data_version(settings.db_path), []
+
+    class Watched(Fake):
+        def sales(self, *args, **kwargs):
+            during.append(data_version(settings.db_path))
+            return super().sales(*args, **kwargs)
+
+    update_market(settings, today=TODAY, property_clients=Watched().clients, gold_fetch=lambda start, end: [],
+                  cpi_fetch=lambda: [(2026, 10, 100.1, 103.0)], fx_fetch=lambda *a: [])
+    assert during[0] != before and len(set(during)) == 1  # the new CPI at once, but not a new version every quarter

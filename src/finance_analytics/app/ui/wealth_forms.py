@@ -6,6 +6,7 @@ it is valued (`sources.assets.AUTO_FIELDS`).
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -91,8 +92,14 @@ def offers_link(url: str, label: str = "Zobacz podobne oferty na Otomoto") -> No
 
 
 # ------------------------------------------------------------------------------------------ fields
+def date_limits(stored: date | None = None) -> dict[str, date]:
+    """Up to today, but a date already in the file, e.g. of a sale agreed for next month, must fit too."""
+    days = [EARLIEST, date.today(), *([stored] if stored else [])]
+    return {"min_value": min(days), "max_value": max(days)}
+
+
 def share_input(column, key: str, value: float = 100.0) -> float:
-    return column.number_input("Twój udział (%)", min_value=0.01, max_value=100.0, value=value, step=5.0,
+    return column.number_input("Twój udział (%)", min_value=min(0.01, value), max_value=100.0, value=value, step=5.0,
                                format="%.2f", key=key, help=G["wealth_share"])
 
 
@@ -177,9 +184,10 @@ def valuation_inputs(settings: Settings, kind: str, county: str | None, prefix: 
                                          format_func=SOIL_LABELS.get, key=key("soil"), help=G["wealth_soil"])
     elif kind == "gold":
         grams = item.grams if item else None
-        typed = st.number_input("Waga czystego złota (g)", min_value=0.01, max_value=float(asset_files.MAX_GRAMS),
-                                value=None if grams is None else float(grams), step=1.0, format="%.2f",
-                                placeholder="np. 31,1 (jedna uncja)", key=key("grams"), help=G["wealth_grams"])
+        typed = st.number_input("Waga czystego złota (g)", min_value=min(0.01, float(grams or 1)),
+                                max_value=float(asset_files.MAX_GRAMS), value=None if grams is None else float(grams),
+                                step=1.0, format="%.2f", placeholder="np. 31,1 (jedna uncja)", key=key("grams"),
+                                help=G["wealth_grams"])
         values["grams"] = number(typed)
     elif kind == "car":
         left, middle, right = st.columns([2, 2, 1])
@@ -192,8 +200,8 @@ def valuation_inputs(settings: Settings, kind: str, county: str | None, prefix: 
             value=item and item.year, step=1, key=key("year"), help=G["wealth_year"])
         loss = item.yearly_loss if item and item.yearly_loss is not None else asset_files.DEFAULT_YEARLY_LOSS
         values["yearly_loss"] = number(st.number_input(
-            "Utrata wartości z wiekiem (% rocznie)", min_value=0.0, max_value=99.0, value=float(loss), step=1.0,
-            format="%.1f", key=key("loss"), help=G["wealth_loss"]))
+            "Utrata wartości z wiekiem (% rocznie)", min_value=0.0, max_value=max(99.0, float(loss)), value=float(loss),
+            step=1.0, format="%.1f", key=key("loss"), help=G["wealth_loss"]))
         st.caption("Starsze auto jest warte mniej. 12% rocznie to ostrożny środek: po pięciu latach zostaje trochę "
                    "ponad połowa. Możesz to zmienić.")
     return values
@@ -388,6 +396,8 @@ def amount_form(settings: Settings, items: asset_files.ItemsResult, round_: int)
                 show_error("wpisz datę i kwotę")
                 return
             problem = asset_files.check_amount(item_id, day, money(amount), items.ids, date.today())
+            if asset_files.ignored_zero(next((a for a in items.assets if a.id == item_id), None), money(amount)):
+                problem = asset_files.ZERO_HINT
             taken = {(a.item_id, a.day) for a in asset_files.read_amounts(values_path, items.ids).amounts}
             if not problem and (item_id, day) in taken:
                 problem = f"kwota na dzień {fmt_date(day)} już jest zapisana; zmień ją w tabeli poniżej"
@@ -405,15 +415,17 @@ def amounts_editor(settings: Settings, items: asset_files.ItemsResult) -> None:
     values_path = paths(settings)[1]
     names = labels_of(items)
     ids = {label: item_id for item_id, label in names.items()}
-    saved = reports.wealth_amounts(settings.db_path)
-    original = saved.assign(
-        item=saved["item_id"].map(names), day=saved["date"].dt.date, value=saved["amount"].astype(float),
-        notes=saved["note"].fillna(""),
-    )[["item", "day", "value", "notes"]].reset_index(drop=True)
-    file_errors = asset_files.read_amounts(values_path, items.ids).errors
+    # From the file itself, not from the database: saving replaces the whole file, so a row it has and the table does
+    # not would be lost (D-151). A file changed meanwhile gives a new table, never edits applied to other rows.
+    found = asset_files.read_amounts(values_path, items.ids, date.today())
+    rows = sorted(found.amounts, key=lambda a: (a.day, names[a.item_id]))
+    original = pd.DataFrame([(names[a.item_id], a.day, float(a.amount), a.note) for a in rows],
+                            columns=["item", "day", "value", "notes"]).astype({"value": float})
+    file_errors = found.errors
     edit_round = st.session_state.get("wealth_edit_round", 0)
+    content = hashlib.sha256(values_path.read_bytes() if values_path.exists() else b"").hexdigest()[:12]
     edited = st.data_editor(
-        original, key=f"wealth_editor_{edit_round}", num_rows="dynamic", hide_index=True, width="stretch",
+        original, key=f"wealth_editor_{edit_round}_{content}", num_rows="dynamic", hide_index=True, width="stretch",
         disabled=bool(file_errors),
         column_config={
             "item": st.column_config.SelectboxColumn("Składnik albo dług", options=list(ids), required=True),
@@ -425,6 +437,11 @@ def amounts_editor(settings: Settings, items: asset_files.ItemsResult) -> None:
         },
     )
     changed = not edited.reset_index(drop=True).equals(original)
+    before = st.session_state.get("wealth_edited")  # what the last run showed: the round, the file, unsaved edits
+    st.session_state["wealth_edited"] = (edit_round, content, changed)
+    if before and before[0] == edit_round and before[1] != content and before[2]:
+        st.warning("Plik z wartościami zmienił się, zanim zapisano zmiany w tabeli, więc wczytano go na nowo. Wprowadź "
+                   "je jeszcze raz.", icon=":material/warning:")
     if file_errors:
         st.warning("Plik z wartościami ma błędne wiersze (szczegóły na dole strony). Popraw je w pliku CSV albo wgraj "
                    "plik na stronie Importy; do tego czasu edycja w tabeli jest wyłączona, żeby ich nie skasować.",
@@ -497,10 +514,10 @@ def change_form(settings: Settings, items: asset_files.ItemsResult, round_: int)
                            "wartość”.")
             if is_asset:
                 left, right = st.columns(2)
-                since = left.date_input("Mam od", value=item.since, min_value=EARLIEST, max_value=date.today(),
+                since = left.date_input("Mam od", value=item.since, **date_limits(item.since),
                                         format="DD.MM.YYYY", key=f"change_since_{key}", help=G["wealth_since"])
-                until = right.date_input("Sprzedane (dzień)", value=item.until, min_value=EARLIEST,
-                                         max_value=date.today(), format="DD.MM.YYYY", key=f"change_until_{key}",
+                until = right.date_input("Sprzedane (dzień)", value=item.until, **date_limits(item.until),
+                                         format="DD.MM.YYYY", key=f"change_until_{key}",
                                          help=G["wealth_until"])
                 # A date field that starts with a date cannot be emptied, hence the boxes.
                 clear_since = (method != "auto" and item.since is not None
@@ -570,6 +587,10 @@ def change_form(settings: Settings, items: asset_files.ItemsResult, round_: int)
 
 def forms(settings: Settings, items: asset_files.ItemsResult) -> None:
     round_ = st.session_state.get("wealth_round", 0)
+    if problem := asset_files.values_problem(paths(settings)[1]):
+        # An item would be saved and its amount not.
+        show_error(f"{problem} Do tego czasu dodawanie i zmiany są wyłączone.")
+        return
     asset_form(settings, round_)
     debt_form(settings, items, round_)
     if items.ids:

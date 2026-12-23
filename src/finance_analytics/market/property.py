@@ -56,6 +56,8 @@ LAND_M2_ABOVE = 20.0
 LAND_SAMPLE = 10  # parcels needed to tell the unit
 AREA_SALES_FOR_NAME = 15
 NAMES_PER_RUN = 200
+MIN_STORED = 10  # an empty answer about a range with at least so many sales is a fault of the source, not news
+EMPTY_ANSWER = "{source}: pusta odpowiedź, zostają poprzednie ceny"
 NAME_PAUSE = 0.1
 
 # GUS variable ids of the median price per m2 of the secondary market: (first id of a quarter, its last month and day)
@@ -680,6 +682,8 @@ def _update_sales(conn: sqlite3.Connection, plan: _Plan, clients: PropertyClient
     try:
         if plan.reread:
             sales = [sale for start, end in plan.reread for sale in read(start, end)]
+            if not sales and _stored_sales(conn, plan) >= MIN_STORED:
+                raise PropertyError(EMPTY_ANSWER.format(source="rejestr cen"))
             if plan.query == "land":
                 sales = classify_land(sales)
             _save_sales(conn, plan, plan.reread[0][0], plan.reread[-1][1], sales, report)
@@ -689,6 +693,15 @@ def _update_sales(conn: sqlite3.Connection, plan: _Plan, clients: PropertyClient
         label = f"Rejestr cen{_REGISTER_LABELS[plan.query]}: {plan.name}"
         for kind in plan.kinds:
             _failed(conn, SALES_SOURCE, f"{plan.county}:{kind}", label, exc, report)
+
+
+def _stored_sales(conn: sqlite3.Connection, plan: _Plan) -> int:
+    """How many sales the range read again already has."""
+    marks = ",".join("?" * len(plan.kinds))
+    return conn.execute(
+        f"SELECT COUNT(*) FROM property_sales WHERE county = ? AND kind IN ({marks}) AND date BETWEEN ? AND ?",
+        (plan.county, *plan.kinds, plan.reread[0][0].isoformat(), plan.reread[-1][1].isoformat()),
+    ).fetchone()[0]
 
 
 def _save_sales(conn: sqlite3.Connection, plan: _Plan, start: date, end: date, sales: list[Sale] | None,
@@ -719,6 +732,9 @@ def _save_sales(conn: sqlite3.Connection, plan: _Plan, start: date, end: date, s
 
 def _update_series(conn: sqlite3.Connection, series: _Series, today: date, report: PropertyReport) -> None:
     rows = series.fetch()
+    if not rows and any(conn.execute("SELECT 1 FROM price_series WHERE series = ? LIMIT 1", (name,)).fetchone()
+                        for name in series.names):
+        raise PropertyError(EMPTY_ANSWER.format(source=series.label.split(",")[0]))
     with conn:
         conn.executemany("DELETE FROM price_series WHERE series = ?", [(name,) for name in series.names])
         conn.executemany(

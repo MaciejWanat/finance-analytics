@@ -1965,3 +1965,17 @@ Public data sources:
 - **Checked on the public register, 2026-12-23,** with made-up items. Kraków: garage 101 000 zł (226 sales, typical error 28 %), premises 15 200 zł/m² (35 sales, 21 %), house and plot from a value of 2021 with errors of 22 % and 34 %. Powiat grójecki: farmland 94 000 zł/ha (256 sales, 30 %; GUS gives 74 000 for the voivodeship); no garages sold, so a known value is asked for.
 - **Consequences:** the prices of houses and plots are moved by flats, which can drift apart from them over the years. Farmland prices are a year's average placed at its end, so they lag by about half a year. A house or plot bought before 2009 has no prices to move it that far back and says so.
 - **Testing:** each kind by hand (80 000 zł, a year later, index −10 %: 63 360 zł), random broken data for every kind, and a test that the app never requests the offers page.
+
+### D-151 "Majątek": files edited by hand, zeros, and downloads that fail (fixes from a review)
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022; adds to D-144, D-149 and D-150)
+- **Context:** an independent review of the whole feature, before it is merged, found states in which a row of the user's file could be lost, the page could crash or prices could disappear.
+- **Decision:**
+  - **Files edited by hand:** "Majątek" syncs when it opens and `assets.yaml` or `asset_values.csv` differs from the last sync. The table of saved values is built from the file, not from the database, because saving replaces the whole file; a file with a bad row (a future date among them) locks it. A file changed while the table is open is read again and the edits are asked for once more.
+  - **Adding a row to a CSV** puts each value under its own column, whatever their order (also for balances and bonds). A values file that is not UTF-8 or lacks a column stops the forms before anything is saved, so no item is left without its value.
+  - **0 for a thing valued automatically** is no price to start from. The form refuses it and points to "Sprzedane"; written by hand it is reported in "Uwagi do majątku".
+  - **Dates and shares that only the file can hold** (a sale agreed for next month) fit the form instead of breaking it.
+  - **An empty answer** of the register about a range with 10 or more stored sales, or of GUS about a series already stored, is an error: the prices stay and the next update asks again.
+  - **Share prices do not wait for property prices:** the daily update makes prices, rates and the CPI visible before it starts the register, which can take minutes for a large county.
+  - **The daily update** counts its own last run in this process too. With only "Majątek" and no portfolio nothing newer is written to `fetch_log`, and it would start again every few seconds.
+  - **"Pobierz ceny"** stays after a failed first download, and also fetches the prices of gold already sold.
+- **Testing:** one test for each of these.

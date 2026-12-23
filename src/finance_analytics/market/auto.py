@@ -45,9 +45,11 @@ def last_update(db_path) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
 
-def daily_update_due(db_path, now_local: datetime) -> bool:
-    """`now_local` must be timezone-aware (local time); fetch_log stores UTC."""
-    previous = last_update(db_path)
+def daily_update_due(db_path, now_local: datetime, ran_at: datetime | None = None) -> bool:
+    """`now_local` must be timezone-aware (local time); fetch_log stores UTC. `ran_at`: when this process last started
+    an update that worked. One with nothing to ask for (only "Majątek", and the CPI read once a day) leaves no newer
+    trace in fetch_log."""
+    previous = max(filter(None, (last_update(db_path), ran_at)), default=None)
     if previous is None:
         return True
     if now_local - previous >= MAX_AGE:
@@ -84,6 +86,7 @@ class DailyUpdate:
         self._lock = threading.Lock()
         self._state = UpdateState()
         self._retry_at = 0.0
+        self._ran_at: datetime | None = None
         self._thread: threading.Thread | None = None
 
     def state(self) -> UpdateState:
@@ -96,14 +99,14 @@ class DailyUpdate:
             if self._state.running or clock.monotonic() < self._retry_at:
                 return
             if (not is_online(self.settings) or not self.settings.db_path.exists()
-                    or not daily_update_due(self.settings.db_path, datetime.now(UTC).astimezone())):
+                    or not daily_update_due(self.settings.db_path, datetime.now(UTC).astimezone(), self._ran_at)):
                 return
             self._state = replace(self._state, running=True)
             self._thread = threading.Thread(target=self._run, name="daily-update", daemon=True)
             self._thread.start()
 
     def _run(self) -> None:
-        done, error = False, None
+        done, error, started = False, None, datetime.now(UTC)
         try:
             done = maybe_update_market(self.settings) is not None
         except Exception as exc:  # network trouble must never break the app; the sidebar says why
@@ -111,6 +114,8 @@ class DailyUpdate:
             logging.getLogger(__name__).warning("Daily market update failed: %s", error)
         with self._lock:
             self._retry_at = clock.monotonic() + RETRY_SECONDS if error else 0.0
+            if done:
+                self._ran_at = started
             self._state = UpdateState(False, self._state.finished + done, error)
 
     def wait(self, timeout: float | None = None) -> None:
