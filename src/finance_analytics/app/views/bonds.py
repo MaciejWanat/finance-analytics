@@ -219,10 +219,10 @@ def real_since_purchase(lot_status: bond_math.LotStatus) -> float | None:
 
 real_by_lot = {id(s): real_since_purchase(s) for _, s in held}
 weights = {id(s): 100.0 * s.quantity for _, s in held}
-known = {k: r for k, r in real_by_lot.items() if r is not None}
-if known:
+real_known = {k: r for k, r in real_by_lot.items() if r is not None}
+if real_known:
     # Nominal-weighted average of the lots (exact when the lots were bought in the same month).
-    total_real = sum(r * weights[k] for k, r in known.items()) / sum(weights[k] for k in known)
+    total_real = sum(r * weights[k] for k, r in real_known.items()) / sum(weights[k] for k in real_known)
     st.markdown(
         f"Średnio od zakupu, po inflacji: **{fmt_pct(total_real)}** "
         + ("(obligacje wygrywają z inflacją)." if total_real >= 0 else "(obligacje przegrywają z inflacją)."),
@@ -241,16 +241,16 @@ rows = pd.DataFrame([
     }
     for lot, s in held
 ]).sort_values(["series", "sort"]).drop(columns="sort")
-columns = ["series", "type", "quantity", "purchase", "maturity", "rate", *(["real"] if known else []), "source",
+columns = ["series", "type", "quantity", "purchase", "maturity", "rate", *(["real"] if real_known else []), "source",
            "period_end", "gross", "accrued", "payout"]
 if rows["account"].nunique() > 1:
     columns.insert(2, "account")
 table(
     rows[columns],
     numbers={"quantity": 0, "gross": 2, "accrued": 2, "payout": 2},
-    percents=["rate", "real"] if known else ["rate"],
+    percents=["rate", "real"] if real_known else ["rate"],
     percent_decimals={"rate": 2},  # official rates have two decimals, e.g. 5,65%
-    signed=["real"] if known else [],
+    signed=["real"] if real_known else [],
     labels={"series": "Seria", "type": "Typ", "account": "Rachunek", "quantity": "Liczba", "purchase": "Data zakupu",
             "maturity": "Wykup", "rate": "Oprocentowanie", "source": "Stopa", "period_end": "Okres odsetkowy do",
             "gross": "Wartość brutto (zł)", "accrued": "Odsetki (zł)", "payout": "Do wypłaty (zł)",

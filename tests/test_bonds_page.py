@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
@@ -39,6 +41,28 @@ def test_empty_state_then_add_a_purchase(settings):
     assert not at.exception and not at.error
     (lot,) = read_lots(bonds_file(settings.manual_dir), {code}).lots
     assert (lot.series, lot.purchase_date, lot.quantity) == (code, date.today(), 3)
+
+
+@pytest.mark.parametrize("with_cpi", [False, True])
+def test_a_second_purchase_through_the_form(settings, with_cpi):
+    """With a bond held, the form still knows every series, with and without results after inflation."""
+    purchases = [("EDO0334", date(2024, 3, 12), 4), ("EDO0735", date(2025, 7, 8), 3)]
+    sync(settings)
+    if with_cpi:
+        with closing(sqlite3.connect(settings.db_path)) as conn:  # 0.3 % a month, 3.7 % a year
+            conn.executemany("INSERT INTO cpi_monthly (year, month, mom, yoy) VALUES (?, ?, 100.3, 103.7)",
+                             [(year, month) for year in (2024, 2025) for month in range(1, 13)])
+            conn.commit()
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    for number, (code, purchased, quantity) in enumerate(purchases, start=1):
+        at.text_input[0].input(code)
+        at.date_input[0].set_value(purchased)
+        at.number_input[0].set_value(quantity)
+        next(b for b in at.button if b.label == "Dodaj zakup").click().run()
+        assert not at.exception and [e.value for e in at.error] == []
+        lots = read_lots(bonds_file(settings.manual_dir), {code for code, _, _ in purchases}).lots
+        assert [(lot.series, lot.purchase_date, lot.quantity) for lot in lots] == purchases[:number]
+        assert any("Średnio od zakupu, po inflacji" in m.value for m in at.markdown) == with_cpi
 
 
 def test_page_with_demo_bonds(settings):
