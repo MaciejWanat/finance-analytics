@@ -1,4 +1,4 @@
-"""Resource diagnostics (D-073): CPU and memory of the app process, levels and advice."""
+"""Resource diagnostics: CPU and memory of the app process, levels and advice (D-073), the whole computer (D-142)."""
 
 from __future__ import annotations
 
@@ -102,6 +102,39 @@ def test_cpu_level(pct, level):
     assert d.cpu_level(pct) == level
 
 
+@pytest.mark.parametrize(("pct", "level"), [(None, "ok"), (59.9, "ok"), (60.0, "warn"), (84.9, "warn"), (85.0, "high")])
+def test_machine_level(pct, level):
+    assert d.machine_level(pct) == level
+
+
+def test_the_computers_cpu_is_split_into_the_app_and_other_programs():
+    clock, process, machine = SimpleNamespace(t=0.0), FakeProcess(), SimpleNamespace(pct=99.0)
+    mon = d.ResourceMonitor(process, cpu_count=4, clock=lambda: clock.t, feed_thread_ids=lambda: [], warmup=0,
+                            machine_cpu=lambda: machine.pct)
+    mon.sample()  # the baseline: its 99 % covers no known time and is not kept
+    assert mon.snapshot().machine_cpu_1min is None and mon.snapshot().machine_level == "ok"
+    for step, machine.pct in enumerate((80.0, 100.0), start=1):
+        clock.t, process.cpu = step * 5.0, process.cpu + 1.0  # 20 % of one core, 5 % of the four
+        mon.sample()
+    snap = mon.snapshot()
+    assert snap.machine_cpu_1min == pytest.approx(90.0)
+    assert snap.app_share_1min == pytest.approx(5.0)
+    assert snap.others_cpu_1min == pytest.approx(85.0)
+    assert snap.machine_level == "high"
+    assert snap.level == "ok"  # other programs are not the app's fault: no advice, no warning in the sidebar
+
+
+def test_other_programs_never_take_less_than_nothing():
+    clock, process = SimpleNamespace(t=0.0), FakeProcess()
+    mon = d.ResourceMonitor(process, cpu_count=1, clock=lambda: clock.t, feed_thread_ids=lambda: [], warmup=0,
+                            machine_cpu=lambda: 39.0)  # the two readings are a moment apart and may disagree a little
+    mon.sample()
+    clock.t, process.cpu = 5.0, 2.0
+    mon.sample()
+    assert mon.snapshot().app_share_1min == pytest.approx(40.0)
+    assert mon.snapshot().others_cpu_1min == 0.0
+
+
 @pytest.mark.parametrize(("mb", "level"), [(599, "ok"), (600, "warn"), (1199, "warn"), (1200, "high")])
 def test_memory_level(mb, level):
     assert d.memory_level(mb * 2**20) == level
@@ -127,3 +160,4 @@ def test_real_process_sample():
     mon._last = (mon._last[0] - 1.0, *mon._last[1:])  # pretend a second has passed
     sample = mon.sample()
     assert sample is not None and sample.rss_bytes > 0 and sample.threads >= 1
+    assert 0.0 <= sample.machine_cpu_pct <= 100.0

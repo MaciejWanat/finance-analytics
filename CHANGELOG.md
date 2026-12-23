@@ -10,6 +10,9 @@ All notable changes to this project are listed here. The format follows
 
 - "Co by było, gdyby…": the chart of "Gdybym zrobił inaczej" can show each line's return in per cent ("Zwrot %", TWR
   since the start of the period), next to the result and the value in złoty (D-141).
+- Ustawienia, "Zużycie zasobów": a tile with the CPU of the whole computer, split into this app and other programs, so
+  on a shared machine (a Raspberry Pi) you can see which one is busy. The tile with the app's own CPU, "Procesor
+  (1 rdzeń)", is now called "Procesor: aplikacja" (D-142).
 
 ### Fixed
 

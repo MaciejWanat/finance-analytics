@@ -453,15 +453,22 @@ G: dict[str, str] = {
     ),
     "resources": (
         "Ile mocy komputera zużywa sama aplikacja (jej serwer na tym komputerze), mierzone co 5 sekund. Nie obejmuje "
-        "karty przeglądarki. Zielony: zużycie w normie, bursztynowy: podwyższone, czerwony: wysokie (warto wtedy "
+        "karty przeglądarki. Obciążenie całego komputera, razem z innymi programami, pokazuje tylko kafelek "
+        "„Procesor: komputer”. Zielony: zużycie w normie, bursztynowy: podwyższone, czerwony: wysokie (warto wtedy "
         "zmienić ustawienia cen na żywo). Pierwsza minuta po starcie nie jest mierzona, bo uruchamianie zawsze mocno "
         "obciąża komputer. Pomiar zostaje na tym komputerze."
     ),
     "resources_cpu": (
-        "Procent jednego rdzenia procesora: aplikacja liczy głównie na jednym rdzeniu, więc 100% oznacza, że w pełni "
-        "go zajmuje. Pod spodem udział w całym procesorze, jak w menedżerze zadań. Średnia z ostatniej minuty, więc "
-        "obejmuje też stronę, z której właśnie przyszedłeś, np. Portfel odświeżany co kilka sekund. Bursztynowy od "
-        "25%, czerwony od 50%."
+        "Tylko ta aplikacja, bez innych programów. Procent jednego rdzenia procesora: aplikacja liczy głównie na "
+        "jednym rdzeniu, więc 100% oznacza, że w pełni go zajmuje. Jej udział w całym procesorze jest w kafelku obok. "
+        "Średnia z ostatniej minuty, więc obejmuje też stronę, z której właśnie przyszedłeś, np. Portfel odświeżany co "
+        "kilka sekund. Bursztynowy od 25%, czerwony od 50%."
+    ),
+    "resources_machine": (
+        "Obciążenie całego komputera przez wszystkie programy: 100% oznacza, że zajęte są wszystkie rdzenie. Pod "
+        "spodem podział na tę aplikację i całą resztę, w tej samej skali. Gdy aplikacja działa wolno, a większość "
+        "zajmują inne programy, przyczyna leży poza nią. Średnia z ostatniej minuty. Bursztynowy od 60%, czerwony od "
+        "85%."
     ),
     "resources_memory": (
         "Pamięć RAM zajęta przez aplikację i jej udział w całej pamięci komputera. Bursztynowy od 600 MB, "
@@ -469,7 +476,7 @@ G: dict[str, str] = {
     ),
     "resources_feed": (
         "Część rdzenia zużywana przez wątek cen na żywo (odpytywanie albo strumień), średnio z ostatniej "
-        "minuty. Przerysowywanie stron liczy się osobno, w kafelku Procesor."
+        "minuty. Przerysowywanie stron liczy się osobno, w kafelku „Procesor: aplikacja”."
     ),
     "today_tile": (
         "Od północy: nowy dzień zaczyna się o 0:00. Według sesji giełdy w USA: nowy dzień zaczyna się przy otwarciu "

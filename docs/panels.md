@@ -296,13 +296,14 @@ Profiled times are about 1.5–2× the real ones.
 ## Ustawienia (`views/settings.py`)
 
 - **Refresh:** full run on load and after saving a setting or a reset (`st.rerun()`). A reset also clears
-  `st.cache_data` and `st.cache_resource`. The fragment `resource_usage()` ("Zużycie zasobów", D-073) redraws
-  every 5 s.
+  `st.cache_data` and `st.cache_resource`. The fragment `resource_usage()` ("Zużycie zasobów", D-073, D-142)
+  redraws every 5 s.
 - **Inputs:** `config/settings.yaml`, the list of files in the data directory (reset), the resource monitor's
   samples (`diagnostics.get_monitor`, sampled in its own thread every 5 s, from one minute after start-up).
 - **Computed once per data version:** nothing.
 - **Computed on every redraw:** the form state, the settings file path and the app version (a constant); in the fragment
-  only the 1- and 5-minute averages of at most 60 samples and four small tiles.
+  only the 1- and 5-minute averages of at most 60 samples (the app's process, and the CPU of the whole computer) and
+  five small tiles.
 - **Sent to the browser:** the whole page on each run (small).
 
 ## Sidebar (`main.py`)
@@ -313,7 +314,7 @@ Profiled times are about 1.5–2× the real ones.
   exports at most once a minute and reruns the app if it did.
 - **Inputs:** `config/settings.yaml`, the feed status (`market.feed`), `live_quotes` (time of the last price), the
   inbox folder, market hours (rules only, no network), the resource monitor (D-073): a red "Wysokie zużycie
-  zasobów" link to Ustawienia only while the 1-minute CPU or the memory is high.
+  zasobów" link to Ustawienia only while the app's own 1-minute CPU or memory is high.
 - **Computed once per data version:** nothing.
 - **Drawn outside the fragments, on a full run only:** the privacy line and the version of the running app.
 - **Computed on every redraw:** the mode badge, the live lamp and text, the list of exchanges with the time to

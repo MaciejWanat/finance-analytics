@@ -1,4 +1,5 @@
-"""Resource tiles for the Ustawienia page (D-073): CPU and memory of the app, colour-coded by level."""
+"""Resource tiles for the Ustawienia page (D-073): CPU and memory of the app and the CPU of the whole computer
+(D-142), colour-coded by level."""
 
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ class HealthTile:
 
 
 def fmt_cpu(pct: float | None) -> str:
-    """CPU in percent points of the whole machine: 3.14 -> '3,1%'."""
+    """A CPU or memory share: 3.14 -> '3,1%'."""
     return "–" if pct is None else f"{fmt_number(pct, 1)}%"
 
 
@@ -44,29 +45,30 @@ def _color(level: Level, tokens: Tokens) -> str:
 
 
 def health_html(tiles: Sequence[HealthTile], tokens: Tokens) -> str:
-    """Tiles of equal height in a grid that wraps on a narrow screen. Each has a coloured edge and a lamp, and
-    the level in words, so colour is never the only signal."""
+    """Tiles of equal height in a grid that wraps on a narrow screen; five fit in a row at 1280 px (D-142). Each has a
+    coloured edge and a lamp, and the level in words, so colour is never the only signal. The level stands by the value
+    and goes under it in a narrow tile, so the values of a row stay in one line."""
     cells = []
     for tile in tiles:
         color = _color(tile.level, tokens)
         title = f' title="{html.escape(tile.hover)}"' if tile.hover else ""
         word = LEVEL_WORD[tile.level]
         badge = (
-            f'<span style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.8rem;color:{color};'
-            f'font-weight:600"><span style="width:0.6rem;height:0.6rem;border-radius:50%;background:{color}">'
-            f"</span>{word}</span>" if word else ""
+            f'<span style="display:inline-flex;align-items:center;white-space:nowrap;font-size:0.8rem;color:{color};'
+            f'gap:0.35rem;font-weight:600"><span style="width:0.6rem;height:0.6rem;border-radius:50%;'
+            f'background:{color}"></span>{word}</span>' if word else ""
         )
         cells.append(
             f'<div{title} style="border:1px solid {tokens.border};border-left:0.3rem solid {color};'
             f'border-radius:0.5rem;padding:0.6rem 0.8rem;display:flex;flex-direction:column;gap:0.15rem">'
-            f'<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">'
-            f'<span style="font-size:0.85rem;color:{tokens.ink_secondary}">{html.escape(tile.label)}</span>{badge}'
-            f"</div>"
-            f'<div style="font-size:1.6rem;font-weight:600;color:{tokens.ink_primary}">{html.escape(tile.value)}</div>'
+            f'<div style="font-size:0.85rem;color:{tokens.ink_secondary}">{html.escape(tile.label)}</div>'
+            f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 0.5rem">'
+            f'<span style="font-size:1.6rem;font-weight:600;white-space:nowrap;color:{tokens.ink_primary}">'
+            f"{html.escape(tile.value)}</span>{badge}</div>"
             f'<div style="font-size:0.8rem;color:{tokens.ink_muted}">{html.escape(tile.detail)}</div></div>'
         )
     return (
-        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:0.75rem;'
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:0.75rem;'
         f'font-variant-numeric:tabular-nums">{"".join(cells)}</div>'
     )
 

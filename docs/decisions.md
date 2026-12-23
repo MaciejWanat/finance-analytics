@@ -840,7 +840,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** about 4.7 MB of plotly.js is loaded once per browser session from this machine. The component relies on Streamlit's components v2 API; a Streamlit upgrade should be checked in the browser (the fallback keeps pages working).
 
 ### D-073 Resource use on Ustawienia, colour-coded, with a sidebar warning when high
-- **Date:** 2026-11-18 · **Status:** Accepted
+- **Date:** 2026-11-18 · **Status:** Accepted; the CPU of the whole computer added by D-142
 - **Context:** the user asked for a short diagnostic of how much CPU and memory the app takes, colour-coded, so they know when to switch the live prices from the stream to polling.
 - **Decision:**
   - **psutil** (new dependency, chosen by the user over hand-written per-OS code): reads this process only, locally; nothing is sent (R-015).
@@ -1804,3 +1804,16 @@ Public data sources:
 - **Alternatives:** the result over the money paid in: the same curves as "Wynik" with another scale, and a meaningless per cent once withdrawals leave little of the money paid in.
 - **Consequences:** the order of the lines can differ from the one in złoty, which also depends on how much money was at work and when; the tooltip of "Pokaż" says so. The ranking table is unchanged.
 - **Testing:** hand-computed cases in `tests/test_scenarios.py` (money and debt, a late start, inflation, bonds with a deposit and an early redemption); on the page the lines end at the portfolio's TWR, 0 % for the sock and the change of the gold price.
+
+### D-142 The CPU of the whole computer next to the app's own
+- **Date:** 2026-12-23 · **Status:** Accepted (extends D-073)
+- **Context:** the user runs the app on a Raspberry Pi next to other programs and could not tell which of them was busy. They asked for a tile with the app's own CPU. The tile "Procesor (1 rdzeń)" already showed exactly that, but its label did not say so and it read as the whole computer; the computer's own load was shown nowhere.
+- **Decision:** two tiles side by side.
+  - **"Procesor: aplikacja":** the old tile, renamed; the same measure and levels (% of one core).
+  - **"Procesor: komputer":** every program together, in % of all cores (`psutil.cpu_percent`), read in the same sample as the app's time, 1-minute average. Under it the split "aplikacja · inne programy" in the same unit, so the two parts can be compared although the app's own tile counts one core.
+  - **Levels of the computer:** amber from 60 %, red from 85 %: one busy core of a Raspberry Pi's four (25 %) still leaves room for the app.
+  - **Five tiles in one row** from 1280 px: at least 9 rem wide instead of 11. The level ("w normie") stands by the value, and under it in a narrow tile, no longer by the label, so labels and values stay in line across the row.
+  - **The line under the tiles** says that other programs load the computer when the app itself is fine. The sidebar warning stays about the app only: its advice (live prices, open tabs) does not help against another program.
+- **Alternatives:** the app's tile in % of all cores too: directly comparable, but it would stay small however busy the app is (D-073). A list of the busiest programs: `top` does it better, and it would show other programs' names in a finance app. The number of threads moved under "Wątek cen na żywo", to keep four tiles: tried, but the user wanted the tile kept and all of them narrower.
+- **Consequences:** psutil now also reads the system's CPU counters, still only locally (R-015). In a container the figure is normally the host's, which is what the question is about. Waiting for the disk (iowait) is not counted as CPU.
+- **Testing:** the split, its levels and the unchanged level of the app in `tests/test_diagnostics.py`; the tiles and the line under them in `tests/test_ui_layer.py`; in the browser on the demo.

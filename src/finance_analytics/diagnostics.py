@@ -1,4 +1,5 @@
-"""How much CPU and memory the app's own process uses (D-073). Local only: psutil reads this process, nothing is sent.
+"""How much CPU and memory the app's own process uses (D-073), and how busy the whole computer is (D-142). Local only:
+psutil reads this process and the system's CPU counters, nothing is sent.
 
 One `ResourceMonitor` per process (`get_monitor`) samples in its own thread every `SAMPLE_SECONDS` and keeps the
 last `HISTORY_SECONDS`. The Ustawienia page reads averages over the last 1 and 5 minutes, so the load of pages the
@@ -8,6 +9,9 @@ CPU is in percent of one core: Python runs mostly on one core (the GIL), so a sh
 stay small on a many-core computer however busy the app is. The share of the whole machine is
 `cpu_pct / cpu_count`. The live feed's part is the CPU time of its threads (`live-feed`, `live-stream`,
 see `market.feed`).
+
+The whole computer's CPU is in percent of all its cores, over the same 5 seconds. What is left after the app's share
+belongs to other programs, so a slow app on a shared machine (a Raspberry Pi) can be told from a slow machine.
 
 The first `WARMUP_SECONDS` after the monitor starts (the app's first page view: imports, first valuation, caches)
 are not measured: start-up is always heavy, and the numbers are meant for the running app.
@@ -33,6 +37,7 @@ FEED_THREADS = ("live-feed", "live-stream")
 # Thresholds (D-073). CPU: the 1-minute average, % of one core. Memory: resident size of the process.
 CPU_WARN, CPU_HIGH = 25.0, 50.0
 MEMORY_WARN, MEMORY_HIGH = 600 * 2**20, 1200 * 2**20
+MACHINE_WARN, MACHINE_HIGH = 60.0, 85.0  # the whole computer, 1-minute average, % of all cores (D-142)
 
 Level = Literal["ok", "warn", "high"]
 _ORDER: dict[Level, int] = {"ok": 0, "warn": 1, "high": 2}
@@ -56,6 +61,7 @@ class ResourceSample:
     rss_bytes: int
     mem_pct: float  # % of the machine's memory
     threads: int
+    machine_cpu_pct: float  # the whole computer, every program, % of all cores
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,10 @@ class ResourceSnapshot:
     feed_cpu_1min: float | None
     history: list[float]  # CPU % of the last 5 minutes, oldest first
     warmup_left: float = 0.0  # seconds until measuring starts (the app is starting up)
+    # % of all cores of the computer (D-142): every program, the app's part of it, and the rest
+    machine_cpu_1min: float | None = None
+    app_share_1min: float | None = None
+    others_cpu_1min: float | None = None
 
     @property
     def cpu_level(self) -> Level:
@@ -77,7 +87,12 @@ class ResourceSnapshot:
 
     @property
     def level(self) -> Level:
+        """The app's own level. The computer's is separate: other programs are not the app's fault (D-142)."""
         return worst(self.cpu_level, self.memory_level)
+
+    @property
+    def machine_level(self) -> Level:
+        return machine_level(self.machine_cpu_1min)
 
 
 def cpu_level(pct: float | None) -> Level:
@@ -90,6 +105,12 @@ def memory_level(rss_bytes: int | None) -> Level:
     if rss_bytes is None or rss_bytes < MEMORY_WARN:
         return "ok"
     return "warn" if rss_bytes < MEMORY_HIGH else "high"
+
+
+def machine_level(pct: float | None) -> Level:
+    if pct is None or pct < MACHINE_WARN:
+        return "ok"
+    return "warn" if pct < MACHINE_HIGH else "high"
 
 
 def worst(*levels: Level) -> Level:
@@ -122,11 +143,13 @@ class ResourceMonitor:
         clock: Callable[[], float] = time.monotonic,
         feed_thread_ids: Callable[[], Iterable[int]] = _feed_thread_ids,
         warmup: float = WARMUP_SECONDS,
+        machine_cpu: Callable[[], float] = psutil.cpu_percent,  # since its previous call, % of all cores
     ) -> None:
         self.process = process if process is not None else psutil.Process()
         self.cpu_count = max(1, cpu_count or psutil.cpu_count() or 1)
         self.clock = clock
         self.feed_thread_ids = feed_thread_ids
+        self.machine_cpu = machine_cpu
         self._measure_from = clock() + warmup
         self._samples: deque[ResourceSample] = deque(maxlen=int(HISTORY_SECONDS / SAMPLE_SECONDS))
         self._lock = threading.Lock()
@@ -147,6 +170,7 @@ class ResourceMonitor:
         times = self.process.cpu_times()
         cpu_time = times.user + times.system
         threads = self._thread_times()
+        machine_cpu = float(self.machine_cpu())  # on every call, so it covers the same time as the app's
         last, self._last = self._last, (at, cpu_time, threads)
         if last is None or at <= last[0] or last[0] < self._measure_from:
             return None
@@ -161,6 +185,7 @@ class ResourceMonitor:
             rss_bytes=int(self.process.memory_info().rss),
             mem_pct=float(self.process.memory_percent()),
             threads=int(self.process.num_threads()),
+            machine_cpu_pct=machine_cpu,
         )
         with self._lock:
             self._samples.append(sample)
@@ -180,12 +205,17 @@ class ResourceMonitor:
             return sum(values) / len(values)
 
         last_1, last_5 = recent(60), recent(300)
+        cpu_1min = mean([s.cpu_pct for s in last_1])
+        machine_1min, app_share = mean([s.machine_cpu_pct for s in last_1]), cpu_1min / self.cpu_count
         return ResourceSnapshot(
             current=samples[-1],
-            cpu_1min=mean([s.cpu_pct for s in last_1]),
+            cpu_1min=cpu_1min,
             cpu_5min=mean([s.cpu_pct for s in last_5]),
             feed_cpu_1min=mean([s.feed_cpu_pct for s in last_1]),
             history=[s.cpu_pct for s in last_5],
+            machine_cpu_1min=machine_1min,
+            app_share_1min=app_share,
+            others_cpu_1min=max(0.0, machine_1min - app_share),
         )
 
     def start(self) -> None:

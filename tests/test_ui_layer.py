@@ -621,3 +621,34 @@ def test_the_app_version_shows_in_the_sidebar_and_on_settings(tmp_path, monkeypa
     at = AppTest.from_file(str(APP_DIR / "views" / "settings.py"), default_timeout=60).run()
     assert not at.exception, at.exception
     assert any(f"Wersja aplikacji: {__version__}" in c.value for c in at.caption)
+
+
+@pytest.mark.parametrize(("app_cpu", "machine_cpu", "line"), [
+    (8.0, 30.0, "Zużycie w normie."),
+    (8.0, 92.0, "obciążają inne programy: zajmują 90,0% procesora"),  # 8 % of a core is 2 % of four
+    (80.0, 92.0, "Wysokie zużycie."),  # the app's own load comes first
+])
+def test_settings_tell_the_apps_cpu_from_other_programs(tmp_path, monkeypatch, app_cpu, machine_cpu, line):
+    from types import SimpleNamespace
+
+    from streamlit.testing.v1 import AppTest
+
+    from finance_analytics import diagnostics
+    from finance_analytics.config import APP_DIR, DATA_DIR_ENV
+
+    clock = SimpleNamespace(t=0.0)
+    process = SimpleNamespace(
+        cpu_times=lambda: SimpleNamespace(user=clock.t * app_cpu / 100, system=0.0), threads=list,
+        memory_info=lambda: SimpleNamespace(rss=300 * 2**20), memory_percent=lambda: 2.5, num_threads=lambda: 12)
+    monitor = diagnostics.ResourceMonitor(process, cpu_count=4, clock=lambda: clock.t, warmup=0,
+                                          machine_cpu=lambda: machine_cpu)
+    monitor.sample()
+    clock.t = 5.0
+    monitor.sample()
+    monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "data"))
+    monkeypatch.setattr(diagnostics, "get_monitor", lambda: monitor)
+    at = AppTest.from_file(str(APP_DIR / "views" / "settings.py"), default_timeout=60).run()
+    assert not at.exception, at.exception
+    tiles = next(h.proto.body for h in at.get("html") if "Procesor: aplikacja" in h.proto.body)
+    assert "Procesor: komputer" in tiles and fmt_number(machine_cpu, 1) in tiles
+    assert any(line in m.value for m in [*at.success, *at.warning, *at.error])

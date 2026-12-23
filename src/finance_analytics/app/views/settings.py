@@ -1,5 +1,5 @@
-"""Settings: network mode (D-021), live prices (D-069), resource use (D-073), inbox folder (D-028) and data reset
-(D-038)."""
+"""Settings: network mode (D-021), live prices (D-069), resource use (D-073, D-142), inbox folder (D-028) and data
+reset (D-038)."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ st.caption(
 
 section(
     "Zużycie zasobów",
-    "Ile procesora i pamięci zużywa aplikacja na tym komputerze. Odświeża się co 5 sekund.",
+    "Ile procesora i pamięci zużywa sama aplikacja, a ile procesora cały komputer. Odświeża się co 5 sekund.",
     help=G["resources"],
 )
 
@@ -96,13 +96,17 @@ section(
 def resource_usage() -> None:
     """Reads the background monitor (D-073); the sampling itself runs in its own thread."""
     snapshot = get_monitor().snapshot()
-    current, cores = snapshot.current, get_monitor().cpu_count
-    machine = fmt_cpu(snapshot.cpu_1min / cores) if current else "–"
+    current = snapshot.current
     health_tiles([
         HealthTile(
-            "Procesor (1 rdzeń)", fmt_cpu(snapshot.cpu_1min),
-            f"średnia z 1 min · z 5 min: {fmt_cpu(snapshot.cpu_5min)} · cały procesor: {machine}",
+            "Procesor: aplikacja", fmt_cpu(snapshot.cpu_1min),
+            f"% jednego rdzenia, z 1 min · z 5 min: {fmt_cpu(snapshot.cpu_5min)}",
             snapshot.cpu_level if current else "info", hover=G["resources_cpu"],
+        ),
+        HealthTile(  # the app's share in the same unit, so the two can be compared (D-142)
+            "Procesor: komputer", fmt_cpu(snapshot.machine_cpu_1min),
+            f"aplikacja: {fmt_cpu(snapshot.app_share_1min)} · inne programy: {fmt_cpu(snapshot.others_cpu_1min)}",
+            snapshot.machine_level if current else "info", hover=G["resources_machine"],
         ),
         HealthTile(
             "Pamięć", fmt_bytes(current.rss_bytes if current else None),
@@ -127,6 +131,9 @@ def resource_usage() -> None:
         st.error(f"Wysokie zużycie. {hint}", icon=":material/warning:")
     elif snapshot.level == "warn":
         st.warning(f"Podwyższone zużycie. {hint}", icon=":material/info:")
+    elif snapshot.machine_level != "ok":
+        st.warning(f"Aplikacja działa w normie, ale komputer obciążają inne programy: zajmują "
+                   f"{fmt_cpu(snapshot.others_cpu_1min)} procesora i mogą ją spowalniać.", icon=":material/info:")
     else:
         st.success("Zużycie w normie.", icon=":material/check_circle:")
 
