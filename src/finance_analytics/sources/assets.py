@@ -1,11 +1,14 @@
-"""Assets and debts of "Majątek", entered by hand (R-022, D-144).
+"""Assets and debts of "Majątek", entered by the user (R-022, D-144).
 
 Two private files are the source of truth (D-002):
 - `data/config/assets.yaml`: the items: what the user owns (`assets`) and owes (`debts`);
 - `data/manual/asset_values.csv`: dated amounts, `item_id,date,amount,note`: the known value of an asset or the
   balance of a debt on a day, for the whole item (not the user's share), in the item's currency.
 
-An amount holds until the next one. Validation problems become messages; nothing here raises on bad user data.
+An amount holds until the next one. A flat can instead be valued from public sale prices (`method: auto`, D-145):
+its amounts are then optional known values that move with the prices.
+
+Validation problems become messages; nothing here raises on bad user data.
 """
 
 from __future__ import annotations
@@ -27,8 +30,9 @@ from finance_analytics.sources.bonds import parse_date
 from finance_analytics.sources.cash import CURRENCIES as CURRENCIES  # the same list as for bank accounts
 from finance_analytics.sources.cash import parse_balance
 from finance_analytics.sources.manual_csv import append_row, dialect
+from finance_analytics.sources.places import PLACE_CODE, counties
 
-ASSETS_PARSER_VERSION = 1
+ASSETS_PARSER_VERSION = 2
 AMOUNT_COLUMNS = ["item_id", "date", "amount", "note"]
 
 HEADER = """\
@@ -38,12 +42,18 @@ HEADER = """\
 # assets: id, name, kind (flat | house | garage | premises | plot | farmland | car | gold | pension | other),
 #         currency, share (your part in percent), since, until (the day it was sold), note
 # debts:  id, name, currency, share, asset_id (the asset it paid for, or null), note
+#
+# A flat in PLN can be valued from public sale prices instead. Then it also has, with the codes in quotes:
+#   method: auto, county (4-digit TERYT code), area (m2), since (required),
+#   place (optional: a commune, district or cadastral area of that county)
 """
 
 AssetKind = Literal["flat", "house", "garage", "premises", "plot", "farmland", "car", "gold", "pension", "other"]
 ASSET_KINDS: tuple[str, ...] = (
     "flat", "house", "garage", "premises", "plot", "farmland", "car", "gold", "pension", "other",
 )
+AUTO_KINDS: tuple[str, ...] = ("flat",)  # the kinds that can be valued from public prices
+AUTO_AREA = (10, 400)  # m2, the sizes of the sales that are kept
 
 
 class AssetConfig(BaseModel):
@@ -57,6 +67,10 @@ class AssetConfig(BaseModel):
     since: date | None = None  # owned from this day; None: from its first amount
     until: date | None = None  # sold on this day: not held at the end of it (as a closed lot, D-019)
     note: str = ""
+    method: Literal["manual", "auto"] = "manual"
+    county: str | None = None  # TERYT, 4 digits; this and the two below serve `auto` only
+    place: str | None = None  # a commune, district or cadastral area of the county; None: the whole county
+    area: Decimal | None = None  # m2
 
 
 class DebtConfig(BaseModel):
@@ -141,7 +155,8 @@ def load_items(path: Path) -> ItemsResult:
                 if entry.get("name"):
                     where += f" ({entry['name']})"
                 # A field left empty by hand (`note:`) takes its default.
-                values = {k: v for k, v in entry.items() if v is not None or k not in ("currency", "share", "note")}
+                defaulted = ("currency", "share", "note", "method")
+                values = {k: v for k, v in entry.items() if v is not None or k not in defaulted}
                 item = _build(model, values)
                 if item.id in seen:
                     raise ValueError(f"id {item.id!r} jest już użyte")
@@ -175,6 +190,11 @@ def _build(model: type[AssetConfig] | type[DebtConfig], values: dict) -> AssetCo
     """One valid item from its fields; ValueError (Polish) otherwise. Dates in the future are checked on writes only."""
     if model is AssetConfig and "kind" in values and values["kind"] not in ASSET_KINDS:
         raise ValueError(f"rodzaj {values['kind']!r} jest nieznany ({', '.join(ASSET_KINDS)})")
+    # An unquoted county is a number to YAML. One below 1000 may have been read as octal ("0201"), so it stays wrong.
+    if isinstance(values.get("county"), int) and values["county"] >= 1000:
+        values = {**values, "county": str(values["county"])}
+    if values.get("place") == "":
+        values = {**values, "place": None}
     if isinstance(values.get("currency"), str):
         values = {**values, "currency": values["currency"].strip().upper()}
     if isinstance(values.get("name"), str):
@@ -194,7 +214,30 @@ def _build(model: type[AssetConfig] | type[DebtConfig], values: dict) -> AssetCo
         raise ValueError(f"udział {item.share}% musi być większy od 0 i nie większy niż 100")
     if isinstance(item, AssetConfig) and item.since and item.until and item.until < item.since:
         raise ValueError(f"data sprzedaży {item.until:%d.%m.%Y} jest przed datą nabycia {item.since:%d.%m.%Y}")
+    if isinstance(item, AssetConfig) and item.method == "auto":
+        _check_auto(item)
     return item
+
+
+def _check_auto(asset: AssetConfig) -> None:
+    """What an estimate from sale prices needs."""
+    low, high = AUTO_AREA
+    if asset.kind not in AUTO_KINDS:
+        raise ValueError("automatyczna wycena działa na razie tylko dla mieszkań")
+    if asset.currency != "PLN":
+        raise ValueError("automatyczna wycena jest tylko w PLN")
+    if asset.county is None:
+        raise ValueError("wybierz miasto lub powiat")
+    if asset.county not in counties():
+        raise ValueError(f"nie ma powiatu o kodzie {asset.county!r}")
+    if asset.area is None:
+        raise ValueError("wpisz metraż w m²")
+    if not low <= asset.area <= high:
+        raise ValueError(f"metraż musi być od {low} do {high} m²")
+    if asset.since is None:
+        raise ValueError("automatyczna wycena potrzebuje daty „mam od”")
+    if asset.place and not (PLACE_CODE.fullmatch(asset.place) and asset.place.startswith(asset.county)):
+        raise ValueError("dzielnica lub okolica nie należy do wybranego powiatu")
 
 
 def _editable(path: Path) -> ItemsResult:
@@ -207,15 +250,27 @@ def _editable(path: Path) -> ItemsResult:
 
 
 def _plain(item: AssetConfig | DebtConfig) -> dict:
-    """The fields as YAML writes them: dates stay dates (ISO), the share a plain number (100, 50, 33.33)."""
+    """The fields as YAML writes them: dates stay dates (ISO), the share and the area plain numbers (100, 50, 33.33).
+    The fields of automatic valuation only when set, so that other entries look as before."""
     values = item.model_dump()
-    share = item.share
-    if share == share.to_integral_value():
-        values["share"] = int(share)
-    else:
-        number = float(share)
-        values["share"] = number if Decimal(repr(number)) == share else str(share)
+    values["share"] = _number(item.share)
+    if isinstance(item, AssetConfig):
+        if item.method == "manual":
+            del values["method"]
+        for key in ("county", "place", "area"):
+            if values[key] is None:
+                del values[key]
+        if item.area is not None:
+            values["area"] = _number(item.area)
     return values
+
+
+def _number(value: Decimal) -> int | float | str:
+    """A number as YAML writes it; text when a float would change it."""
+    if value == value.to_integral_value():
+        return int(value)
+    number = float(value)
+    return number if Decimal(repr(number)) == value else str(value)
 
 
 def _save(path: Path, items: ItemsResult) -> None:
@@ -250,13 +305,16 @@ def _new_id(name: str, ids: set[str], fallback: str) -> str:
 
 
 def add_asset(path: Path, name: str, kind: str, *, currency: str = "PLN", share: Decimal = Decimal(100),
-              since: date | None = None, note: str = "") -> AssetConfig:
+              since: date | None = None, note: str = "", method: str = "manual", county: str | None = None,
+              place: str | None = None, area: Decimal | None = None) -> AssetConfig:
     """Append an asset; its id is the slug of the name, made unique with a number. ValueError (Polish) when invalid:
     an empty name or one already taken (case-insensitive, assets and debts together), an unknown kind or currency, a
-    share outside (0, 100], a future `since`. AssetsFileError when the existing file has errors."""
+    share outside (0, 100], a future `since`, or what `method="auto"` still needs. AssetsFileError when the existing
+    file has errors."""
     items = _editable(path)
     asset = _build(AssetConfig, {"id": _new_id(name, items.ids, "majatek"), "name": name, "kind": kind,
-                                 "currency": currency, "share": share, "since": since, "note": note.strip()})
+                                 "currency": currency, "share": share, "since": since, "note": note.strip(),
+                                 "method": method, "county": county, "place": place, "area": area})
     _check_change(items, asset, {"name", "since"})
     items.assets.append(asset)
     _save(path, items)

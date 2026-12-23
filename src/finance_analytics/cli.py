@@ -9,6 +9,7 @@ import sys
 import threading
 import webbrowser
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 import click
@@ -296,6 +297,7 @@ def demo(port: int, open_browser: bool, no_ui: bool) -> None:
     from finance_analytics.mock.assets import write_mock_assets
     from finance_analytics.mock.bonds import write_mock_bonds
     from finance_analytics.mock.cash import write_mock_cash
+    from finance_analytics.mock.property import write_mock_property
     from finance_analytics.mock.xtb_export import write_mock_export
     from finance_analytics.sources.assets import assets_file, values_file
     from finance_analytics.sources.bonds import bonds_file
@@ -318,6 +320,7 @@ def demo(port: int, open_browser: bool, no_ui: bool) -> None:
     write_mock_assets(assets_file(settings.config_dir), values_file(settings.manual_dir))  # mock "Majątek" items
     import_xtb(export, settings)
     _report_sync(run_sync(settings, force=True))
+    write_mock_property(settings.db_path, date.today())  # synthetic public prices; the tables exist after the sync
     click.echo(f"Demo data directory: {settings.data_dir} (synthetic data only)")
     if not no_ui:
         _launch_ui(settings, port, dev=True, open_browser=open_browser)

@@ -151,16 +151,21 @@ Profiled times are about 1.5–2× the real ones.
 
 ## Majątek (`views/net_worth.py`)
 
-- **Refresh:** full run on load, on every control of the page and after saving a form (then `sync` and `st.rerun()`).
-  No timer.
-- **Inputs:** `load_net_worth` (the valuation with live quotes and `net_worth.load_wealth`), `wealth_items`,
-  `wealth_amounts`, `wealth_issues`, `bank_accounts`; the files `config/assets.yaml` and `manual/asset_values.csv` for
-  the forms and the editable table.
-- **Computed once per data version:** the valued history (`_history`); the net worth day by day (`_net_worth`), whose key
-  also has the items and amounts (`wealth_version`) and the live quotes.
+- **Refresh:** full run on load, on every control of the page (also "Rodzaj", "Jak wyceniać" and "Miasto lub powiat",
+  which stand outside their forms) and after saving a form (then `sync` and `st.rerun()`). "Pobierz ceny" takes two
+  runs, as on "Dane rynkowe", then `st.rerun()`. No timer.
+- **Inputs:** `load_net_worth` (the valuation with live quotes, `net_worth.load_wealth` and the downloaded sale prices),
+  `wealth_items`, `wealth_amounts`, `wealth_issues`, `bank_accounts`, `property_areas` (the county of the add, change
+  and explanation blocks); the files `config/assets.yaml` and `manual/asset_values.csv` for the forms and the editable
+  table; `resources/places.csv` for counties and communes.
+- **Computed once per data version:** the valued history (`_history`); the estimates of automatic items (`_appraisals`),
+  keyed by the downloaded prices (`appraisal_version`), the items and amounts (`wealth_version`) and the day; the net
+  worth day by day (`_net_worth`), whose key has all of these and the live quotes.
 - **Computed on every redraw:** the four parts of the change over "Okres" (`explain_change`), the parts per day
-  (`by_group`), tiles, chart and tables.
+  (`by_group`), tiles, chart, tables and the sentences of "Jak powstały wyceny".
 - **Sent to the browser:** the whole page on each run.
+- **Sent out:** only on "Pobierz ceny" (in both network modes, D-031): `market.update.update_property_prices`, which
+  asks the public registers by county, never by flat.
 
 ## Zwroty (`views/returns.py`)
 
@@ -301,7 +306,8 @@ Profiled times are about 1.5–2× the real ones.
 - **Refresh:** full run on load and after "Pobierz brakujące dane" (`update_market`, then `market.live.update_twins` for
   "Estymacja z USA", D-113, then `st.rerun()`). No timer.
 - **Inputs:** `prices` (a day Yahoo left out holds its last quote, D-130), `fx_rates`, `cpi_monthly`, `fetch_log` (via
-  `reports`).
+  `reports`); for "Majątek" `property_sales` (`reports.property_coverage`, D-145). The update ends with those prices when
+  they are due.
 - **Computed once per data version:** nothing cached.
 - **Computed on every redraw:** coverage tables and the price or rate chart of the chosen ticker or currency.
 - **Sent to the browser:** the whole page on each run.

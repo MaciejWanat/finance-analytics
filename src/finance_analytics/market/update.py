@@ -23,12 +23,14 @@ from finance_analytics.market.nbp import (
     update_gold,
 )
 from finance_analytics.market.network import require_online
+from finance_analytics.market.property import PropertyClients, PropertyReport, update_property
 from finance_analytics.market.yahoo import PriceClient, PriceReport, update_prices
 from finance_analytics.portfolio.benchmark import BENCHMARK_TICKER
 from finance_analytics.portfolio.scenarios import REFERENCE_TICKERS
 from finance_analytics.portfolio.valuation import market_update
 
-Progress = Callable[[str, str, int, int], None]  # (source: yahoo/nbp/gus, item, steps done, total steps)
+# (source: yahoo/nbp/nbp_gold/gus/property, item, steps done, total steps)
+Progress = Callable[[str, str, int, int], None]
 
 # One update at a time in the app: a click on "Dane rynkowe" waits for the daily one, then finds little left to fetch.
 _one_at_a_time = threading.Lock()
@@ -41,6 +43,7 @@ class MarketReport:
     unresolved: list[str] = field(default_factory=list)  # broker symbols without a Yahoo ticker
     cpi: CpiReport = field(default_factory=CpiReport)
     gold: GoldReport = field(default_factory=GoldReport)
+    property_prices: PropertyReport = field(default_factory=PropertyReport)
 
     @property
     def errors(self) -> dict[str, str]:
@@ -49,7 +52,7 @@ class MarketReport:
             errors["NBP złoto"] = self.gold.error
         if self.cpi.error:
             errors["GUS CPI"] = self.cpi.error
-        return errors
+        return {**errors, **self.property_prices.errors}
 
 
 def needed_tickers(conn: sqlite3.Connection) -> tuple[dict[str, date], list[str]]:
@@ -158,6 +161,7 @@ def update_market(
     fx_fetch: Fetch = fetch_rates,
     cpi_fetch: CpiFetch = fetch_cpi,
     gold_fetch: GoldFetch = fetch_gold,
+    property_clients: PropertyClients | None = None,
     manual: bool = False,
     progress: Progress | None = None,
 ) -> MarketReport:
@@ -167,7 +171,7 @@ def update_market(
     `fa update-market`); it is allowed in offline mode too, because offline means "never
     on its own" (D-031). Automatic callers leave it False and are refused offline.
     `progress` is called before each step: every Yahoo ticker (the S&P 500 index and the series of D-104 among
-    them), then the NBP rates, the NBP gold price (D-104) and GUS.
+    them), then the NBP rates, the NBP gold price (D-104), GUS and, when due, each download of property prices (D-145).
     """
     if not manual:
         require_online(settings)
@@ -175,11 +179,34 @@ def update_market(
     with _one_at_a_time, closing(connect(settings.db_path)) as conn:
         migrate(conn)
         with market_update(settings.db_path):
-            return _update(conn, today, price_client, fx_fetch, cpi_fetch, gold_fetch, progress)
+            return _update(conn, today, price_client, fx_fetch, cpi_fetch, gold_fetch, property_clients, manual,
+                           progress)
+
+
+def update_property_prices(
+    settings: Settings,
+    *,
+    today: date | None = None,
+    clients: PropertyClients | None = None,
+    manual: bool = False,
+    progress: Progress | None = None,
+) -> PropertyReport:
+    """Only the property prices of "Majątek" (D-145), for its button. `manual` as in `update_market` (D-031)."""
+    if not manual:
+        require_online(settings)
+    today = today or date.today()
+    with _one_at_a_time, closing(connect(settings.db_path)) as conn:
+        migrate(conn)
+        with market_update(settings.db_path):
+            return update_property(
+                conn, today, clients=clients, force=manual,
+                progress=progress and (lambda item, done, total: progress("property", item, done, total)),
+            )
 
 
 def _update(conn: sqlite3.Connection, today: date, price_client: PriceClient | None, fx_fetch: Fetch,
-            cpi_fetch: CpiFetch, gold_fetch: GoldFetch, progress: Progress | None) -> MarketReport:
+            cpi_fetch: CpiFetch, gold_fetch: GoldFetch, property_clients: PropertyClients | None, manual: bool,
+            progress: Progress | None) -> MarketReport:
     tickers, unresolved = needed_tickers(conn)
     first = portfolio_start(conn, tickers)
     tickers = with_benchmark(conn, tickers)
@@ -200,4 +227,9 @@ def _update(conn: sqlite3.Connection, today: date, price_client: PriceClient | N
     gold = update_gold(conn, first, today, fetch=gold_fetch)
     step("gus", "", len(tickers) + 2)
     cpi = update_cpi(conn, today, fetch=cpi_fetch)  # monthly data, fetched at most once a day (D-025)
-    return MarketReport(prices=prices, fx=fx, unresolved=unresolved, cpi=cpi, gold=gold)
+    # Last: its downloads come on top of the steps above, so the total grows only when something is due.
+    flats = update_property(
+        conn, today, clients=property_clients, force=manual,
+        progress=progress and (lambda item, done, more: progress("property", item, total + done, total + more)),
+    )
+    return MarketReport(prices=prices, fx=fx, unresolved=unresolved, cpi=cpi, gold=gold, property_prices=flats)

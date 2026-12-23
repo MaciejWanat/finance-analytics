@@ -19,6 +19,7 @@ from finance_analytics.market.feed import fx_trading, markets_active
 from finance_analytics.market.intraday import quote_lookup, read_intraday
 from finance_analytics.market.intraday import version as intraday_version
 from finance_analytics.market.live import read_live
+from finance_analytics.portfolio.appraisal import Appraisal, appraisal_version, appraise_all
 from finance_analytics.portfolio.benchmark import (
     BENCHMARK_CURRENCY,
     BENCHMARK_TICKER,
@@ -47,7 +48,13 @@ from finance_analytics.portfolio.intraday import (
     span_values,
     span_window,
 )
-from finance_analytics.portfolio.net_worth import NetWorth, load_wealth, value_net_worth, wealth_version
+from finance_analytics.portfolio.net_worth import (
+    NetWorth,
+    load_wealth,
+    value_net_worth,
+    wealth_version,
+    with_appraisals,
+)
 from finance_analytics.portfolio.slicing import Slice, slice_live, slice_valuation
 from finance_analytics.portfolio.today import today_result
 from finance_analytics.portfolio.valuation import (
@@ -508,20 +515,32 @@ def load_valuation(
     return valuation, live_at
 
 
-# The net worth, day by day: once per data version, items and amounts, and live quotes. Read-only like the valuation.
+# The flats valued from sale prices: once per downloaded prices, items and day. Read-only, so not copied.
 @st.cache_resource(show_spinner=False, max_entries=2)
-def _net_worth(db_path: str, version: tuple, today: date, live: tuple, model: int, wealth: tuple,
-               _valuation: Valuation) -> NetWorth:
-    return value_net_worth(load_wealth(Path(db_path)), _valuation.total, today)
+def _appraisals(db_path: str, prices: tuple, today: date, wealth: tuple) -> dict[str, Appraisal]:
+    return appraise_all(Path(db_path), load_wealth(Path(db_path)), today)
 
 
-def load_net_worth(settings: Settings) -> tuple[Valuation, NetWorth]:
-    """The valuation of the whole portfolio (maybe empty) and the net worth built on it (D-143)."""
+# The net worth, day by day: once per data version, items and amounts, prices and live quotes. Read-only like the
+# valuation.
+@st.cache_resource(show_spinner=False, max_entries=2)
+def _net_worth(db_path: str, version: tuple, today: date, live: tuple, model: int, wealth: tuple, prices: tuple,
+               _valuation: Valuation, _estimates: dict[str, Appraisal]) -> NetWorth:
+    inputs = with_appraisals(load_wealth(Path(db_path)), _estimates)
+    return value_net_worth(inputs, _valuation.total, today)
+
+
+def load_net_worth(settings: Settings) -> tuple[Valuation, NetWorth, dict[str, Appraisal]]:
+    """The valuation of the whole portfolio (maybe empty), the net worth built on it (D-143) and the estimates of the
+    items valued automatically, by item id (D-145)."""
     key, _ = live_key(settings)
     valuation, _ = load_valuation(settings, stop_if_empty=False, key=key)
     with st.spinner("Liczę majątek…"):
-        return valuation, _net_worth(key.db_path, key.version, key.today, key.live, key.model,
-                                     wealth_version(settings.db_path), valuation)
+        wealth, prices = wealth_version(settings.db_path), appraisal_version(settings.db_path)
+        estimates = _appraisals(key.db_path, prices, key.today, wealth)
+        worth = _net_worth(key.db_path, key.version, key.today, key.live, key.model, wealth, prices, valuation,
+                           estimates)
+    return valuation, worth, estimates
 
 
 @st.cache_data(show_spinner=False, max_entries=4)

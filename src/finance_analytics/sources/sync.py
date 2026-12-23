@@ -454,12 +454,13 @@ def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
             result.errors.append(message)
     # Assets first: a debt's linked_id refers to one.
     rows = [(a.id, "asset", a.name, a.kind, a.currency, float(a.share / 100), a.since and a.since.isoformat(),
-             a.until and a.until.isoformat(), None, a.note or None) for a in items.assets]
-    rows += [(d.id, "debt", d.name, None, d.currency, float(d.share / 100), None, None, d.asset_id, d.note or None)
-             for d in items.debts]
+             a.until and a.until.isoformat(), None, a.note or None, a.method, a.county, a.place, _float(a.area))
+            for a in items.assets]
+    rows += [(d.id, "debt", d.name, None, d.currency, float(d.share / 100), None, None, d.asset_id, d.note or None,
+              "manual", None, None, None) for d in items.debts]
     conn.executemany(
-        "INSERT INTO wealth_items (id, side, name, kind, currency, share, since, until, linked_id, note) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO wealth_items (id, side, name, kind, currency, share, since, until, linked_id, note, method, "
+        "county, place, area) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         rows,
     )
     conn.executemany(

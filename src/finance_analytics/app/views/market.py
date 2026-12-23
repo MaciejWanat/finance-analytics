@@ -20,17 +20,18 @@ from finance_analytics.market.update import update_market
 from finance_analytics.portfolio import inflation
 from finance_analytics.preferences import load_preferences
 
-page_header("Dane rynkowe", "Ceny instrumentów z Yahoo, kursy walut NBP i inflacja GUS, zapisane w lokalnej bazie.")
+page_header("Dane rynkowe", "Ceny instrumentów z Yahoo, kursy walut NBP, inflacja GUS i ceny mieszkań, zapisane "
+                            "w lokalnej bazie.")
 settings = get_settings()
 require_database(settings)
 
 
 def _has_data() -> bool:
-    """Anything that needs market data: instruments (prices, FX), bank balances (FX) or bonds (CPI)."""
+    """Anything that needs market data: instruments (prices, FX), bank balances (FX), bonds (CPI) or "Majątek"."""
     with closing(sqlite3.connect(settings.db_path)) as conn:
         return conn.execute(
             "SELECT (SELECT COUNT(*) FROM instruments) + (SELECT COUNT(*) FROM cash_snapshots) "
-            "+ (SELECT COUNT(*) FROM bond_lots)"
+            "+ (SELECT COUNT(*) FROM bond_lots) + (SELECT COUNT(*) FROM wealth_items)"
         ).fetchone()[0] > 0
 
 
@@ -38,7 +39,7 @@ if not _has_data():
     empty_state(
         "Najpierw dodaj dane",
         "Aplikacja pobiera ceny i kursy tylko dla tego, co masz: instrumentów z zaimportowanych rachunków, "
-        "walut kont bankowych i obligacji indeksowanych inflacją.",
+        "walut kont bankowych, obligacji indeksowanych inflacją i składników na stronie „Majątek”.",
         icon=":material/upload_file:",
     )
     st.page_link("views/imports.py", label="Przejdź do importu", icon=":material/arrow_forward:")
@@ -48,7 +49,8 @@ with st.container(border=True):
     st.markdown("#### :material/cloud_download: Aktualizacja")
     st.caption(
         "Do Yahoo i NBP trafiają wyłącznie tickery, kody walut i daty; z GUS pobierany jest publiczny plik "
-        "z inflacją. Nic o Twoich rachunkach. "
+        "z inflacją. Dla mieszkań wycenianych automatycznie do rejestru cen (GUGiK), GUS i Eurostatu trafiają "
+        "tylko kod powiatu, kody obrębów i daty. Nic o Twoich rachunkach ani o samym mieszkaniu. "
         "Pobierane są tylko brakujące dni; reszta jest już w lokalnej bazie. Ceny "
         "sprzedanych instrumentów pobierane są tylko do dnia sprzedaży."
     )
@@ -73,7 +75,7 @@ with st.container(border=True):
     if updating:
         bar = st.progress(0.0, text="Łączę się z Yahoo…")
         sources = {"yahoo": "Ceny z Yahoo", "nbp": "Kursy walut z NBP", "nbp_gold": "Cena złota z NBP",
-                   "gus": "Inflacja z GUS"}
+                   "gus": "Inflacja z GUS", "property": "Ceny mieszkań"}
 
         def _progress(source: str, item: str, done: int, total: int) -> None:
             label = f"{sources[source]}: {item}" if item else sources[source]
@@ -98,6 +100,9 @@ with st.container(border=True):
                     if report.cpi.fetched else "")
         if report.gold.fetched:
             cpi_note = f", {plural(report.gold.fetched, 'cenę', 'ceny', 'cen')} złota (NBP)" + cpi_note
+        if report.property_prices.fetched:
+            sales = sum(report.property_prices.fetched.values())
+            cpi_note += f" i {plural(sales, 'sprzedaż mieszkania', 'sprzedaże mieszkań', 'sprzedaży mieszkań')}"
         st.success(
             f"Zapisano {plural(prices, 'notowanie', 'notowania', 'notowań')} dla "
             f"{plural(len(report.prices.fetched), 'instrumentu', 'instrumentów', 'instrumentów')} i "
@@ -159,6 +164,17 @@ else:
         labels={"first": "Od", "last": "Ostatni opublikowany miesiąc", "months": "Liczba miesięcy",
                 "last_yoy": "Inflacja r/r w tym miesiącu", "estimated": "Miesiące szacowane"},
         helps={"last_yoy": G["inflation"], "estimated": G["cpi_estimated"]},
+    )
+
+flats = reports.property_coverage(settings.db_path)
+if not flats.empty:
+    section("Ceny mieszkań", "Sprzedaże z rynku wtórnego z Rejestru Cen Nieruchomości, do wycen na stronie „Majątek”.")
+    table(
+        flats[["name", "first", "last", "sales", "error"]],
+        numbers={"sales": 0},
+        labels={"name": "Miasto lub powiat", "first": "Od", "last": "Do", "sales": "Sprzedaże",
+                "error": "Ostatni błąd"},
+        helps={"error": G["last_error"]},
     )
 
 priced = coverage[coverage["days"] > 0]

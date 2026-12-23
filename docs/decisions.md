@@ -1494,9 +1494,9 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-011 | Can a position pointed at in XTB's mobile app be closed in part (D-112)? SII says only whole (2026); XTB's pages do not say. | Open: the user looks at the closing screen of a newer position in the app. If it can, every position becomes divisible in `tax_plan.units`. |
 | Q-012 | "The account holding most of an instrument" (D-123): by value or by number of shares, when it lies on several accounts with different currencies? | Open: decided on the first run on the demo data. |
 | Q-013 | Can XTB place an order on an instrument in a currency other than the account's from a PLN account without an extra step (D-123 notes the conversion cost)? | Open: the user looks at the order screen in xStation. |
-| Q-014 | Do Otomoto's terms allow a private user's app to read a public list of offers about once a month (D-146)? robots.txt allows the list pages and disallows `/api/` and `/ajax/`; the terms page on pomoc.otomoto.pl did not load for the check. | Open: the user reads the terms. Until then a car uses the Eurostat fallback. |
-| Q-015 | GUS BDL medians per county (`P3793` quarterly, `P3787` yearly): the variable ids for the secondary market and the area brackets, and how late a quarter appears. | Open: the API lists the subjects but refused the list of variables with its limit (100 requests in 15 minutes) every time on 2026-12-23. Check before building D-145. |
-| Q-016 | Farmland prices by voivodeship and soil class (D-146): where is the official GUS or ARiMR table, in what format and how often? | Open: known only from articles. If it cannot be fetched, the change over time comes from the county medians of the RCN, with a lower confidence. |
+| Q-014 | Do Otomoto's terms allow a private user's app to read a public list of offers about once a month (D-146)? robots.txt allows the list pages and disallows `/api/` and `/ajax/`; the terms page on pomoc.otomoto.pl did not load for the check. | Resolved 2026-12-23: no. The terms in force since 2026-02-01 (section on the use of the service, points 15 and 16) ask for the consent of Grupa OLX for downloading any materials, and allow taking a small part of the database only when it is not repeated and systematic. A monthly download is both, so nothing is downloaded: a car gets a ready link to the offers and a value typed in by hand (the alternative named in D-146), or the Eurostat index. |
+| Q-015 | GUS BDL medians per county (`P3793` quarterly, `P3787` yearly): the variable ids for the secondary market and the area brackets, and how late a quarter appears. | Resolved 2026-12-23: `variables/search?subject-id=P3793` lists them (`variables?subject-id=` is the one that refuses). Secondary market by quarter: 633957, 633972, 633987, 634002 for all sizes, and the next four ids of each for up to 40, 40–60, 60–80 and over 80 m². All years of a county come in one request. In December 2026 the newest quarter is 2025-Q4, so the medians are about a year late: good for history and as a fallback, not for today. |
+| Q-016 | Farmland prices by voivodeship and soil class (D-146): where is the official GUS or ARiMR table, in what format and how often? | Resolved 2026-12-23: GUS BDL subject `P1460`, average prices of arable land per hectare by voivodeship, yearly from 1999 to 2025, variables 4899 (all), 4902 (good), 4905 (medium), 4908 (poor soil). 0 means no data (good soil in lubuskie). |
 
 ---
 
@@ -1583,8 +1583,9 @@ Public data sources:
     - A flat has price, usable area, rooms, floor, primary or secondary market, share, kind of sale and a point (EPSG:2180). There is **no standard of finish and no year of construction**.
     - `LOK_ID_LOKALU` starts with the cadastral unit and area (`126104_9.0030`). `uldk.gugik.gov.pl` gives their names: readable ones in most cities checked, only codes in Warszawa, Kraków and Łódź, whose units are the districts (18, 4 and 5).
     - It also holds the notary's name and often the address. Neither is needed.
+    - The server filters by more than the county and the date (kind of sale, share, market, function, `NIER_RODZAJ`): flats of the secondary market in Warszawa are under 2 MB a month, undeveloped plots and houses of a large county 2–4 MB a year. `propertyName` does not make the answer smaller.
     - Traps: `LOK_CENA_BRUTTO` empty for about half of the flats in one city and all of them in another (then `NIER_CENA_BRUTTO`); dates up to the year 9200; the last one to three months incomplete; the market not marked before 2025 in one city; whole years missing in others; one city of eight (Gdańsk) returned nothing; the area of a plot in hectares in some counties and in m² in others; the usable area of a house filled for 0–6 %.
-  - **GUS BDL** (`bdl.stat.gov.pl/api/v1`): quarterly median per m² of market sales by county from 2010, subject `P3793` (Q-015).
+  - **GUS BDL** (`bdl.stat.gov.pl/api/v1`): quarterly median per m² of market sales by county from 2010, subject `P3793`, about a year late (Q-015); prices of arable land by voivodeship, yearly, `P1460` (Q-016). At most 1 000 requests in 12 hours without a key.
   - **Eurostat** (`ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/`), no key: `prc_hicp_minr`, `coicop18=CP07112`, used cars in Poland, monthly from 2014-12 to 2026-11 (−10 % since 2025-12); `prc_hpi_q`, `purchase=DW_EXST`, existing dwellings in Poland, quarterly from 2010 to 2026-Q2.
   - **Not used:** developers' price lists on dane.gov.pl (about 15 800 datasets in json, xlsx and xml; only new flats, only asking prices); nbp.pl (refuses automated access, as in Q-009); property portals (no official API found); AutoScout24 and Autoplac (robots.txt disallows their search results or offers); CEPiK (make, model and year, but no prices). The government's Portal DOM had no confirmed start; look again later.
   - **Measured errors.** For a sold property, the median of the others against its price: half of the errors are below "typical", one in five is above the last column. "Known value" was checked on properties sold twice in 2018–2026, the first price moved by the county's median of flats.
@@ -1849,7 +1850,7 @@ Public data sources:
 - **Testing:** the split, its levels and the unchanged level of the app in `tests/test_diagnostics.py`; the tiles and the line under them in `tests/test_ui_layer.py`; in the browser on the demo.
 
 ### D-143 "Majątek": net worth on its own page
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022); step 1 built (D-148), steps 2 to 4 not yet
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); steps 1 (D-148) and 2 (D-149) built, steps 3 and 4 not yet
 - **Context:** the user wants one page with everything they own, property above all. Agreed in an interview (`/grill-me`). A flat worth many times the portfolio would hide every investment result if it entered the existing pages.
 - **Decision:**
   - **Net worth** = the value of the whole portfolio (XTB, bonds, bank cash) + property, land, cars, physical gold, PPK/PPE/OFE and "Inne" − debts. Every item and every debt has the user's share in %, 100 by default, and only that share counts.
@@ -1862,7 +1863,7 @@ Public data sources:
 - **Order of building:** (1) the page with values by hand, debts and history; (2) flats with their measured error; (3) garages, premises, houses, land, gold and cars on the Eurostat index; (4) Otomoto, if Q-014 allows. Each step leaves the app runnable.
 
 ### D-144 Items, values and debts of "Majątek" in files
-- **Date:** 2026-12-23 · **Status:** Accepted (R-011, R-022; follows D-002 and D-027); built for values by hand (D-148), the fields of automatic valuation not yet
+- **Date:** 2026-12-23 · **Status:** Accepted (R-011, R-022; follows D-002 and D-027); built for values by hand (D-148) and flats (D-149), the fields of the other kinds not yet
 - **Decision:**
   - **Items** in `data/config/assets.yaml`: id, name, kind, share, "mam od", "sprzedane", the method of valuation, and what the kind needs (county, district, area, weight, make, model, year). **Dated amounts** in `data/manual/asset_values.csv`: known values of assets and balances of debts, with a note. Both are projected by `fa sync`, in its fingerprint, and offered with the other manual files on "Importy". Bad rows become import issues, never a crash.
   - **Kinds:** flat, house, garage, commercial premises, building plot, farmland, car, physical gold, PPK/PPE/OFE, other. PPK/PPE/OFE and other have values by hand only; so do forests and other land, entered as "Inne".
@@ -1873,7 +1874,7 @@ Public data sources:
 - **Consequences:** the files hold private data and stay in the git-ignored `data/` (D-014). `fa demo` gets synthetic items.
 
 ### D-145 Flats valued from the public register of prices
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022), not built yet; Q-015 to settle first
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built, with its rules settled in D-149
 - **Context:** the user wanted the median of similar flats by city, district, size, new building and standard. No open source knows the standard or the year of construction, and the district improves the estimate only a little (16 % → 14 %, see *Integrations research*).
 - **Decision:**
   - **Source:** sales from the RCN, medians computed locally. Where the RCN has too few, the county median of GUS; as a last resort the Eurostat index for Poland. The page names the source and its month.
@@ -1905,7 +1906,7 @@ Public data sources:
 - **Consequences:** a change of Otomoto's pages breaks that source; the car then falls back and the page says so.
 
 ### D-147 Every automatic value shows how far to trust it
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022), not built yet
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built for flats, its limits settled in D-149
 - **Context:** the user wants people to know which figure can be trusted and by how much.
 - **Decision:**
   - Each automatic value comes with a **range** and a **confidence** in words, e.g. "640 000 zł, zwykle 545–735 tys., pewność: średnia" for a typical error of 15 %.
@@ -1929,3 +1930,21 @@ Public data sources:
   - **NBP rates** are fetched from the first day an item is held; index prices are not, so an old flat does not download decades of them.
 - **Consequences:** paying into a PPK or buying more gold raises the item's value, so it shows as a change of valuation; the tooltip says so. Separate payments would need a cash flow per item, which step 1 does not have.
 - **Testing:** the cases of D-143 and each rule above by hand (`tests/test_net_worth.py`), and the four parts against the total over random periods.
+
+### D-149 "Majątek" step 2: the rules of flats valued from public prices
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022; settles details of D-145 and D-147)
+- **Context:** step 2 of D-143 is built: `market/property.py`, `portfolio/appraisal.py`, `sources/places.py` and migration 0018. The register turned out to have gaps, late deeds and counties with two sales a month.
+- **Decision:**
+  - **Index of the county:** the median per m² over a window that ends with each month: 3 or 6 months when it holds 200 sales, 12 months when it holds 60. A shorter window with fewer sales jumps by 3 % a month from noise alone. Only the register's last unbroken run of months counts; GUS and then Eurostat add the months before and after it, averaged over the same window and scaled to meet it. An index that has no month in common adds nothing.
+  - **Complete months:** the newest one with at least half of the usual number of sales, because deeds reach the register up to three months late.
+  - **Level:** the sales of the last 12 months, each brought to the prices of today by the index before the median is taken. The smallest place with 15 similar ones: cadastral area, commune or district, county; then the GUS median of the size, from its last four quarters.
+  - **Known value older than the prices:** one from more than 12 months before the first price cannot be moved by them: a purchase price of 2003 held still until 2010 would make half of today's value. It holds on its own day, a straight line leads to the first month of prices, and from there the median counts, or a later known value. The page says so.
+  - **Error:** the median of the misses, next to the one that one in five exceeds. For a median: up to 400 of the similar sales, each against the others, never against another sale of the same flat, at least 10. For a known value: flats sold twice at least half a year apart, of the same size, as far apart in time as the known value is old (up to 2 years, 2 to 4, longer), at least 30 pairs.
+  - **Confidence:** high up to 10 %, medium up to 25 %, low above or when it cannot be measured.
+  - **An item that cannot be valued** keeps the amounts typed in and a sentence that says why; it does not disappear from the net worth.
+  - **Downloads:** history from 2018, a quarter of a year per request, newest first, each quarter saved as it arrives, so an interrupted download goes on. Then every 30 days the last 12 months again, in one transaction. After the sale of the last flat in a county, once more up to that day. A failed source is an error on "Dane rynkowe" and never stops the share prices.
+  - **A flat sold twice** is recognised by a hash of its id in the register; the id itself, which leads to a land register, is not stored.
+  - **Names of counties and communes** ship with the app (`resources/places.csv`, built from the GUS list of units), so the form works offline. Names of cadastral areas come from GUGiK, only for areas with 15 sales a year; where a city has districts, the districts are offered instead, because its areas have only numbers.
+- **Checked on the public register, 2026-12-23:** made-up flats in three counties. Kraków: 38 578 sales in 29 s, about 14 600 zł/m² (GUS: 14 278 a year earlier), typical error 13–16 % from the median and 10 % from a known value of 2021. Powiat tatrzański: 818 sales, error 15–26 %. Powiat grójecki: 588 sales, one size without 15 similar sales uses GUS, and a known value has no measured error.
+- **Consequences:** the first download of a county takes about 20 to 40 s. A flat in a county missing from the register (Gdańsk) uses GUS, about a year late, carried on by the index for Poland. For a value known more than about 8 years ago the measured error is probably too small: the register has no pairs that far apart.
+- **Testing:** hand-computed cases, a synthetic county with a known trend and spread, and random broken data (`tests/test_appraisal.py`); fake servers for the downloads (`tests/test_property_market.py`).

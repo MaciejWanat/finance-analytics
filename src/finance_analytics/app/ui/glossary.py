@@ -799,8 +799,8 @@ G: dict[str, str] = {
         "rzeczy. Liczy się tu też nowy dług, obok tego, na co poszedł."
     ),
     "wealth_over_time": (
-        "Majątek netto dzień po dniu albo jego skład. Wartość każdego składnika obowiązuje do kolejnego wpisu, "
-        "więc między wpisami linia stoi."
+        "Majątek netto dzień po dniu albo jego skład. Wpisana wartość obowiązuje do kolejnego wpisu, a wycena z cen "
+        "sprzedaży zmienia się raz w miesiącu."
     ),
     "wealth_view": (
         "Netto: jedna linia, aktywa minus długi. Skład: słupki z częściami majątku na koniec każdego dnia, "
@@ -842,11 +842,47 @@ G: dict[str, str] = {
         "składnika."
     ),
     "wealth_date": (
-        "Dzień, którego dotyczy kwota. Obowiązuje do kolejnego wpisu."
+        "Dzień, którego dotyczy kwota. Obowiązuje do kolejnego wpisu; przy wycenie z cen sprzedaży zmienia się od "
+        "niego razem z cenami."
     ),
     "wealth_status": (
-        "Kiedy warto wpisać nową kwotę: wartość rzeczy starsza niż rok albo saldo długu starsze niż 90 dni to "
-        "„nieaktualne”."
+        "Czy warto coś zrobić. Wartość wpisana starsza niż rok albo saldo długu starsze niż 90 dni to „nieaktualne”. "
+        "Wycena z cen sprzedaży ostrzega, gdy cen nie ma albo sięgają dalej wstecz niż 6 miesięcy."
+    ),
+    "wealth_method": (
+        "Automatycznie: aplikacja liczy wartość z prawdziwych cen sprzedaży mieszkań z rejestru publicznego. "
+        "Wpisuję wartość sam: liczy się tylko to, co wpiszesz."
+    ),
+    "wealth_county": (
+        "Miasto na prawach powiatu albo powiat, w którym jest mieszkanie. Możesz wpisać też nazwę miasteczka. "
+        "Aplikacja pobiera ceny z całego powiatu."
+    ),
+    "wealth_area": "Powierzchnia mieszkania w metrach. Porównywane są sprzedaże o metrażu większym lub mniejszym "
+                   "najwyżej o jedną czwartą.",
+    "wealth_place": (
+        "Zawęża porównanie do podobnej okolicy, gdy jest tam co najmniej 15 sprzedaży z ostatniego roku; inaczej "
+        "liczy się cały powiat. Więcej okolic pojawia się po pobraniu cen."
+    ),
+    "wealth_known": (
+        "Np. cena zakupu albo wycena rzeczoznawcy, za całe mieszkanie. Aplikacja przesuwa ją tak, jak zmieniały się "
+        "ceny. Tylko w ten sposób uwzględni standard i wiek budynku."
+    ),
+    "wealth_range": (
+        "Wartość minus i plus typowy błąd, dla Twojego udziału. W połowie sprawdzonych sprzedaży prawdziwa cena "
+        "mieściła się w takim przedziale, a w połowie wyszła poza niego."
+    ),
+    "wealth_confidence": (
+        "Jak bardzo można ufać wycenie. Aplikacja sprawdza to na sprzedażach z Twojego powiatu: połowa z nich była "
+        "dalej od wyliczenia niż pokazany przedział. Wysoka: typowy błąd do 10%. Średnia: do 25%. Niska: większy "
+        "albo nie da się go sprawdzić."
+    ),
+    "wealth_source": (
+        "Na czym opiera się kwota: na cenach sprzedaży (i do którego miesiąca sięgają), na tym, co wpisałeś, albo na "
+        "portfelu."
+    ),
+    "wealth_estimated": (
+        "Ta część majątku to wyliczenie z cen innych mieszkań, a nie cena, którą ktoś za Twoje zapłacił. Może się "
+        "różnić od tego, co dałoby się dostać."
     ),
     "wealth_edit": (
         "Wszystkie wpisane wartości i salda. Zmieniasz komórki, dodajesz wiersz na dole, usuwasz zaznaczony ikoną "

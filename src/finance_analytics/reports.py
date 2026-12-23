@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from finance_analytics.sources.places import counties, sort_key
+
 
 def open_readonly(db_path: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
@@ -336,6 +338,57 @@ def wealth_issues(db_path: Path) -> pd.DataFrame:
         WHERE f.kind = 'manual_assets' OR (f.kind = 'config' AND f.path = 'config/assets.yaml') ORDER BY i.id
         """,
     )
+
+
+def _by_polish_name(df: pd.DataFrame, code: str) -> pd.DataFrame:
+    """Sorted by name as a Polish reader expects ("Łęg" before "Zalesie"), then by code."""
+    order = sorted(range(len(df)), key=lambda i: (sort_key(df["name"].iat[i]), df[code].iat[i]))
+    return df.iloc[order].reset_index(drop=True)
+
+
+def property_areas(db_path: Path, county: str) -> pd.DataFrame:
+    """Cadastral areas the form can offer (D-145): at least 15 flats in the last 12 months of the county's data, and a
+    name; columns code, name, flats, by name. Empty before the download. A "name" of digits only (Zakopane) is left
+    out: nobody knows their district by its number."""
+    try:
+        df = _query(
+            db_path,
+            """
+            SELECT s.place AS code, p.name, COUNT(*) AS flats
+            FROM property_sales s JOIN property_places p ON p.code = s.place
+            WHERE s.county = ? AND s.kind = 'flat' AND p.name GLOB '*[^0-9]*' AND s.date > (
+                SELECT date(MAX(date), '-12 months') FROM property_sales WHERE county = ? AND kind = 'flat')
+            GROUP BY s.place, p.name HAVING COUNT(*) >= 15
+            """,
+            (county, county),
+        )
+    except (sqlite3.OperationalError, pd.errors.DatabaseError):
+        return pd.DataFrame(columns=["code", "name", "flats"])
+    return _by_polish_name(df, "code")
+
+
+def property_coverage(db_path: Path) -> pd.DataFrame:
+    """Per county: its name, the first and last day of the stored sales, how many there are and the last error."""
+    try:
+        df = _query(
+            db_path,
+            """
+            WITH stored AS (
+                SELECT county, MIN(date) AS first, MAX(date) AS last, COUNT(*) AS sales
+                FROM property_sales GROUP BY county),
+            errors AS (
+                SELECT substr(key, 1, 4) AS county, MAX(last_error) AS error
+                FROM fetch_log WHERE source IN ('rcn', 'gus_bdl') AND last_error IS NOT NULL GROUP BY 1)
+            SELECT c.county, s.first, s.last, COALESCE(s.sales, 0) AS sales, e.error
+            FROM (SELECT county FROM stored UNION SELECT county FROM errors) c
+            LEFT JOIN stored s ON s.county = c.county LEFT JOIN errors e ON e.county = c.county
+            """,
+        )
+    except (sqlite3.OperationalError, pd.errors.DatabaseError):
+        df = pd.DataFrame(columns=["county", "first", "last", "sales", "error"])
+    known = counties()
+    df.insert(1, "name", [known[c].name if c in known else c for c in df["county"]])
+    return _by_polish_name(df, "county")
 
 
 def tax_wrappers(db_path: Path) -> dict[str, str | None]:

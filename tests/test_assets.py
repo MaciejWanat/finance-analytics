@@ -16,6 +16,7 @@ from finance_analytics.config import APP_DIR, DATA_DIR_ENV, Settings
 from finance_analytics.db import connect
 from finance_analytics.market.update import needed_currencies, portfolio_start
 from finance_analytics.sources import assets as files
+from finance_analytics.sources.places import communes
 from finance_analytics.sources.reset import ResetChoice, files_for, reset_data
 from finance_analytics.sources.sync import sync
 
@@ -290,3 +291,65 @@ def test_importy_page_shows_the_third_dataset(settings, paths, monkeypatch):
     at = AppTest.from_file(str(APP_DIR / "views" / "imports.py"), default_timeout=60).run()
     assert not at.exception
     assert "Majątek" in [tab.label for tab in at.tabs]
+
+
+# ------------------------------------------------------------------------------------------ automatic valuation (D-145)
+
+
+def add_auto(path, **changes):
+    fields = {"name": "Mieszkanie", "kind": "flat", "since": date(2020, 1, 2), "method": "auto", "county": "1061",
+              "area": Decimal("52.5"), **changes}
+    return files.add_asset(path, **fields)
+
+
+def test_an_automatic_flat_round_trips_and_is_synced(settings, paths):
+    path, _ = paths
+    flat = add_auto(path, place=sorted(communes("1061"))[0])
+    other = files.add_asset(path, "Auto", "car")
+    assert files.load_items(path).assets == [flat, other]
+    text = path.read_text(encoding="utf-8").split("assets:\n", 1)[1]
+    assert "county: '1061'" in text and "area: 52.5\n" in text
+    assert text.count("method:") == 1 and text.count("county:") == 1  # entries by hand stay as they were
+    assert sync(settings).errors == []
+    assert query(settings, "SELECT id, method, county, place, area FROM wealth_items ORDER BY rowid") == [
+        ("mieszkanie", "auto", "1061", flat.place, 52.5), ("auto", "manual", None, None, None)]
+
+
+@pytest.mark.parametrize(("changes", "message"), [
+    ({"kind": "house"}, "tylko dla mieszkań"),
+    ({"currency": "EUR"}, "tylko w PLN"),
+    ({"since": None}, "mam od"),
+    ({"county": None}, "wybierz miasto lub powiat"),
+    ({"county": "9999"}, "nie ma powiatu"),
+    ({"area": None}, "wpisz metraż"),
+    ({"area": Decimal("9.9")}, "od 10 do 400"),
+    ({"area": Decimal(401)}, "od 10 do 400"),
+    ({"place": "126104_9"}, "nie należy"),
+    ({"place": "1061"}, "nie należy"),
+])
+def test_what_an_automatic_flat_needs(paths, changes, message):
+    path, _ = paths
+    with pytest.raises(ValueError, match=message):
+        add_auto(path, **changes)
+    assert not path.exists()
+
+
+def test_switching_between_the_two_ways(paths):
+    path, _ = paths
+    files.add_asset(path, "Mieszkanie", "flat", since=date(2020, 1, 2))
+    changed = files.update_item(path, "mieszkanie", method="auto", county="1061", area=Decimal(40), place="")
+    assert (changed.method, changed.county, changed.area, changed.place) == ("auto", "1061", Decimal(40), None)
+    with pytest.raises(ValueError, match="mam od"):
+        files.update_item(path, "mieszkanie", since=None)
+    back = files.update_item(path, "mieszkanie", method="manual", county=None, area=None)
+    assert back.method == "manual"
+    assert "county:" not in path.read_text(encoding="utf-8").split("assets:\n", 1)[1]
+
+
+def test_an_unquoted_county_written_by_hand(paths):
+    path, _ = paths
+    entry = "- {{id: {0}, name: {0}, kind: flat, method: auto, county: {1}, area: 50, since: 2020-01-01}}\n"
+    write(path, "assets:\n" + entry.format("a", "1061") + entry.format("b", "0201"))
+    loaded = files.load_items(path)
+    assert [a.county for a in loaded.assets] == ["1061"]
+    assert len(loaded.errors) == 1 and "county" in loaded.errors[0]

@@ -10,17 +10,21 @@ Which days an item is held, and what it is worth on them:
   keeps its rows, with the amount 0;
 - an amount holds until the next one, and the first one is carried back to the first day; the rate is the last NBP one
   on or before the day, or the first one before it (as `valuation._fx_table`).
+
+An item valued from public prices (D-145) follows the same rules: `with_appraisals` puts the monthly amounts worked out
+in `appraisal.py` in place of the ones typed in.
 """
 
 from __future__ import annotations
 
 import hashlib
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -28,6 +32,9 @@ import pandas as pd
 from finance_analytics.portfolio.returns import opening_capital
 from finance_analytics.portfolio.slicing import without_accounts
 from finance_analytics.portfolio.valuation import NO_RATES, Valuation
+
+if TYPE_CHECKING:
+    from finance_analytics.portfolio.appraisal import Appraisal
 
 # The part of the net worth each kind of asset belongs to; "portfolio" and "debt" are parts of their own.
 GROUPS = {
@@ -44,7 +51,8 @@ DAILY_COLUMNS = ["date", "item_id", "name", "side", "kind", "group", "currency",
 @dataclass
 class WealthInputs:
     items: pd.DataFrame  # id, side ('asset' | 'debt'), name, kind (None for a debt), currency, share (0-1],
-    #                      since, until (datetime64, NaT when not set), linked_id (a debt's asset or None)
+    #                      since, until (datetime64, NaT when not set), linked_id (a debt's asset or None),
+    #                      method ('manual' | 'auto'), county, place (codes or None), area (m2, NaN when not set)
     amounts: pd.DataFrame  # item_id, date (datetime64), amount: the whole item, in its currency
     fx: pd.DataFrame  # currency, date (datetime64), mid: NBP rates of the items' currencies
 
@@ -88,7 +96,8 @@ class Change:
 
 # ------------------------------------------------------------------------------------------- load
 
-ITEM_COLUMNS = ["id", "side", "name", "kind", "currency", "share", "since", "until", "linked_id"]
+ITEM_COLUMNS = ["id", "side", "name", "kind", "currency", "share", "since", "until", "linked_id", "method", "county",
+                "place", "area"]
 AMOUNT_COLUMNS = ["item_id", "date", "amount"]
 
 
@@ -107,9 +116,10 @@ def load_wealth(db_path: Path) -> WealthInputs:
     for frame, columns in ((items, ["since", "until"]), (amounts, ["date"]), (fx, ["date"])):
         for column in columns:
             frame[column] = pd.to_datetime(frame[column])
-    for column in ("kind", "linked_id"):  # None, not NaN
+    for column in ("kind", "linked_id", "county", "place"):  # None, not NaN
         items[column] = items[column].astype(object).where(items[column].notna(), None)
-    return WealthInputs(items.astype({"share": float}), amounts.astype({"amount": float}), fx.astype({"mid": float}))
+    return WealthInputs(items.astype({"share": float, "area": float}), amounts.astype({"amount": float}),
+                        fx.astype({"mid": float}))
 
 
 def wealth_version(db_path: Path) -> tuple:
@@ -122,6 +132,17 @@ def wealth_version(db_path: Path) -> tuple:
             return ()
     # The content itself: a corrected date or share changes neither the number of rows nor their sum.
     return (len(rows[0]), len(rows[1]), hashlib.sha256(repr(rows).encode()).hexdigest())
+
+
+def with_appraisals(inputs: WealthInputs, appraisals: Mapping[str, Appraisal]) -> WealthInputs:
+    """The inputs with the appraised amounts of the items that have them. An item that could not be valued keeps the
+    amounts typed in, so it is not dropped from the net worth without a word."""
+    valued = {item_id: a.steps for item_id, a in appraisals.items() if not a.steps.empty}
+    if not valued:
+        return inputs
+    kept = inputs.amounts[~inputs.amounts["item_id"].isin(list(valued))]
+    steps = [frame.assign(item_id=item_id)[AMOUNT_COLUMNS] for item_id, frame in valued.items()]
+    return replace(inputs, amounts=pd.concat([kept, *steps] if len(kept) else steps, ignore_index=True))
 
 
 # ------------------------------------------------------------------------------------------ value

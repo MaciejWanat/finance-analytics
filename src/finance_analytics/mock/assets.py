@@ -9,11 +9,17 @@ from pathlib import Path
 
 import yaml
 
-# Made-up items with round values: a flat and its mortgage, a car, physical gold, a PPK, a plot (half owned)
-# and a car sold in 2024. Every date is in the past; the newest amount is in 2026, the one reminder is the plot.
+# Made-up items with round values: a flat and its mortgage, a car, physical gold, a PPK, a plot (half owned),
+# a car sold in 2024 and a second flat valued from public prices alone. Every date is in the past; the newest
+# amount is in 2026, the one reminder is the plot. The flat is valued from public prices (method auto) and keeps
+# only its purchase price as a known value; the second flat has no known value at all.
 DEMO_ASSETS = [
     {"id": "flat-main", "name": "Mieszkanie", "kind": "flat", "currency": "PLN", "share": 100,
-     "since": date(2021, 3, 1), "note": "demo"},
+     "since": date(2021, 3, 1), "note": "demo", "method": "auto", "county": "1061", "place": "106105_9",
+     "area": 72},
+    {"id": "flat-small", "name": "Drugie mieszkanie", "kind": "flat", "currency": "PLN", "share": 100,
+     "since": date(2024, 6, 1), "note": "demo: wycena tylko z cen", "method": "auto", "county": "1061",
+     "place": "106104_9", "area": 38},
     {"id": "car-main", "name": "Samochód", "kind": "car", "currency": "PLN", "share": 100,
      "since": date(2022, 6, 1), "note": "demo"},
     {"id": "gold-physical", "name": "Złoto fizyczne", "kind": "gold", "currency": "PLN", "share": 100,
@@ -34,11 +40,6 @@ DEMO_DEBTS = [
 # (item id, date, amount, note): values of the whole item, in its currency. A debt's amount is its balance.
 DEMO_AMOUNTS = [
     ("flat-main", date(2021, 3, 1), "480000.00", "demo: cena zakupu"),
-    ("flat-main", date(2022, 3, 1), "505000.00", "demo"),
-    ("flat-main", date(2023, 3, 1), "530000.00", "demo"),
-    ("flat-main", date(2024, 3, 1), "565000.00", "demo"),
-    ("flat-main", date(2025, 3, 1), "600000.00", "demo"),
-    ("flat-main", date(2026, 3, 1), "628000.00", "demo: wycena własna"),
     ("car-main", date(2022, 6, 1), "96000.00", "demo: zakup"),
     ("car-main", date(2023, 6, 1), "84000.00", "demo"),
     ("car-main", date(2024, 6, 1), "74000.00", "demo"),

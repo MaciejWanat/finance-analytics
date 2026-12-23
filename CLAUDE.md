@@ -77,13 +77,14 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0017_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0018_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
     - `bonds.py` for `manual/bonds.csv`, `config/bond_series.yaml` and the shipped series files (D-026);
     - `cash.py` for `manual/cash_balances.csv` (bank balances, D-027);
     - `assets.py` for `config/assets.yaml` and `manual/asset_values.csv` (items, values and debts of "Majątek", D-144);
+    - `places.py`: counties and communes with their TERYT codes, from `resources/places.csv` (D-149);
     - `instruments.py`: asset class of an instrument (D-040, crypto D-118), its US twin (D-113) and its model class (D-116): rules plus
       `config/instruments.yaml` overrides;
     - `model_portfolios.py`: the model portfolios shipped in `resources/model_portfolios.yaml` and the user's own in
@@ -92,14 +93,17 @@ report, never from memory.
     - `inbox.py`: the XTB inbox folder (D-028);
     - `sync.py` for import, rebuild (fingerprint of every source file) and reconciliation.
   - `reports.py`: read-only queries for the UI.
-  - `mock/`: synthetic data generators (XTB export, demo bond purchases, demo bank balances, demo assets and debts).
+  - `mock/`: synthetic data generators (XTB export, demo bond purchases, demo bank balances, demo assets and debts, sale
+    prices of flats).
   - `resources/`: public data shipped with the app (bond series parameters, official bond rates, NBP
-    reference rate history), built from official sources (D-026), and the published model portfolios (D-116). The only
+    reference rate history), built from official sources (D-026), the published model portfolios (D-116), and the counties and
+    communes of Poland (`places.csv`, built by `scripts/build_places.py`, D-149). The only
     CSVs allowed in the repo.
   - `market/`: **the only package allowed to use the network**; a test enforces this. Contents:
     - `network.py`: the online/offline gate. Every network entry point calls `require_online` first;
     - `update.py`: works out what the portfolio needs (tickers, currencies of accounts, bank balances and prices) and runs the incremental update;
     - `yahoo.py` for prices, splits and dividends; `nbp.py` for FX rates and the gold price (D-104); `gus.py` for the CPI (D-025);
+    - `property.py`: prices for "Majątek": sales of flats from the register (RCN), GUS medians, the Eurostat index (D-145, D-149);
     - `cache.py` for the covered ranges (`fetch_log`);
     - `closes.py`: days whose daily close Yahoo left out or has not confirmed; the last quote of the day stands in (D-130);
     - `live.py`: live quotes in online mode (polling client, `live_quotes`); `auto.py`: the daily auto-update schedule and
@@ -121,6 +125,7 @@ report, never from memory.
     - `slicing.py`: a filtered part of the portfolio (asset classes, instruments) with its own flows (D-085).
     - `dividends.py`: dividends in PLN at NBP D-1 and the PIT-38 estimate (D-024).
     - `net_worth.py`: "Majątek": the net worth of each day (investments, bank accounts, assets and debts, each at its share), and the four parts of its change (D-143).
+    - `appraisal.py`: what a flat is worth by public sale prices, and the measured error of that (D-145, D-147, D-149).
     - `inflation.py`: price level from CPI, real returns, value in today's złoty (D-025).
     - `bonds.py`: treasury bonds: interest periods, rates, daily value, coupons, early redemption (D-026).
     - `scenarios.py`: "Co by było, gdyby…" section A: the same flows in other investments, per account (D-099, D-105).
@@ -144,7 +149,7 @@ report, never from memory.
     - `portfolio_view.py`: the figures of Portfel, computed apart from drawing them and kept until something in their key
       changes (D-111): a new input must join `_view_key`;
     - `manual_data.py`: CSV download, template and validated upload for the manual files (on "Importy").
-- `scripts/`: standalone tools (inspector, privacy check). Standard library plus openpyxl only; `bench_pages.py` (page and
+- `scripts/`: standalone tools (inspector, privacy check, `build_places.py`). Standard library plus openpyxl only; `bench_pages.py` (page and
   redraw times on demo data, no network) uses the app itself.
 - `.githooks/pre-commit`: runs the privacy check; enabled by `fa init`.
 - `tests/`: pytest, synthetic data generated in code, fake network clients; Streamlit AppTest smoke tests for pages.

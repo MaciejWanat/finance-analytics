@@ -20,6 +20,7 @@ from datetime import UTC, datetime, time, timedelta
 from finance_analytics.config import Settings
 from finance_analytics.market.hours import last_close
 from finance_analytics.market.network import is_online
+from finance_analytics.market.property import SOURCES as PROPERTY_SOURCES
 from finance_analytics.market.update import MarketReport, update_market
 
 MAX_AGE = timedelta(hours=6)
@@ -29,9 +30,14 @@ RETRY_SECONDS = 120.0  # after a failed update (no network)
 
 
 def last_update(db_path) -> datetime | None:
+    """When prices, rates or the CPI were last asked for. Property prices do not count (D-145): their download from
+    the button on "Majątek" must not postpone the day's share prices."""
     with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as conn:
         try:
-            value = conn.execute("SELECT MAX(fetched_at) FROM fetch_log").fetchone()[0]
+            marks = ",".join("?" * len(PROPERTY_SOURCES))
+            value = conn.execute(
+                f"SELECT MAX(fetched_at) FROM fetch_log WHERE source NOT IN ({marks})", PROPERTY_SOURCES
+            ).fetchone()[0]
         except sqlite3.OperationalError:
             return None
     return datetime.fromisoformat(value) if value else None

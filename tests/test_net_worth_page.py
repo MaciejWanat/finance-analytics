@@ -7,8 +7,10 @@ import json
 from contextlib import closing
 from datetime import date, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -18,6 +20,7 @@ from finance_analytics.mock.assets import write_mock_assets
 from finance_analytics.sources import assets
 from finance_analytics.sources.accounts import add_bank_account
 from finance_analytics.sources.cash import append_snapshot, cash_file
+from finance_analytics.sources.places import communes
 from finance_analytics.sources.sync import sync
 
 PAGE = str(APP_DIR / "views" / "net_worth.py")
@@ -79,11 +82,13 @@ def test_empty_then_add_a_flat_and_its_loan_through_the_forms(settings):
     assert "Nie ma jeszcze majątku do pokazania" in texts(at.markdown)
     assert not at.metric
 
+    at.radio(key="asset_method_0").set_value("manual").run()
     at.text_input(key="asset_name_0").input("Mieszkanie")
     button(at, "Dodaj składnik").click().run()
     assert any("Wpisz wartość" in e.value for e in at.error)
     assert not assets.assets_file(settings.config_dir).exists()  # nothing half saved
 
+    at.radio(key="asset_method_0").set_value("manual").run()
     at.text_input(key="asset_name_0").input("Mieszkanie")
     at.number_input(key="asset_value_0").set_value(800000.0)
     button(at, "Dodaj składnik").click().run()
@@ -213,6 +218,7 @@ def test_a_broken_items_file_shows_a_message(settings):
     sync(settings)
     at = run()
     assert "assets.yaml ma błędy" in texts(at.warning)
+    at.selectbox(key="asset_kind_0").set_value("plot").run()
     at.text_input(key="asset_name_0").input("Działka")
     at.number_input(key="asset_value_0").set_value(1000.0)
     button(at, "Dodaj składnik").click().run()
@@ -253,3 +259,133 @@ def numbers(values) -> np.ndarray:
     if isinstance(values, dict):
         return np.frombuffer(base64.b64decode(values["bdata"]), dtype=values["dtype"]).astype(float)
     return np.array(values, dtype=float)
+
+
+# ------------------------------------------------------------------------------------------ flats from sale prices
+
+COUNTY = "1061"
+DISTRICT = sorted(communes(COUNTY))[0]
+AREA = f"{DISTRICT}.0001"
+FLAT = "Mieszkanie"
+
+
+def add_sales(settings) -> None:
+    """Two years of made-up sales up to today: about 10 000 zł per m², 100 a month, half of them in one named area."""
+    rng = np.random.default_rng(1)
+    rows = []
+    for month in pd.date_range(end=pd.Timestamp(TODAY), periods=24, freq="MS"):
+        for number in range(100):
+            area = float(rng.uniform(40, 65))
+            price = area * 10_000 * float(rng.lognormal(0, 0.15))
+            place = AREA if number % 2 else DISTRICT
+            rows.append((COUNTY, "flat", month.date().isoformat(), round(price), round(area, 2), place, 0))
+    with closing(connect(settings.db_path)) as conn, conn:
+        conn.executemany("INSERT INTO property_sales (county, kind, date, price, area, place, object) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        conn.execute("INSERT INTO property_places (code, name) VALUES (?, ?)", (AREA, "Zmyślona Okolica"))
+
+
+def add_auto_flat(settings, *, share: str = "100") -> str:
+    path = assets.assets_file(settings.config_dir)
+    flat = assets.add_asset(path, FLAT, "flat", share=Decimal(share), since=TODAY - timedelta(days=400),
+                            method="auto", county=COUNTY, area=Decimal(50))
+    sync(settings)
+    return flat.id
+
+
+def add_through_the_form(at: AppTest) -> None:
+    at.selectbox(key="asset_county_0").set_value(COUNTY).run()
+    at.text_input(key="asset_name_0").input(FLAT)
+    at.number_input(key="asset_area_0").set_value(50.0)
+    at.date_input(key="asset_since_0").set_value(TODAY - timedelta(days=400))
+    button(at, "Dodaj składnik").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+
+
+def test_an_automatic_flat_through_the_form_waits_for_prices(settings):
+    at = run()
+    button(at, "Dodaj składnik").click().run()
+    assert any("Wybierz miasto" in e.value for e in at.error)
+    assert "tylko kod powiatu" in texts(at.caption)
+    assert not any(b.label == "Pobierz ceny" for b in at.button)
+
+    add_through_the_form(at)
+    (flat,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
+    assert (flat.method, flat.county, flat.area, flat.place) == ("auto", COUNTY, Decimal(50), None)
+    assert not assets.values_file(settings.manual_dir).exists()  # no value is asked for
+    assert button(at, "Pobierz ceny")
+    assert "Nie ma jeszcze czego pokazać" in texts(at.markdown)
+
+
+def test_the_button_downloads_and_shows_what_went_wrong(settings, monkeypatch):
+    calls = []
+
+    def fake(given, *, manual=False, progress=None):
+        calls.append(manual)
+        progress("property", "Łódź", 0, 1)
+        add_sales(given)
+        return SimpleNamespace(errors={"Mediany GUS: Łódź": "limit zapytań"})
+
+    add_auto_flat(settings)
+    monkeypatch.setattr("finance_analytics.market.update.update_property_prices", fake)
+    at = run()
+    button(at, "Pobierz ceny").click().run()
+    assert not at.exception, at.exception
+    assert calls == [True]  # an explicit request, so offline too
+    assert "Mediany GUS: Łódź: limit zapytań" in texts(at.warning)
+    assert not any(b.label == "Pobierz ceny" for b in at.button)
+    assert listed(at).loc[FLAT, "Wartość (zł)"] > 0
+
+
+def test_an_automatic_flat_with_prices(settings):
+    add_sales(settings)
+    add_portfolio(settings)
+    add_auto_flat(settings, share="50")
+    at = run()
+    row = listed(at).loc[FLAT]
+    assert 200_000 < row["Wartość (zł)"] < 300_000  # half of about 500 000 zł
+    assert row["Zwykle między"].endswith("tys.")
+    assert row["Pewność"] in ("wysoka", "średnia", "niska")
+    assert row["Skąd wartość"].startswith("ceny sprzedaży do ")
+    assert row["Status"] == "aktualne"
+    assert listed(at).loc["Portfel", "Skąd wartość"].startswith("portfel na ")
+    assert "Na co" not in listed(at).columns
+    assert "wartości oszacowane" in texts(at.caption)
+    told = texts(at.markdown)
+    assert "Mediana (cena środkowa)" in told and "Łódź" in told and "w połowie przypadków" in told
+    assert not at.warning, [w.value for w in at.warning]  # no reminder about old amounts
+    options = at.selectbox(key=f"change_place_mieszkanie_0_{COUNTY}").options
+    assert any("Zmyślona Okolica" in option for option in options)
+
+
+def test_a_known_value_moves_with_the_prices(settings):
+    add_sales(settings)
+    flat = add_auto_flat(settings)
+    assets.append_amount(assets.values_file(settings.manual_dir), flat, TODAY - timedelta(days=300),
+                         Decimal("640000"))
+    sync(settings)
+    at = run()
+    assert 600_000 < listed(at).loc[FLAT, "Wartość (zł)"] < 680_000  # the prices stand still
+    assert "Twoja wartość 640\xa0000\xa0zł" in texts(at.markdown)
+
+
+def test_switching_between_the_two_ways(settings):
+    add_sales(settings)
+    flat = add_auto_flat(settings)
+    path = assets.assets_file(settings.config_dir)
+    at = run()
+    at.radio(key=f"change_method_{flat}_0").set_value("manual").run()
+    button(at, "Zapisz składnik").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    changed = assets.load_items(path).assets[0]
+    assert (changed.method, changed.county, changed.area) == ("manual", None, None)
+
+    at.radio(key=f"change_method_{flat}_1").set_value("auto").run()
+    at.selectbox(key=f"change_county_{flat}_1").set_value(COUNTY).run()
+    at.number_input(key=f"change_area_{flat}_1").set_value(48.0)
+    at.selectbox(key=f"change_place_{flat}_1_{COUNTY}").set_value(AREA)
+    button(at, "Zapisz składnik").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    changed = assets.load_items(path).assets[0]
+    assert (changed.method, changed.county, changed.area, changed.place) == ("auto", COUNTY, Decimal(48), AREA)
+    assert "Zmyślona Okolica" in texts(at.markdown)

@@ -23,7 +23,7 @@ from finance_analytics.sources.sync import SyncResult, sync
 
 MARKET_TABLES = (
     "prices", "corporate_actions", "ticker_info", "fx_rates", "cpi_monthly", "live_quotes", "intraday_quotes",
-    "fetch_log", "unconfirmed_closes",
+    "fetch_log", "unconfirmed_closes", "property_sales", "property_places", "price_series",
 )
 
 

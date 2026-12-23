@@ -9,9 +9,13 @@ All notable changes to this project are listed here. The format follows
 ### Added
 
 - "Majątek" (a new page after Portfel): everything you own minus your debts on one page: the portfolio, a flat, land,
-  cars, physical gold, PPK and other items, minus mortgages and loans. Values and balances are entered by hand for now;
-  each one holds until the next, and an old one gets a reminder. The net worth over time, and its change split into the
-  result of the investments, the change of valuations, debt repaid and the rest (R-022, D-143, D-144).
+  cars, physical gold, PPK and other items, minus mortgages and loans. A value or balance entered by hand holds until
+  the next, and an old one gets a reminder. The net worth over time, and its change split into the result of the
+  investments, the change of valuations, debt repaid and the rest (R-022, D-143, D-144).
+- "Majątek" values flats automatically, once a month, from notarial deeds in the public register of prices: by county and
+  size, optionally by district, or from a value you know (such as the purchase price) moved with the prices of the
+  county. Each valuation shows its range and how far to trust it, measured on real sales. Only the county's code and
+  dates are sent (D-145, D-147, D-149).
 - "Co by było, gdyby…": the chart of "Gdybym zrobił inaczej" can show each line's return in per cent ("Zwrot %", TWR
   since the start of the period), next to the result and the value in złoty (D-141).
 - Ustawienia, "Zużycie zasobów": a tile with the CPU of the whole computer, split into this app and other programs, so
