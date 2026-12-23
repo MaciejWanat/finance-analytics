@@ -153,8 +153,8 @@ Profiled times are about 1.5–2× the real ones.
 
 - **Refresh:** full run on load, on every control of the page (also "Rodzaj", "Jak wyceniać" and "Miasto lub powiat",
   which stand outside their forms) and after saving a form (then `sync` and `st.rerun()`). "Pobierz ceny" takes two
-  runs, as on "Dane rynkowe", then `st.rerun()`. No timer. Each run hashes the two files of the page and syncs first when
-  they were edited by hand since the last sync (`wealth_changed`, D-151).
+  runs, as on "Dane rynkowe", then `st.rerun()`; so does "Sprawdź ceny ofert" (D-155). No timer. Each run hashes the
+  two files of the page and syncs first when they were edited by hand since the last sync (`wealth_changed`, D-151).
 - **Inputs:** `load_net_worth` (the valuation with live quotes, `net_worth.load_wealth` and the downloaded public
   prices), `wealth_items`, `wealth_amounts`, `wealth_issues`, `bank_accounts`, `property_areas` (the county of the add,
   change and explanation blocks of a flat); the files `config/assets.yaml` and `manual/asset_values.csv` for the forms
@@ -168,8 +168,9 @@ Profiled times are about 1.5–2× the real ones.
 - **Sent to the browser:** the whole page on each run.
 - **Sent out:** by the app only on "Pobierz ceny" (in both network modes, D-031):
   `market.update.update_property_prices`, which asks the public sources by county and kind of property, or for the whole
-  country, never by item. A car also has a link to offers on Otomoto, built from its make, model and year: the app
-  never requests it, and only a click opens it in the browser.
+  country, never by item. On "Sprawdź ceny ofert" (also in both modes, D-155) `market.offers.car_offers` sends the make,
+  model and year of one car to Otomoto and reads one page, once a day for a car while the app runs. Nothing else calls
+  it. The answer stays in the session until the user saves the amount.
 
 ## Zwroty (`views/returns.py`)
 

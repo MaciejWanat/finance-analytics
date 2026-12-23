@@ -61,7 +61,8 @@ Under the hood:
 
 1. **Privacy first: it runs 100% on your machine.** No account, no server, no cloud processing,
    no telemetry. The only outbound requests are for public market data, and they carry only
-   tickers, currency codes and dates. Never balances, quantities, amounts or account numbers.
+   tickers, currency codes, county codes and dates, plus the make, model and year of a car when you
+   click to check its price. Never balances, quantities, amounts or account numbers.
    Network code lives in one package (`market/`), and a test enforces it.
 2. **Offline by default.** A fresh install never goes online on its own: no background refresh,
    no automatic updates. You fetch market data on purpose (a button or `fa update-market`).
@@ -331,7 +332,7 @@ Project layout:
 src/finance_analytics/   the package: all logic, plus the UI in app/
   app/                   Streamlit UI: pages in views/, design layer in ui/, theme in .streamlit/
   sources/               files -> SQLite: XTB parser, accounts, bonds, bank balances, inbox, sync
-  market/                the only network code: Yahoo, NBP, GUS, property prices, cache, online/offline gate, live quotes
+  market/                the only network code: Yahoo, NBP, GUS, property prices, car offers, cache, online/offline gate, live quotes
   portfolio/             pandas maths: valuation, returns, attribution, dividends, inflation, bonds, property
   db/migrations/         numbered SQL migrations
   resources/             public data shipped with the app: bonds, model portfolios, counties

@@ -7,6 +7,7 @@ it is valued (`sources.assets.AUTO_FIELDS`).
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -16,12 +17,12 @@ import streamlit as st
 
 from finance_analytics import reports
 from finance_analytics.config import Settings
+from finance_analytics.market import offers as car_market
 from finance_analytics.sources import assets as asset_files
-from finance_analytics.sources.accounts import slug
 from finance_analytics.sources.places import commune_of, communes, counties, place_label
 from finance_analytics.sources.sync import sync
 from ui.components import section
-from ui.fmt import fmt_date, plural
+from ui.fmt import fmt_date, fmt_money, fmt_number, plural
 from ui.glossary import G
 
 EARLIEST = date(1900, 1, 1)  # date fields would otherwise reach only ten years back
@@ -33,15 +34,19 @@ KIND_LABELS = {
 SOIL_LABELS = {None: "nie wiem", "good": "dobra", "medium": "średnia", "poor": "słaba"}
 AUTO_BY_DEFAULT = ("flat", "garage", "premises", "farmland", "gold")  # the rest start from a value typed by hand
 SQUARE_METRES = 10_000  # in a hectare
-OFFERS_NOTE = ("Kliknięcie otworzy Otomoto w przeglądarce i wyśle tam markę, model i rok. To ceny, o jakie proszą "
-               "sprzedający, zwykle wyższe od tych, za które auto się sprzedaje. Kwotę, którą uznasz za właściwą, "
-               "wpisz w „Zapisz nową wartość”.")
+OFFERS_NOTE = ("Kliknięcie wyśle do Otomoto markę, model i rok, a aplikacja przeczyta jedną stronę z najnowszymi "
+               "ofertami. Nic nie pobiera się samo.")
+ASKING_NOTE = ("To ceny, o jakie proszą sprzedający, zwykle wyższe od tych, za które auto się sprzedaje. Nie "
+               "uwzględniają przebiegu ani stanu Twojego auta, więc popraw kwotę, jeśli trzeba.")
+OFFERS_MARK = "Otomoto:"  # starts the note of an amount taken from offers
 # What the form says leaves the computer when an item is valued automatically.
 SENT = {
     "county": "Z komputera wychodzi tylko kod powiatu i rodzaj nieruchomości. Adresu aplikacja nie potrzebuje, a "
               "reszta zostaje u Ciebie.",
     "gold": "Aplikacja pobiera z NBP same ceny złota. Waga zostaje u Ciebie.",
-    "car": "Aplikacja pobiera jeden wskaźnik cen aut używanych dla całej Polski. Marka, model i rok zostają u Ciebie.",
+    "car": "Nie znasz wartości auta? „Sprawdź ceny ofert” wyśle do Otomoto markę, model i rok, a aplikacja przeczyta "
+           "jedną stronę z najnowszymi ofertami. Bez tego kliknięcia dane auta zostają u Ciebie: aplikacja pobiera "
+           "tylko wskaźnik cen aut używanych dla całej Polski.",
 }
 
 
@@ -50,10 +55,10 @@ def paths(settings: Settings) -> tuple[Path, Path]:
     return asset_files.assets_file(settings.config_dir), asset_files.values_file(settings.manual_dir)
 
 
-def run_sync(settings: Settings, message: str, offers: str | None = None) -> None:
+def run_sync(settings: Settings, message: str) -> None:
     result = sync(settings)
     st.session_state["wealth_round"] = st.session_state.get("wealth_round", 0) + 1  # the forms start empty again
-    st.session_state["wealth_message"] = (message, result.errors, offers)
+    st.session_state["wealth_message"] = (message, result.errors)
     st.rerun()
 
 
@@ -78,17 +83,86 @@ def labels_of(items: asset_files.ItemsResult) -> dict[str, str]:
 
 
 # ------------------------------------------------------------------------------------------ offers
-def offers_url(make: str | None, model: str | None, year: int | None) -> str | None:
-    """The list of offers of such a car on Otomoto. Only linked: the app never asks for it (D-146, Q-014)."""
-    make, model = slug(make or ""), slug(model or "")
-    if not (make and model and year):
-        return None
-    return f"https://www.otomoto.pl/osobowe/{make}/{model}/od-{year}?search%5Bfilter_float_year%3Ato%5D={year}"
+# The prices sellers ask on Otomoto, read only on a click (D-155). `place` names the spot on the page: its button, its
+# answer and the work in progress live in the session state under it.
+def offers_button(draw: Callable[..., bool], place: str) -> bool:
+    """The button; True in the run that has to ask (then call `ask_offers`). Two runs, as on "Dane rynkowe"."""
+    asking = f"offers_asking_{place}"
+    busy = st.session_state.get(asking, False)
+    draw("Sprawdzam ceny…" if busy else "Sprawdź ceny ofert", icon="spinner" if busy else ":material/search:",
+         disabled=busy, key=f"offers_check_{place}", on_click=lambda: st.session_state.update({asking: True}))
+    return busy
 
 
-def offers_link(url: str, label: str = "Zobacz podobne oferty na Otomoto") -> None:
-    st.link_button(label, url, icon=":material/open_in_new:")
-    st.caption(OFFERS_NOTE)
+def ask_offers(place: str, make: str | None, model: str | None, year: int | None) -> None:
+    """Ask for the offers, keep the answer or what went wrong, and draw the page again."""
+    car = car_market.car_key(make, model, year)
+    try:
+        if car is None:
+            answer: car_market.Offers | str = "Wpisz markę, model i rok produkcji auta."
+        else:
+            answer = car_market.car_offers(car)
+    except car_market.OffersError as exc:
+        answer = str(exc)
+    finally:
+        st.session_state[f"offers_asking_{place}"] = False
+    st.session_state[f"offers_{place}"] = (car, answer)
+    st.session_state[f"offers_new_{place}"] = isinstance(answer, car_market.Offers)  # its price is not in a field yet
+    st.rerun()
+
+
+def found_offers(place: str, car: car_market.Car | None) -> car_market.Offers | None:
+    """The answer kept for this very car: another make, model or year needs another question."""
+    asked, answer = st.session_state.get(f"offers_{place}", (None, None))
+    return answer if isinstance(answer, car_market.Offers) and asked == car else None
+
+
+def rounded(price: float) -> float:
+    return float(round(price, -2))
+
+
+def offers_range(found: car_market.Offers) -> str:
+    return f"{fmt_number(rounded(found.low))}-{fmt_money(rounded(found.high), decimals=0)}"
+
+
+def offers_note(found: car_market.Offers) -> str:
+    """What the file keeps next to an amount taken from offers, with plain spaces: a file edited by hand."""
+    note = (f"{OFFERS_MARK} {plural(found.count, 'oferta', 'oferty', 'ofert')}, cena środkowa "
+            f"{fmt_money(rounded(found.median), decimals=0)}, połowa {offers_range(found)}")
+    return note.replace("\xa0", " ")
+
+
+def offers_answer(place: str, car: car_market.Car | None) -> car_market.Offers | None:
+    """What the last click brought: the prices, or why there are none."""
+    found = found_offers(place, car)
+    if found:
+        shown = (f"{plural(found.count, 'najnowsza oferta', 'najnowsze oferty', 'najnowszych ofert')} z {found.total}"
+                 if found.total > found.count else plural(found.count, "oferta", "oferty", "ofert"))
+        st.info(f"**Cena środkowa: {fmt_money(rounded(found.median), decimals=0)}** ({shown}). Połowa ofert to "
+                f"{offers_range(found)}. {ASKING_NOTE}", icon=":material/directions_car:")
+    else:
+        asked, answer = st.session_state.get(f"offers_{place}", (None, None))
+        if isinstance(answer, str) and asked == car:
+            st.warning(answer, icon=":material/warning:")
+    return found
+
+
+def offers_link(car: car_market.Car) -> None:
+    st.link_button("Otwórz te oferty na Otomoto", car_market.offers_url(car), icon=":material/open_in_new:")
+
+
+def known_from_offers(place: str, values: dict[str, object]) -> car_market.Offers | None:
+    """In a form: what the click brought about the car typed in, with a link to the same list."""
+    car = car_market.car_key(values["make"], values["model"], values["year"])
+    found = offers_answer(place, car)
+    if car and f"offers_{place}" in st.session_state:
+        offers_link(car)
+    return found
+
+
+def known_note(found: car_market.Offers | None, day: date) -> str:
+    """The note of a known value typed in a form: where it comes from when offers of the same day were checked."""
+    return offers_note(found) if found and found.day == day else ""
 
 
 # ------------------------------------------------------------------------------------------ fields
@@ -220,6 +294,11 @@ def known_inputs(kind: str, prefix: str, suffix: str) -> tuple[float | None, dat
     """The value the owner knows, and its day; a house, a plot and a car cannot do without."""
     required = kind in asset_files.KNOWN_REQUIRED
     label = "Znana wartość (całość)" if required else "Znasz wartość? (opcjonalnie, całość)"
+    place = f"{prefix}_{suffix}"
+    if st.session_state.pop(f"offers_new_{place}", False):  # before the fields are drawn, or they cannot be set
+        answer = st.session_state[f"offers_{place}"][1]
+        st.session_state[f"{prefix}_known_{suffix}"] = rounded(answer.median)
+        st.session_state[f"{prefix}_known_day_{suffix}"] = answer.day
     left, right = st.columns(2)
     known = left.number_input(label, min_value=0.0, value=None, step=1000.0, format="%.2f",
                               placeholder="np. cena zakupu", key=f"{prefix}_known_{suffix}", help=G["wealth_known"])
@@ -274,11 +353,19 @@ def auto_asset_form(settings: Settings, kind: str, county: str | None, round_: i
         values = valuation_inputs(settings, kind, county, "asset", f"{kind}_{round_}")
         since = st.date_input("Mam od", value=None, min_value=EARLIEST, max_value=date.today(), format="DD.MM.YYYY",
                               key=f"asset_since_{round_}", help=G["wealth_since"])
-        known, day = None, None
+        known, day, found, asking = None, None, None, False
         if kind != "gold":
             known, day = known_inputs(kind, "asset", str(round_))
+        if kind == "car":
+            found = known_from_offers(f"asset_{round_}", values)
         st.caption(SENT.get(kind, SENT["county"]))
-        submitted = st.form_submit_button("Dodaj składnik", type="primary", icon=":material/add:")
+        with st.container(horizontal=True):
+            # The first button of a form is also the one Enter clicks, so it must not be the one that asks.
+            submitted = st.form_submit_button("Dodaj składnik", type="primary", icon=":material/add:")
+            if kind == "car":
+                asking = offers_button(st.form_submit_button, f"asset_{round_}")
+    if asking:
+        ask_offers(f"asset_{round_}", values["make"], values["model"], values["year"])
     if not submitted:
         return
     problem = missing_field(kind, values)
@@ -296,9 +383,8 @@ def auto_asset_form(settings: Settings, kind: str, county: str | None, round_: i
         show_error(exc)
         return
     if known is not None:
-        asset_files.append_amount(values_path, item.id, day, money(known))
-    offers = offers_url(item.make, item.model, item.year) if kind == "car" else None
-    run_sync(settings, f"Dodano składnik „{item.name}”.", offers)
+        asset_files.append_amount(values_path, item.id, day, money(known), known_note(found, day))
+    run_sync(settings, f"Dodano składnik „{item.name}”.")
 
 
 def manual_asset_form(settings: Settings, kind: str, round_: int) -> None:
@@ -373,7 +459,6 @@ def debt_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -
 
 
 def amount_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -> None:
-    values_path = paths(settings)[1]
     names = labels_of(items)
     with st.container(border=True):
         st.markdown("#### :material/edit_note: Zapisz nową wartość")
@@ -395,17 +480,56 @@ def amount_form(settings: Settings, items: asset_files.ItemsResult, round_: int)
             if amount is None or day is None:
                 show_error("wpisz datę i kwotę")
                 return
-            problem = asset_files.check_amount(item_id, day, money(amount), items.ids, date.today())
-            if asset_files.ignored_zero(next((a for a in items.assets if a.id == item_id), None), money(amount)):
-                problem = asset_files.ZERO_HINT
-            taken = {(a.item_id, a.day) for a in asset_files.read_amounts(values_path, items.ids).amounts}
-            if not problem and (item_id, day) in taken:
-                problem = f"kwota na dzień {fmt_date(day)} już jest zapisana; zmień ją w tabeli poniżej"
-            if problem:
-                show_error(problem)
-                return
-            asset_files.append_amount(values_path, item_id, day, money(amount), note.strip())
-            run_sync(settings, f"Zapisano wartość „{names[item_id]}” na dzień {fmt_date(day)}.")
+            save_amount(settings, items, item_id, day, amount, note.strip())
+
+
+def save_amount(settings: Settings, items: asset_files.ItemsResult, item_id: str, day: date, amount: float,
+                note: str) -> None:
+    values_path = paths(settings)[1]
+    problem = asset_files.check_amount(item_id, day, money(amount), items.ids, date.today())
+    if asset_files.ignored_zero(next((a for a in items.assets if a.id == item_id), None), money(amount)):
+        problem = asset_files.ZERO_HINT
+    taken = {(a.item_id, a.day) for a in asset_files.read_amounts(values_path, items.ids).amounts}
+    if not problem and (item_id, day) in taken:
+        problem = f"kwota na dzień {fmt_date(day)} już jest zapisana; zmień ją w tabeli poniżej"
+    if problem:
+        show_error(problem)
+        return
+    asset_files.append_amount(values_path, item_id, day, money(amount), note)
+    run_sync(settings, f"Zapisano wartość „{labels_of(items)[item_id]}” na dzień {fmt_date(day)}.")
+
+
+def offers_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -> None:
+    """A new value of a car the user still has, from what sellers ask today for one like it."""
+    today = date.today()
+    cars = {item.id: car for item in items.assets if item.kind == "car" and (item.until is None or item.until > today)
+            and (car := car_market.car_key(item.make, item.model, item.year))}
+    if not cars:
+        return
+    names = labels_of(items)
+    with st.container(border=True):
+        st.markdown("#### :material/directions_car: Ceny ofert auta")
+        st.caption(f"Ile chcą dziś sprzedający za takie auto: ta sama marka, model i rok. {OFFERS_NOTE}")
+        item_id = st.selectbox("Samochód", list(cars), format_func=names.get, key="offers_item")
+        car, place = cars[item_id], f"{item_id}_{round_}"
+        with st.container(horizontal=True):
+            asking = offers_button(st.button, place)
+            offers_link(car)
+        if asking:
+            ask_offers(place, *car)
+        found = offers_answer(place, car)
+        if not found:
+            return
+        with st.form(f"wealth_offers_{place}", border=False):
+            amount = st.number_input(f"Wartość na {fmt_date(found.day)} (całość)", min_value=0.0,
+                                     value=rounded(found.median), step=500.0, format="%.2f",
+                                     key=f"offers_amount_{place}", help=G["wealth_offers"])
+            submitted = st.form_submit_button("Zapisz wartość auta", type="primary", icon=":material/add:")
+        if submitted:
+            if amount is None:
+                show_error("wpisz kwotę")
+            else:
+                save_amount(settings, items, item_id, found.day, amount, offers_note(found))
 
 
 def amounts_editor(settings: Settings, items: asset_files.ItemsResult) -> None:
@@ -504,11 +628,14 @@ def change_form(settings: Settings, items: asset_files.ItemsResult, round_: int)
             name = left.text_input("Nazwa", value=item.name, max_chars=60, key=f"change_name_{key}",
                                    help=G["wealth_name"])
             share = share_input(right, f"change_share_{key}", float(item.share))
-            values, known, day = {}, None, None
+            values, known, day, found, asking = {}, None, None, None, False
             if method == "auto":
                 values = valuation_inputs(settings, item.kind, county, "change", key, auto_item)
                 if ask_known:
                     known, day = known_inputs(item.kind, "change", key)
+                    if item.kind == "car":
+                        found = known_from_offers(f"change_{key}", values)
+                        st.caption(SENT["car"])
             elif auto_item:
                 st.caption("Po przejściu na wpisywanie liczą się tylko wpisane wartości. Nową dodasz w „Zapisz nową "
                            "wartość”.")
@@ -529,7 +656,12 @@ def change_form(settings: Settings, items: asset_files.ItemsResult, round_: int)
                                       index=options.index(item.asset_id) if item.asset_id in options else 0,
                                       format_func=lambda i: names.get(i, "bez powiązania"),
                                       key=f"change_linked_{key}", help=G["wealth_linked"])
-            submitted = st.form_submit_button("Zapisz składnik", icon=":material/save:")
+            with st.container(horizontal=True):
+                submitted = st.form_submit_button("Zapisz składnik", icon=":material/save:")  # Enter clicks the first
+                if ask_known and item.kind == "car":
+                    asking = offers_button(st.form_submit_button, f"change_{key}")
+        if asking:
+            ask_offers(f"change_{key}", values["make"], values["model"], values["year"])
         if submitted:
             changes: dict[str, object] = {}
             if name.strip() != item.name:
@@ -562,11 +694,8 @@ def change_form(settings: Settings, items: asset_files.ItemsResult, round_: int)
                     show_error(exc)
                 else:
                     if known is not None:
-                        asset_files.append_amount(values_path, item_id, day, money(known))
+                        asset_files.append_amount(values_path, item_id, day, money(known), known_note(found, day))
                     run_sync(settings, f"Zapisano „{name.strip()}”.")
-
-        if is_asset and item.kind == "car" and (url := offers_url(item.make, item.model, item.year)):
-            offers_link(url)
 
         count = len(saved)
         linked_debts = [d.name for d in items.debts if d.asset_id == item_id]
@@ -595,6 +724,7 @@ def forms(settings: Settings, items: asset_files.ItemsResult) -> None:
     debt_form(settings, items, round_)
     if items.ids:
         amount_form(settings, items, round_)
+        offers_form(settings, items, round_)
     st.caption(":material/table_view: Wartości możesz też pobrać i wgrać jako plik CSV na stronie **Importy**.")
     if items.ids:
         amounts_editor(settings, items)

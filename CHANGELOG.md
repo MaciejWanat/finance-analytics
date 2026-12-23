@@ -18,8 +18,9 @@ All notable changes to this project are listed here. The format follows
   county's median per hectare, gold by its weight at the NBP price, a car from its known value, the index of used cars
   and its age. Each valuation says where it comes from, its usual range and how far to trust it, measured on real sales.
   Only the county's code, the kind of property and dates are sent (D-145, D-146, D-147, D-149, D-150).
-- "Majątek" links to similar offers of your car on Otomoto. The app does not read that page, because its terms do not allow
-  it: you open it yourself and type in the value you settle on (Q-014, D-150).
+- "Majątek" can tell what sellers ask for a car like yours: "Sprawdź ceny ofert" reads one page of the newest offers on
+  Otomoto and shows the median and the middle half. You correct the amount if needed and save it. It happens only when you
+  click, and sends the make, model and year, nothing else (D-155).
 - "Co by było, gdyby…": the chart of "Gdybym zrobił inaczej" can show each line's return in per cent ("Zwrot %", TWR
   since the start of the period), next to the result and the value in złoty (D-141).
 - Ustawienia, "Zużycie zasobów": a tile with the CPU of the whole computer, split into this app and other programs, so

@@ -105,6 +105,7 @@ report, never from memory.
     - `yahoo.py` for prices, splits and dividends; `nbp.py` for FX rates and the gold price (D-104); `gus.py` for the CPI (D-025);
     - `property.py`: prices for "Majątek": sales of property from the register (RCN), GUS medians and farmland prices, Eurostat indexes of
       dwellings and used cars (D-145, D-146, D-149, D-150);
+    - `offers.py`: asking prices of a car on Otomoto, one page, only when the user clicks; never call it automatically (D-155);
     - `cache.py` for the covered ranges (`fetch_log`);
     - `closes.py`: days whose daily close Yahoo left out or has not confirmed; the last quote of the day stands in (D-130);
     - `live.py`: live quotes in online mode (polling client, `live_quotes`); `auto.py`: the daily auto-update schedule and

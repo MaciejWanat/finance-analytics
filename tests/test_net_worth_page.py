@@ -17,7 +17,7 @@ from streamlit.testing.v1 import AppTest
 from finance_analytics import reports
 from finance_analytics.config import APP_DIR, DATA_DIR_ENV, Settings
 from finance_analytics.db import connect, migrate
-from finance_analytics.market import cache
+from finance_analytics.market import cache, offers
 from finance_analytics.mock.assets import write_mock_assets
 from finance_analytics.mock.property import write_mock_property
 from finance_analytics.sources import assets
@@ -410,7 +410,8 @@ def test_switching_between_the_two_ways(settings):
 
 # ------------------------------------------------------------------------------------------ the other kinds (D-146)
 
-CAR_URL = "https://www.otomoto.pl/osobowe/skoda-marka/model-x/od-2019?search%5Bfilter_float_year%3Ato%5D=2019"
+CAR_URL = ("https://www.otomoto.pl/osobowe/skoda-marka/model-x/od-2019?search%5Bfilter_float_year%3Ato%5D=2019"
+           "&search%5Bfilter_enum_damaged%5D=0&search%5Border%5D=created_at%3Adesc")
 
 
 def choose(at: AppTest, kind: str, method: str | None = None) -> None:
@@ -487,22 +488,148 @@ def test_adding_each_kind_to_be_valued_automatically(settings, kind):
     assert (CAR_URL in links(at)) == (kind == "car")
 
 
-def test_the_offers_of_a_car_are_only_linked(settings, monkeypatch):
-    def refuse(*args, **kwargs):
-        raise AssertionError("the app must not ask Otomoto")
+CAR = ("skoda-marka", "model-x", 2019)
 
-    monkeypatch.setattr("urllib.request.urlopen", refuse)
-    monkeypatch.setattr("http.client.HTTPConnection.request", refuse)
-    path = assets.assets_file(settings.config_dir)
-    car = assets.add_asset(path, "Auto", "car", since=TODAY - timedelta(days=400), method="auto",
-                           make="Škoda Marka", model="Model X", year=2019)
-    assets.append_amount(assets.values_file(settings.manual_dir), car.id, TODAY - timedelta(days=400),
+
+def add_car(settings, *, known_days_ago: int = 400) -> assets.AssetConfig:
+    car = assets.add_asset(assets.assets_file(settings.config_dir), "Auto", "car", since=TODAY - timedelta(days=400),
+                           method="auto", make="Škoda Marka", model="Model X", year=2019)
+    assets.append_amount(assets.values_file(settings.manual_dir), car.id, TODAY - timedelta(days=known_days_ago),
                          Decimal("80000"))
     sync(settings)
+    return car
+
+
+@pytest.fixture
+def asked(monkeypatch) -> list[tuple]:
+    """Every car the page asks Otomoto about; the answer is 32 of 192 offers around 48 300 zł."""
+    calls = []
+
+    def answer(car):
+        calls.append(car)
+        return offers.Offers(car, TODAY, 32, 192, 39750.0, 48312.5, 59224.25)
+
+    monkeypatch.setattr(offers, "car_offers", answer)
+    return calls
+
+
+def test_offers_are_asked_for_only_by_a_click(settings, asked):
+    car = add_car(settings)
     at = run()
-    assert links(at).count(CAR_URL) == 2  # next to its explanation and in the block that changes it
-    told = texts(at.caption)
-    assert "wyśle tam markę, model i rok" in told and "zwykle wyższe" in told
+    at.run()
+    assert asked == []  # neither opening the page nor drawing it again
+    assert links(at) == [CAR_URL]
+    assert "Kliknięcie wyśle do Otomoto markę, model i rok" in texts(at.caption)
+    assert "Auto (wartość z" in texts(at.caption)  # older than half a year: worth a look
+
+    button(at, "Sprawdź ceny ofert").click().run()
+    assert not at.exception, at.exception
+    assert asked == [CAR]
+    told = texts(at.info).replace("\xa0", " ")
+    assert "Cena środkowa: 48 300 zł" in told and "32 najnowsze oferty z 192" in told and "39 800-59 200 zł" in told
+    assert "zwykle wyższe" in told
+    saved = assets.read_amounts(assets.values_file(settings.manual_dir), {car.id}).amounts
+    assert len(saved) == 1  # nothing is written before the user agrees
+
+    amount = at.number_input(key=f"offers_amount_{car.id}_0")
+    assert amount.value == 48300.0
+    amount.set_value(45000.0)
+    button(at, "Zapisz wartość auta").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    saved = assets.read_amounts(assets.values_file(settings.manual_dir), {car.id}).amounts
+    assert (saved[-1].day, saved[-1].amount) == (TODAY, Decimal("45000.0"))
+    assert saved[-1].note == "Otomoto: 32 oferty, cena środkowa 48 300 zł, połowa 39 800-59 200 zł"
+    assert asked == [CAR]
+    assert "Auto (wartość z" not in texts(at.caption)
+
+
+def test_a_second_value_of_the_same_day_is_not_added(settings, asked):
+    car = add_car(settings, known_days_ago=0)
+    at = run()
+    button(at, "Sprawdź ceny ofert").click().run()
+    button(at, "Zapisz wartość auta").click().run()
+    assert "już jest zapisana" in texts(at.error)
+    assert len(assets.read_amounts(assets.values_file(settings.manual_dir), {car.id}).amounts) == 1
+
+
+def test_a_refusal_is_told_and_changes_nothing(settings, monkeypatch):
+    def refuse(car):
+        raise offers.OffersError("Otomoto nie wpuszcza teraz programów.")
+
+    monkeypatch.setattr(offers, "car_offers", refuse)
+    car = add_car(settings)
+    at = run()
+    button(at, "Sprawdź ceny ofert").click().run()
+    assert not at.exception, at.exception
+    assert "nie wpuszcza teraz programów" in texts(at.warning)
+    assert not button(at, "Sprawdź ceny ofert").disabled  # it can be tried again
+    assert not [n for n in at.number_input if n.key == f"offers_amount_{car.id}_0"]
+    assert CAR_URL in links(at)
+
+
+def test_no_offers_for_a_sold_car_or_one_valued_by_hand(settings, asked):
+    car = add_car(settings)
+    assets.update_item(assets.assets_file(settings.config_dir), car.id, until=TODAY - timedelta(days=5))
+    assets.add_asset(assets.assets_file(settings.config_dir), "Stare auto", "car")
+    sync(settings)
+    at = run()
+    assert not any(b.label == "Sprawdź ceny ofert" for b in at.button) and links(at) == []
+
+
+def test_a_new_car_can_start_from_the_offers(settings, asked):
+    at = run()
+    choose(at, "car", "auto")
+    button(at, "Sprawdź ceny ofert").click().run()
+    assert asked == [] and "Wpisz markę, model i rok" in texts(at.warning)
+
+    fill(at, "car")
+    button(at, "Sprawdź ceny ofert").click().run()
+    assert not at.exception, at.exception
+    assert asked == [CAR]
+    assert at.text_input(key="asset_name_0").value == "car"  # what was typed stays
+    assert at.number_input(key="asset_known_0").value == 48300.0
+    assert at.date_input(key="asset_known_day_0").value == TODAY
+    assert not assets.assets_file(settings.config_dir).exists()
+
+    button(at, "Dodaj składnik").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    (item,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
+    (saved,) = assets.read_amounts(assets.values_file(settings.manual_dir), {item.id}).amounts
+    assert (saved.day, saved.amount) == (TODAY, Decimal("48300.0")) and saved.note.startswith("Otomoto: 32 oferty")
+
+
+def test_the_offers_of_another_model_do_not_stay(settings, asked):
+    """Prices of one car must not be noted next to the value of another."""
+    at = run()
+    choose(at, "car", "auto")
+    fill(at, "car")
+    button(at, "Sprawdź ceny ofert").click().run()
+    at.text_input(key="asset_model_car_0").input("Model Y")
+    at.number_input(key="asset_known_0").set_value(30000.0)
+    button(at, "Dodaj składnik").click().run()
+    (item,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
+    (saved,) = assets.read_amounts(assets.values_file(settings.manual_dir), {item.id}).amounts
+    assert (item.model, saved.amount, saved.note) == ("Model Y", Decimal("30000.0"), "")
+
+
+def test_a_car_switched_to_automatic_can_start_from_the_offers(settings, asked):
+    path = assets.assets_file(settings.config_dir)
+    car = assets.add_asset(path, "Auto", "car")
+    sync(settings)
+    at = run()
+    at.radio(key=f"change_method_{car.id}_0").set_value("auto").run()
+    key = f"{car.id}_0"
+    at.text_input(key=f"change_make_{key}").input("Skoda Marka")
+    at.text_input(key=f"change_model_{key}").input("Model X")
+    at.number_input(key=f"change_year_{key}").set_value(2019)
+    at.date_input(key=f"change_since_{key}").set_value(TODAY - timedelta(days=400))
+    button(at, "Sprawdź ceny ofert").click().run()
+    assert asked == [CAR] and at.number_input(key=f"change_known_{key}").value == 48300.0
+    button(at, "Zapisz składnik").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert assets.load_items(path).assets[0].method == "auto"
+    (saved,) = assets.read_amounts(assets.values_file(settings.manual_dir), {car.id}).amounts
+    assert saved.amount == Decimal("48300.0") and saved.note.startswith("Otomoto:")
 
 
 def test_switching_a_car_to_automatic_asks_for_a_known_value(settings):

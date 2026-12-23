@@ -873,9 +873,13 @@ G: dict[str, str] = {
         "Sama waga złota, bez domieszek i kamieni. Uncja to 31,1 g. Próba 585 oznacza, że w 10 g wyrobu jest "
         "5,85 g złota."
     ),
-    "wealth_make": "Np. jak w dowodzie rejestracyjnym. Służy tylko do linku z podobnymi ofertami.",
-    "wealth_model": "Sam model, bez wersji i silnika. Służy tylko do linku z podobnymi ofertami.",
-    "wealth_year": "Rok produkcji auta. Służy do linku z podobnymi ofertami; wartość liczy się od znanej kwoty.",
+    "wealth_make": "Tak jak na Otomoto, np. „Mercedes-Benz” albo „Volkswagen”. Służy do sprawdzania cen ofert.",
+    "wealth_model": "Sam model, bez wersji i silnika, np. „Octavia” albo „Seria 3”. Służy do sprawdzania cen ofert.",
+    "wealth_year": "Rok produkcji auta. Służy do sprawdzania cen ofert; wartość liczy się od znanej kwoty.",
+    "wealth_offers": (
+        "Podpowiedź to cena środkowa z ofert: połowa sprzedających chce więcej, połowa mniej. Możesz ją zmienić, "
+        "np. obniżyć za duży przebieg. Od tego dnia aplikacja przesuwa kwotę tak, jak zmieniają się ceny aut."
+    ),
     "wealth_loss": (
         "Ile wartości auto traci co roku przez sam wiek, poza zmianami cen na rynku. Opublikowane szacunki utraty "
         "od 48% do 60% w pięć lat to od 12% do 17% rocznie."

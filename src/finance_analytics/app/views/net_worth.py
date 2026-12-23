@@ -30,7 +30,7 @@ from ui.data import DAILY_POINTS_DAYS, daily_trend, load_net_worth, period_start
 from ui.fmt import fmt_date, fmt_money, fmt_money_compact, fmt_number, fmt_pct, plural
 from ui.glossary import G
 from ui.theme import WEALTH_GROUP_LABELS, wealth_colors
-from ui.wealth_forms import KIND_LABELS, SQUARE_METRES, area_names, forms, offers_link, offers_url, paths
+from ui.wealth_forms import KIND_LABELS, OFFERS_MARK, SQUARE_METRES, area_names, forms, paths
 
 from finance_analytics import reports
 from finance_analytics.config import get_settings
@@ -45,6 +45,7 @@ PERIODS = ["1M", "3M", "YTD", "1R", "3L", "Maks."]
 VIEWS = ["Netto", "Skład"]
 STALE_ASSET_DAYS = 365  # an asset's value older than this is worth entering anew
 STALE_DEBT_DAYS = 90  # the same for a debt's balance
+STALE_CAR_DAYS = 180  # an automatic car's: the index tells nothing about its make and model
 WHOLE_PLN = "%{y:,.0f} zł"
 DEBT_LABEL = "Dług"
 CONFIDENCE_LABELS = {"high": "wysoka", "medium": "średnia", "low": "niska"}
@@ -154,9 +155,13 @@ def known_text(asset: asset_files.AssetConfig, estimate: Appraisal, whole: str) 
     moved = None
     if asset.kind == "car" and reach:
         loss = float(asset.yearly_loss if asset.yearly_loss is not None else asset_files.DEFAULT_YEARLY_LOSS)
-        return (f"Podstawą jest {value}, przesunięta tak, jak zmieniały się ceny aut używanych w Polsce (indeks "
+        text = (f"Podstawą jest {value}, przesunięta tak, jak zmieniały się ceny aut używanych w Polsce (indeks "
                 f"Eurostatu do {reach}), i pomniejszana o {fmt_number(loss, 0 if loss % 1 == 0 else 1)}% rocznie, bo "
                 f"auto się starzeje. Dziś wychodzi **{whole}** za całość.")
+        entered = last.loc[asset.id]
+        if entered["date"] == estimate.known_on and str(entered["note"]).startswith(OFFERS_MARK):
+            text += " Tę wartość wpisano na podstawie cen ofert, a te są zwykle wyższe od cen sprzedaży."
+        return text
     if asset.kind == "farmland" and estimate.source == "gus":
         moved = "ceny ziemi rolnej w województwie według GUS"
     elif estimate.source in ("rcn", "gus"):
@@ -227,8 +232,6 @@ def explanations() -> None:
         with st.expander(":material/calculate: Jak powstały wyceny"):
             for asset in shown:
                 st.markdown(f"**{asset.name}.** {explanation(asset, estimates[asset.id])}")
-                if asset.kind == "car" and (url := offers_url(asset.make, asset.model, asset.year)):
-                    offers_link(url, f"Podobne oferty: {asset.name}")
 
 
 def source_label(kind: str, estimate: Appraisal) -> str:
@@ -246,10 +249,8 @@ def source_label(kind: str, estimate: Appraisal) -> str:
 # ------------------------------------------------------------------------------------------- page
 with message_slot():
     if "wealth_message" in st.session_state:
-        message, errors, offers = st.session_state.pop("wealth_message")
+        message, errors = st.session_state.pop("wealth_message")
         st.success(message, icon=":material/check_circle:")
-        if offers:
-            offers_link(offers)
         if errors:
             st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
                        icon=":material/warning:")
@@ -412,7 +413,7 @@ valued = set(nw.daily["item_id"])
 item_names = dict(zip(wealth["id"], wealth["name"], strict=True))
 sold = wealth[wealth["until"].notna() & (wealth["until"] <= today)]
 wants_value = {a.id for a in items.assets if a.method == "auto" and a.kind in asset_files.KNOWN_REQUIRED}
-rows, stale = [], []
+rows, stale, old_cars = [], [], []
 if not v.total.empty:
     rows.append({"name": "Portfel", "kind": "Inwestycje i gotówka", "share": 1.0,
                  "value": float(nw.portfolio.iloc[-1]), "range": None, "confidence": None,
@@ -442,6 +443,8 @@ for item in wealth[~wealth["id"].isin(sold["id"])].itertuples(index=False):
         else:
             old = reach < today - pd.DateOffset(months=months)
             status = f"ceny starsze niż {months} miesięcy" if old else "aktualne"
+        if item.kind == "car" and entry is not None and (today - entry["date"]).days > STALE_CAR_DAYS:
+            old_cars.append(f"{item.name} (wartość z {fmt_date(entry['date'])})")
     elif entry is None:
         status = "brak wartości"
     else:
@@ -485,6 +488,9 @@ if not sold.empty:
 if stale:
     st.warning(f"Warto wpisać nową kwotę: {', '.join(stale)}. Wartość rzeczy odświeżaj co rok, a saldo długu co "
                f"{STALE_DEBT_DAYS} dni.", icon=":material/schedule:")
+if old_cars:
+    st.caption(f":material/schedule: Warto sprawdzić, ile dziś kosztują takie auta: {', '.join(old_cars)}. Zrobisz to "
+               "niżej, w „Ceny ofert auta”.")
 
 explanations()
 
