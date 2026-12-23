@@ -69,8 +69,10 @@ from finance_analytics.portfolio.valuation import (
 )
 from finance_analytics.preferences import Preferences, PreferencesError, load_preferences
 from finance_analytics.sources.instruments import is_hedged
+from finance_analytics.sources.sync import rows_due
 from ui.components import empty_state
 from ui.glossary import G
+from ui.saved_rows import sync_edited_files
 from ui.theme import ASSET_CLASS_LABELS, OTHER_LABEL, Mode, asset_class_colors, color_map
 
 RANGES = ["1D", "1T", "1M", "3M", "YTD", "1R", "3L", "Maks."]
@@ -192,7 +194,8 @@ def daily_trend(series: pd.Series, days: int, how: str = "last") -> pd.Series:
 
 
 def require_database(settings: Settings) -> None:
-    """Stop the page with instructions when the local database does not exist yet."""
+    """Stop the page with instructions when the local database does not exist yet. Reads the files in again first when
+    a row dated in the future was skipped and its day has come (D-154): every page counts it from that day."""
     if not settings.db_path.exists():
         empty_state(
             "Brak lokalnej bazy danych",
@@ -201,6 +204,7 @@ def require_database(settings: Settings) -> None:
             steps=["W terminalu, w katalogu projektu, uruchom `fa init`.", "Odśwież tę stronę."],
         )
         st.stop()
+    sync_edited_files(settings, rows_due(settings))
 
 
 def require_valued_data(settings: Settings, purpose: str) -> None:

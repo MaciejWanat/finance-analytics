@@ -31,6 +31,13 @@ All notable changes to this project are listed here. The format follows
 - Gotówka: "Zapisz zmiany" under "Zapisane salda" no longer deletes balances that are in `cash_balances.csv` but were not
   read in yet: a row dated in the future now locks the table and says why, and a row added to the file by hand is read
   when the page opens (D-152).
+- A row dated in the future in `cash_balances.csv`, `bonds.csv` or `asset_values.csv` is counted from its day. Before, it
+  stayed left out, with the note "data jest w przyszłości", until the file changed or the database was rebuilt (D-154).
+- A `cash_balances.csv` or `bonds.csv` not saved as UTF-8 (a plain CSV from a Polish Excel) no longer stops the whole sync
+  and the page with an error. "Gotówka" and "Obligacje" say what is wrong and do not write to such a file; until it is
+  saved again as UTF-8, its rows are not counted (D-154).
+- "Zapisz zmiany" on "Gotówka" and "Majątek" no longer deletes columns you added to the CSV file yourself: the table is
+  locked and names them. Adding a balance or a value with the form still works and keeps them (D-154).
 - Adding a balance or a bond purchase to a CSV file whose columns are in another order puts each value under its own
   column, instead of writing a row that is then rejected (D-151).
 - "Przebuduj bazę z plików" clicked right after an import no longer shows a second, greyed-out row of buttons while it

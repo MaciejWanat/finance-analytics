@@ -12,6 +12,8 @@ import io
 from collections.abc import Sequence
 from pathlib import Path
 
+NOT_UTF8 = "{name}: plik nie jest zapisany w UTF-8. Zapisz go jako CSV UTF-8."
+
 
 def dialect(text: str) -> str:
     """The separator of a CSV text, from its header line."""
@@ -22,6 +24,21 @@ def dialect(text: str) -> str:
 def template(columns: Sequence[str]) -> str:
     """An empty file: the header only."""
     return ",".join(columns) + "\n"
+
+
+def file_problem(path: Path, columns: Sequence[str]) -> str | None:
+    """Why no row can be added to the file, or None: it is not UTF-8 or lacks a column (`note` is optional)."""
+    if not path.exists():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return NOT_UTF8.format(name=path.name)
+    if not text.strip():
+        return None
+    header = next(csv.reader(io.StringIO(text), delimiter=dialect(text)))
+    missing = [c for c in columns if c != "note" and c not in header]
+    return f"{path.name}: brak kolumn {missing}; oczekiwane: {','.join(columns)}" if missing else None
 
 
 def append_row(path: Path, columns: Sequence[str], values: Sequence[object]) -> None:
@@ -57,6 +74,25 @@ def _rows(path: Path) -> tuple[list[list[str]], str, dict[int, int]]:
     rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
     data_index = [i for i, r in enumerate(rows) if i > 0 and r]
     return rows, delimiter, {n: i for n, i in enumerate(data_index, start=1)}
+
+
+def extra_columns(path: Path, columns: Sequence[str]) -> list[str]:
+    """What a file rewritten with `columns` alone would lose, as shown to the user: columns added by hand, and cells
+    under no header (a comma typed inside a note makes one)."""
+    if not path.exists():
+        return []
+    rows, _, _ = _rows(path)
+    header = rows[0] if rows else []
+    extra = []
+    for index in range(max(map(len, rows), default=0)):
+        name = header[index] if index < len(header) else ""
+        if name in columns and name not in header[index + 1:]:  # of two columns with one name the last is read
+            continue
+        if name.strip():
+            extra.append(f"„{name.strip()}”")
+        elif any(len(row) > index and row[index].strip() for row in rows[1:]):
+            extra.append(f"{index + 1}. kolumna (bez nazwy)")
+    return extra
 
 
 def _write(path: Path, rows: list[list[str]], delimiter: str) -> None:

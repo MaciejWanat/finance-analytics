@@ -19,6 +19,7 @@ from finance_analytics.portfolio import bonds as bond_math
 from finance_analytics.portfolio import inflation
 from finance_analytics.portfolio.valuation import MODEL_VERSION, BondInputs, data_version, load_inputs
 from finance_analytics.sources import bonds as bond_files
+from finance_analytics.sources.manual_csv import file_problem
 from finance_analytics.sources.sync import sync
 
 RATE_SOURCE = {
@@ -92,6 +93,11 @@ known = set(reports.bond_series(settings.db_path)["series"])
 accounts = reports.bond_accounts(settings.db_path)
 lots = reports.bond_lots(settings.db_path)
 issues = reports.bond_issues(settings.db_path)
+
+if problem := file_problem(csv_path, bond_files.LOT_COLUMNS):  # nothing to show, and nothing may be written to it
+    st.error(f"{problem} Do tego czasu obligacje nie liczą się w aplikacji i nie można ich tu dodawać ani usuwać.",
+             icon=":material/error:")
+    st.stop()
 
 today = date.today()
 tax_free = frozenset(accounts.loc[accounts["tax_wrapper"].isin(["IKE", "IKZE"]), "id"])

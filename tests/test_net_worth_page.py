@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from finance_analytics import reports
@@ -609,6 +610,20 @@ def test_a_row_dated_in_the_future_locks_the_table(settings):
         file.write(f"kredyt,{(TODAY + timedelta(days=30)).isoformat()},299000,z harmonogramu\n")
     at = run()
     assert "ma błędne wiersze" in texts(at.warning) and button(at, "Zapisz zmiany").disabled
+
+
+def test_a_column_added_by_hand_locks_the_table(settings, monkeypatch):
+    """Saving the table writes only the app's own columns (D-154)."""
+    add_flat_with_loan(settings)
+    values = assets.values_file(settings.manual_dir)
+    lines = values.read_text(encoding="utf-8").splitlines()
+    text = "\n".join([f"{lines[0]},źródło", *(f"{line},rzeczoznawca" for line in lines[1:])]) + "\n"
+    values.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(st, "data_editor", lambda data, **_: data.assign(value=1.0))  # AppTest cannot type into it
+    at = run()
+    assert not at.exception and "nie pokazuje: „źródło”" in texts(at.warning)
+    assert button(at, "Zapisz zmiany").disabled
+    assert values.read_text(encoding="utf-8") == text
 
 
 def test_a_values_file_in_another_encoding_stops_the_forms_before_anything_is_saved(settings):

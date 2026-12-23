@@ -423,6 +423,7 @@ def amounts_editor(settings: Settings, items: asset_files.ItemsResult) -> None:
             "value": st.column_config.NumberColumn("Kwota (całość, w walucie)", format="%.2f", min_value=0.0,
                                                    required=True, help=G["wealth_amount"]),
         },
+        file_columns=asset_files.AMOUNT_COLUMNS,
         check=lambda rows: asset_files.check_table(rows, items.ids, date.today()),
         write=asset_files.write_amounts, saved=lambda message: run_sync(settings, message),
     )

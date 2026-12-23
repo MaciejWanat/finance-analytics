@@ -186,6 +186,26 @@ def test_a_row_dated_in_the_future_locks_the_table(settings, table):
     assert balances(path) == [(-60, 100), (-30, 200), (30, 900)]
 
 
+def test_a_column_added_by_hand_locks_the_table_but_not_the_form(settings, table):
+    """Saving the table writes only the app's own columns (D-154)."""
+    path = two_balances(settings)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join([f"{lines[0]},kategoria", *(f"{line},rezerwa" for line in lines[1:])]) + "\n",
+                    encoding="utf-8")
+    table.edit = first_balance_300
+    at = AppTest.from_file(PAGE, default_timeout=60).run()
+    assert not at.exception
+    assert table.disabled and button(at, "Zapisz zmiany").disabled
+    assert "nie pokazuje: „kategoria”" in warnings(at) and "błędne wiersze" not in warnings(at)
+
+    at.number_input[0].set_value(400.0)
+    button(at, "Zapisz saldo").click().run()
+    assert not at.exception and not at.error
+    assert balances(path) == [(-60, 100), (-30, 200), (0, 400)]
+    text = path.read_text(encoding="utf-8")
+    assert text.count("rezerwa") == 2 and text.startswith("account_id,date,balance,note,kategoria\n")
+
+
 @pytest.mark.parametrize("days", [-1, 30])
 def test_a_file_changed_before_the_click_is_not_overwritten(settings, table, days):
     path = two_balances(settings)

@@ -29,12 +29,11 @@ from finance_analytics.sources.accounts import slug
 from finance_analytics.sources.bonds import parse_date
 from finance_analytics.sources.cash import CURRENCIES as CURRENCIES  # the same list as for bank accounts
 from finance_analytics.sources.cash import parse_balance
-from finance_analytics.sources.manual_csv import append_row, dialect
+from finance_analytics.sources.manual_csv import NOT_UTF8, append_row, dialect, file_problem
 from finance_analytics.sources.places import PLACE_CODE, counties
 
-ASSETS_PARSER_VERSION = 3
+ASSETS_PARSER_VERSION = 4
 AMOUNT_COLUMNS = ["item_id", "date", "amount", "note"]
-NOT_UTF8 = "{name}: plik nie jest zapisany w UTF-8. Zapisz go jako CSV UTF-8."
 ZERO_HINT = ("kwota 0 zł nie liczy się przy wycenie automatycznej; jeśli już tego nie masz, wpisz dzień w polu "
              "„Sprzedane”")
 
@@ -134,6 +133,7 @@ class Amount:
 class AmountsResult:
     amounts: list[Amount] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    next_day: date | None = None  # the earliest day a row skipped as dated in the future will count (D-154)
 
 
 class AssetsFileError(ValueError):
@@ -478,6 +478,8 @@ def parse_amounts(text: str, name: str, ids: set[str], today: date | None = None
             if not item_id:
                 raise ValueError("brak item_id")
             day = parse_date(row["date"], "data")
+            if today is not None and day > today:
+                result.next_day = min(result.next_day or day, day)
             amount = _parse_amount(row["amount"])
             if problem := check_amount(item_id, day, amount, ids, today):
                 raise ValueError(problem)
@@ -505,17 +507,7 @@ def read_amounts(path: Path, ids: set[str], today: date | None = None) -> Amount
 def values_problem(path: Path) -> str | None:
     """Why nothing can be added to asset_values.csv, or None. Asked before an item is saved, so that it is never left
     without the amount entered with it."""
-    if not path.exists():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError:
-        return NOT_UTF8.format(name=path.name)
-    if not text.strip():
-        return None
-    header = next(csv.reader(io.StringIO(text), delimiter=dialect(text)))
-    missing = [c for c in AMOUNT_COLUMNS[:3] if c not in header]
-    return f"{path.name}: brak kolumn {missing}; oczekiwane: {','.join(AMOUNT_COLUMNS)}" if missing else None
+    return file_problem(path, AMOUNT_COLUMNS)
 
 
 def ignored_zero(asset: AssetConfig | DebtConfig | None, amount: Decimal) -> bool:
