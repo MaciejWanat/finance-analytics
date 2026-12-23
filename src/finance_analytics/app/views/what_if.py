@@ -37,7 +37,10 @@ from finance_analytics.preferences import Preferences, PreferencesError, load_pr
 
 PERIODS = ["1M", "3M", "YTD", "1R", "3L", "Maks."]
 REAL_TAX, AFTER_TAX = "Rzeczywistość", "Na rękę"
-RESULT, VALUE = "Wynik", "Wartość"
+RESULT, VALUE, RETURN = "Wynik", "Wartość", "Zwrot %"
+CHART_FORMATS = {  # hover and axis of the chart in section A; the axis drops the decimal of whole per cents
+    RESULT: ("%{y:+,.0f} zł", ",.0f"), VALUE: (HOVER_PLN, ",.0f"), RETURN: ("%{y:+,.1%}", ",.1~%"),
+}
 LABELS = {
     scenarios.PORTFOLIO: "Twój portfel", scenarios.SP500: "S&P 500", scenarios.MSCI: "MSCI World",
     scenarios.WIG20TR: "WIG20TR", scenarios.GOLD: "Złoto", scenarios.BONDS: "Obligacje skarbowe",
@@ -140,6 +143,8 @@ values_shown, flows_shown, inside_shown = scaled(total), scaled(flows), scaled(i
 start_value = opening_capital(values_shown, flows_shown, start)  # "Maks.": the first deposit (D-126)
 paid_in = start_value + float(inside_shown.sum())  # the start value and the net flows, the base of every result
 result_now = float(values_shown.iloc[-1]) - paid_in
+index = twr_index(values_shown, flows_shown)
+twr = period_return(index, start, end)
 
 
 # ------------------------------------------------------------------------------------------- cached answers
@@ -173,7 +178,7 @@ section("Gdybym zrobił inaczej",
 bond_kinds = [k for k in bond_math.TYPES if scenarios.first_sale(k, inputs.params) is not None]
 unit_col, bond_col = st.columns([3, 1], vertical_alignment="bottom")
 with unit_col:
-    unit = st.segmented_control("Pokaż", [RESULT, VALUE], default=RESULT, key="whatif_unit", required=True,
+    unit = st.segmented_control("Pokaż", [RESULT, VALUE, RETURN], default=RESULT, key="whatif_unit", required=True,
                                 help=G["whatif_unit"])
 with bond_col:
     kind = st.selectbox("Typ obligacji", bond_kinds or ["EDO"], key="whatif_bond",
@@ -186,6 +191,7 @@ palette = TOKENS[mode].series
 colors = {LABELS[key]: palette[i] for i, key in enumerate(scenarios.LINES)}
 base = (start_value + inside_shown.cumsum()).reindex(values_shown.index[values_shown.index >= start]).ffill()
 base = base.fillna(start_value)
+own_growth = index[index.index >= start] / (1.0 if FROM_FIRST else float(index.asof(start)))  # as `period_return`
 curves, rows, notes, missing, gaps = {}, [], [], [], []
 portfolio_end = lines[scenarios.PORTFOLIO].end_value
 short = (end - start).days < 365
@@ -200,7 +206,11 @@ for key in scenarios.LINES:
                      "fx": None, "note": reason, "color": colors[label], "order": float("-inf")})
         continue
     value = scaled(shadow.value)
-    curves[label] = value - base.reindex(value.index) if unit == RESULT else value
+    if unit == RETURN:
+        curves[label] = (own_growth - 1 if key == scenarios.PORTFOLIO
+                         else scenarios.cumulative_return(shadow, own_growth, factor))
+    else:
+        curves[label] = value - base.reindex(value.index) if unit == RESULT else value
     end_value = shadow.end_value
     rate = None if short else period_xirr(pd.Series([start_value, end_value], index=[start, end]), inside_shown,
                                           start, end)
@@ -215,7 +225,7 @@ for key in scenarios.LINES:
         notes.append(f"{label}: {shadow.note}; wcześniej linia pokrywa się z Twoim portfelem.")
     if shadow.max_debt > 0.5:
         note.append(f"zabrakłoby nawet {fmt_money(shadow.max_debt, decimals=0)}")
-        notes.append(f"{label} schodzi poniżej zera: w najgorszym momencie na Twoje wypłaty zabrakłoby "
+        notes.append(f"{label}: wartość schodzi poniżej zera, bo w najgorszym momencie na Twoje wypłaty zabrakłoby "
                      f"{fmt_money(shadow.max_debt, decimals=0)} (dług bez odsetek, spłacany z kolejnych wpłat).")
     rows.append({"name": label, "value": end_value, "tax": round(shadow.tax, 2),
                  "result": round(end_value - paid_in, 2),
@@ -224,8 +234,9 @@ for key in scenarios.LINES:
                  "fx": fx_part, "note": "; ".join(note) or None, "color": colors[label], "order": end_value})
 
 frame = pd.DataFrame(curves)
-show(line_chart(frame, mode=mode, colors={c: colors[c] for c in frame.columns}, height=420,
-                hover="%{y:+,.0f} zł" if unit == RESULT else HOVER_PLN), key="whatif_chart")
+hover, y_tickformat = CHART_FORMATS[unit]
+show(line_chart(frame, mode=mode, colors={c: colors[c] for c in frame.columns}, height=420, hover=hover,
+                y_tickformat=y_tickformat), key="whatif_chart")
 captions = [*notes]
 if gaps:
     captions.append(f"{', '.join(gaps)}: w danych nie ma starszych notowań, choć ta seria jest starsza, więc do tego "
@@ -390,8 +401,6 @@ average_card = Answer(
     f"Wynik {signed(result_now)} w ciągu {plural(days, 'dnia', 'dni', 'dni')}.", G["whatif_average"],
     tone=tone(result_now), sub=f"{signed(result_now / days * insights.DAYS_PER_MONTH)} miesięcznie")
 
-index = twr_index(values_shown, flows_shown)
-twr = period_return(index, start, end)
 first_card = Answer(
     "Ile jest dziś wart mój pierwszy tysiąc złotych?", fmt_money(1000 * (1 + twr), decimals=0),
     f"Tyle miałbyś, gdybyś {fmt_date(start)} wpłacił 1 000 zł i niczego nie wypłacał ({fmt_pct(twr)} TWR"

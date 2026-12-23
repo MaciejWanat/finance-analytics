@@ -270,6 +270,66 @@ def test_from_the_first_day_the_alternatives_get_the_deposit_not_its_close():
     assert S.sock(values, money, DAYS[1]).value.iloc[[0, -1]].tolist() == [990, 1190]
 
 
+# ------------------------------------------------------------------------------- the return in % (D-141)
+
+
+def test_the_return_of_an_alternative_does_not_depend_on_the_money():
+    """10 -> 20 -> 25 -> 30 zł is +200 %, whatever was paid in, withdrawn or owed on the way; the sock earns 0 %."""
+    price = pd.Series([10, 10, 10, 20, 20, 20, 20, 25, 25, 30], index=DAYS, dtype=float)
+    money = flows(("2025-01-04", "A", -4000.0), ("2025-01-06", "A", 500.0), ("2025-01-08", "A", 2500.0))
+    own = pd.Series(1.0, index=DAYS)
+    shadow = S.priced_shadow(price, frame({"A": 1000.0}), money, {}, DAYS[0])
+    assert S.cumulative_return(shadow, own).round(9).tolist() == [0, 0, 0, 1, 1, 1, 1, 1.5, 1.5, 2]
+    assert S.cumulative_return(S.sock(frame({"A": 1000.0}), money, DAYS[0]), own).tolist() == [0.0] * 10
+
+
+def test_a_line_that_starts_later_leaves_the_portfolio_s_return():
+    """The portfolio is at +50 % when the series starts, and the series then doubles: 1.5 x 2 - 1 = +200 %. A line
+    from the first day starts at 0 %, though the portfolio's own first day already has a result (D-126)."""
+    own = pd.Series([1.1, 1.2, 1.5] + [1.6] * 7, index=DAYS)
+    late = pd.Series([np.nan, np.nan, 10, 10, 20, 20, 20, 20, 20, 20], index=DAYS, dtype=float)
+    values = frame({"A": 1000.0})
+    values.loc[DAYS[2], "A"] = 1500.0
+    line = S.cumulative_return(S.priced_shadow(late, values, NO_FLOWS, {}, DAYS[0]), own)
+    assert line.index[0] == DAYS[2] and line.iloc[[0, -1]].tolist() == pytest.approx([0.5, 2.0])
+    full = S.cumulative_return(S.priced_shadow(late.bfill(), values, NO_FLOWS, {}, DAYS[0]), own)
+    assert full.iloc[[0, -1]].tolist() == pytest.approx([0.0, 1.0])
+
+
+def test_the_real_return_takes_out_the_inflation_since_the_line_s_first_day():
+    """Prices rise 25 % over the period: the sock loses 20 %, and a series that doubles earns 2 / 1.25 - 1 = 60 %."""
+    own = pd.Series(1.0, index=DAYS)
+    to_today = pd.Series(np.linspace(1.25, 1.0, len(DAYS)), index=DAYS)
+    price = pd.Series([10.0] * 5 + [20.0] * 5, index=DAYS)
+    sock = S.sock(frame({"A": 1000.0}), NO_FLOWS, DAYS[0])
+    double = S.priced_shadow(price, frame({"A": 1000.0}), NO_FLOWS, {}, DAYS[0])
+    assert S.cumulative_return(sock, own, to_today).iloc[[0, -1]].tolist() == pytest.approx([0.0, -0.2])
+    assert S.cumulative_return(double, own, to_today).iloc[-1] == pytest.approx(0.6)
+
+
+def test_the_return_of_bonds_leaves_out_the_deposits_and_counts_the_early_redemption(shipped):
+    params, data = shipped
+    days = pd.date_range("2019-01-01", "2021-06-30", freq="D")
+    own = pd.Series(1.0, index=days)
+
+    def bonds(money: pd.DataFrame) -> S.Shadow:
+        return S.bond_shadow("EDO", params, data, frame({"A": 1000.0}, days), money, {}, days[0])
+
+    alone = bonds(NO_FLOWS)
+    assert S.cumulative_return(alone, own).iloc[-1] == pytest.approx(alone.value.iloc[-1] / 1000 - 1)
+    # The same series bought twice in its month: a deposit nine times the start is no gain on its day.
+    more = S.cumulative_return(bonds(flows(("2019-01-20", "A", 9000.0))), own)
+    assert more["2019-01-20"] == pytest.approx(S.cumulative_return(alone, own)["2019-01-20"])
+    # Everything redeemed and 500 zł owed: the return is what the bonds paid out, then flat while nothing is held; the
+    # 500 zł that repays the debt buys nothing.
+    payout = 1000 + bonds(flows(("2020-06-30", "A", -5000.0))).value["2020-06-30"] + 4000  # 5000 less the debt
+    broke = bonds(flows(("2020-06-30", "A", -payout - 500), ("2020-09-01", "A", 500.0)))
+    line = S.cumulative_return(broke, own)
+    assert broke.max_debt == pytest.approx(500) and broke.value.iloc[-1] == pytest.approx(0, abs=1e-6)
+    assert line["2020-06-30"] == pytest.approx(payout / 1000 - 1) and line["2020-06-30"] < line["2020-06-29"]
+    assert (line["2020-06-30":] == line["2020-06-30"]).all()
+
+
 # --------------------------------------------------------------- what is worked out once per data version
 
 
@@ -280,6 +340,8 @@ def same_lines(got: dict, want: dict) -> None:
         if line is None:
             continue
         pd.testing.assert_series_equal(got[key].value, line.value, check_exact=True)
+        if line.growth is not None:
+            pd.testing.assert_series_equal(got[key].growth, line.growth, check_exact=True)
         assert (got[key].tax, got[key].max_debt, got[key].note) == (line.tax, line.max_debt, line.note), key
         if line.fx_daily is not None:
             pd.testing.assert_series_equal(got[key].fx_daily, line.fx_daily, check_exact=True)

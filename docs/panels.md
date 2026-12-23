@@ -219,8 +219,8 @@ Profiled times are about 1.5–2× the real ones.
   (`tax.lot_gains`); the CPI level of every day and the market days (`days_of`); the dividends paid (`dividends_paid`).
   From these, section A per period, bond type and tax mode (`scenarios.lines`: seven shadows, under 0.1 s on the demo
   for Maks.); sections B and C per period (`insights.unsold`, `purchases`, `timing`, `costs`).
-- **Computed on every redraw:** the CPI factor from the kept level, the curves of the chart (`Wynik` or `Wartość`), the ranking table
-  with XIRR (`period_xirr`, two points and the flows), the cards' sentences, "Po inflacji" scaling of the costs and
+- **Computed on every redraw:** the CPI factor from the kept level, the curves of the chart (`Wynik`, `Wartość` or `Zwrot %`, the
+  last from the kept growth of each shadow and the portfolio's TWR index, D-141), the ranking table with XIRR (`period_xirr`, two points and the flows), the cards' sentences, "Po inflacji" scaling of the costs and
   purchases, section D (daily results, the longest run, monthly TWR, the real profit, the goal projection).
 - **Sent to the browser:** the whole page on each run: one line chart of up to seven lines (one point per day), one
   table of seven rows, 10 answer cards and their expanders (the sales table, at most 10 purchases, the costs by year).

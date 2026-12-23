@@ -7,12 +7,14 @@ touches the network.
 
 from __future__ import annotations
 
+import base64
 import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+import numpy as np
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -21,7 +23,7 @@ from finance_analytics.config import APP_DIR, DATA_DIR_ENV, Settings
 from finance_analytics.db import connect, migrate
 from finance_analytics.market.intraday import store_bars
 from finance_analytics.mock.xtb_export import write_mock_export
-from finance_analytics.portfolio.returns import period_xirr
+from finance_analytics.portfolio.returns import period_xirr, twr_index
 from finance_analytics.portfolio.slicing import without_accounts
 from finance_analytics.portfolio.valuation import load_inputs, value_portfolio
 from finance_analytics.preferences import Preferences, load_preferences, save_preferences
@@ -386,9 +388,25 @@ def test_what_if_ranks_every_line_and_the_portfolio_matches_its_result(data_dir,
         mine = ranking.set_index("Linia")
         assert mine.loc["Twój portfel", "Wynik (zł)"] == pytest.approx(expected, abs=0.01)
         assert mine.loc["Skarpeta", "Wynik (zł)"] == pytest.approx(0, abs=0.01)
+
+        def last_returns() -> dict[str, float]:
+            """The last point of every line of the chart."""
+            assert not at.exception, at.exception
+            figure = json.loads(at.get("plotly_chart")[0].proto.spec)
+            return {line["name"]: float(np.frombuffer(base64.b64decode(line["y"]["bdata"]), line["y"]["dtype"])[-1])
+                    for line in figure["data"]}
+
+        # "Zwrot %" (D-141): the portfolio's line ends at its TWR, the sock at 0 %, gold at the change of its price.
+        at.segmented_control(key="whatif_unit").set_value("Zwrot %").run()
+        ends = last_returns()
+        assert set(ends) == set(ranking["Linia"])
+        assert ends["Twój portfel"] == pytest.approx(twr_index(total, flows).iloc[-1] - 1, abs=1e-9)
+        assert ends["Skarpeta"] == 0
+        gold = pd.Series([100.0 + i * 0.1 for i in range(len(days))], index=days)
+        assert ends["Złoto"] == pytest.approx(gold[total.index[-1]] / gold[total.index[0]] - 1, abs=1e-9)
         # "Po inflacji": the sock loses what inflation took.
         at.toggle(key="whatif_real").set_value(True).run()
-        assert not at.exception, at.exception
+        assert last_returns()["Skarpeta"] < 0
         real = at.dataframe[0].value.set_index("Linia")
         assert real.loc["Skarpeta", "Wynik (zł)"] < 0
     finally:

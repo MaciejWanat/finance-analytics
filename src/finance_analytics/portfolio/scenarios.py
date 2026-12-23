@@ -63,6 +63,9 @@ class Shadow:
     fx_daily: pd.Series | None = None  # the part of each day's change that came from the exchange rate (PLN)
     note: str | None = None
     history_missing: bool = False  # starts later because older quotes are not in the data, not because of the series
+    # What one złoty put into it on its first day is worth, by day: its TWR is growth − 1 (D-141). None for the
+    # portfolio, whose TWR comes from its own values and flows (`returns.twr_index`).
+    growth: pd.Series | None = None
 
     @property
     def start(self) -> pd.Timestamp:
@@ -220,7 +223,7 @@ def priced_shadow(price: pd.Series, values: pd.DataFrame, flows: pd.DataFrame, w
         fx_daily = pd.Series(0.0, index=window)
         fx_daily.iloc[1:] = total_units[:-1] * local[1:] * np.diff(rate)
     return Shadow(pd.Series(total_value, index=window), tax=tax, max_debt=worst, fx_daily=fx_daily, note=note,
-                  history_missing=missing)
+                  history_missing=missing, growth=pd.Series(p / p[0], index=window))
 
 
 def sock(values: pd.DataFrame, flows: pd.DataFrame, start: pd.Timestamp) -> Shadow:
@@ -230,7 +233,7 @@ def sock(values: pd.DataFrame, flows: pd.DataFrame, start: pd.Timestamp) -> Shad
     inside = flows[(flows["date"] > start) & (flows["date"] <= calendar[-1])]
     added = inside.groupby("date")["amount_pln"].sum().reindex(window).fillna(0.0).cumsum()
     value = sum(_start_values(values, flows, start).values()) + added
-    return Shadow(value.rename(None), max_debt=max(0.0, -float(value.min())))
+    return Shadow(value.rename(None), max_debt=max(0.0, -float(value.min())), growth=pd.Series(1.0, index=window))
 
 
 # ---------------------------------------------------------------------------- bond shadows
@@ -442,6 +445,7 @@ def bond_shadow(kind: str, params: dict[str, bond_math.SeriesParams], data: bond
     events = {a: [(i - calendar.get_loc(first_day), x) for i, x in ev]
               for a, ev in _events(flows, calendar, first_day).items()}
     total, worst, tax = np.zeros(len(window)), 0.0, 0.0
+    held, owed, added = np.zeros(len(window)), np.zeros(len(window)), np.zeros(len(window))
     for account in _accounts(starts, events):
         wrapper = wrappers.get(account)
         book = _BondBook(kind, params, data, window, tax_free=tax_rules.wrapped(wrapper))
@@ -449,13 +453,31 @@ def bond_shadow(kind: str, params: dict[str, bond_math.SeriesParams], data: bond
         gross, debt = book.values()
         value = gross - debt
         total += value
+        held += gross
+        owed += debt
+        for i, amount in events.get(account, []):
+            added[i] += amount
         worst = max(worst, book.worst)
         if taxes == AFTER_TAX:
             payout = book.liquidation() - book.owed
             if wrapper == tax_rules.IKZE:
                 payout -= tax_rules.IKZE_RATE * max(0.0, payout)
             tax += float(value[-1]) - payout
-    return Shadow(pd.Series(total, index=window), tax=tax, max_debt=worst, note=note)
+    return Shadow(pd.Series(total, index=window), tax=tax, max_debt=worst, note=note,
+                  growth=pd.Series(_bond_growth(held, owed, added), index=window))
+
+
+def _bond_growth(held: np.ndarray, owed: np.ndarray, added: np.ndarray) -> np.ndarray:
+    """What one złoty in the bonds on the first day is worth, by day (D-141): the daily change of the bonds held,
+    without the money that came in or went out that day. `added`: the day's net flows; the part of a withdrawal that
+    became debt, or of a deposit that repaid it, never touched the bonds. A flow buys or redeems at the day's own
+    value, so it counts at the day's end. The fee and the tax of an early redemption are a loss. Flat while no bonds
+    are held."""
+    before = held[:-1]
+    after = held[1:] - added[1:] - np.diff(owed)
+    daily = np.ones(len(held))
+    np.divide(after, before, out=daily[1:], where=before > MIN_CAPITAL)
+    return daily.cumprod()
 
 
 
@@ -494,6 +516,21 @@ def portfolio_tax(v, gains: pd.DataFrame, wrappers: dict[str, str | None], bond_
             cost = float(status.gross) * int(lot.quantity) - float(status.payout)
             bond_cost[lot.account_id] = bond_cost.get(lot.account_id, 0.0) + cost
     return tax_rules.liquidation(gains, held, wrappers, pd.Series(bond_cost, dtype=float))
+
+
+def cumulative_return(shadow: Shadow, own: pd.Series, to_today: pd.Series | None = None) -> pd.Series:
+    """The TWR of an alternative since the start of the period, by day (D-141).
+
+    `own`: the portfolio's growth of one złoty over the period, from the period's first day. An alternative that
+    starts later held the portfolio until then, so its line leaves the portfolio's at that day's return. `to_today`:
+    what a złoty of each day is worth in today's złoty, for the real return.
+    """
+    growth = shadow.growth
+    if to_today is not None:
+        growth = growth * to_today.reindex(growth.index).to_numpy() / float(to_today.asof(shadow.start))
+    if shadow.start > own.index[0]:
+        growth = growth * float(own.asof(shadow.start))
+    return growth - 1
 
 
 @dataclass(frozen=True)

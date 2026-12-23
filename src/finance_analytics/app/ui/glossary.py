@@ -559,7 +559,9 @@ G: dict[str, str] = {
     "whatif_unit": (
         "Wynik: wartość minus wartość z początku okresu i minus wpłaty netto. Wpłaty są dla każdej linii te same, "
         "więc Skarpeta zawsze pokazuje zero (przy włączonym „Po inflacji” schodzi pod zero: tyle zjadła inflacja). "
-        "Wartość: ile te pieniądze byłyby warte."
+        "Wartość: ile te pieniądze byłyby warte. Zwrot %: ile zarobiła sama inwestycja od początku okresu (TWR), "
+        "niezależnie od tego, kiedy i ile wpłacałeś. Dlatego kolejność linii może być inna niż przy wyniku w złotych: "
+        "tam liczy się też, ile pieniędzy pracowało w lepszych i gorszych miesiącach."
     ),
     "whatif_bond_type": (
         "Typ obligacji dla linii „Obligacje skarbowe”: każda wpłata kupuje serię tego typu z miesiąca wpłaty "

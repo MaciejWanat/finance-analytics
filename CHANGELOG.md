@@ -6,6 +6,11 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- "Co by było, gdyby…": the chart of "Gdybym zrobił inaczej" can show each line's return in per cent ("Zwrot %", TWR
+  since the start of the period), next to the result and the value in złoty (D-141).
+
 ### Fixed
 
 - "Przebuduj bazę z plików" clicked right after an import no longer shows a second, greyed-out row of buttons while it

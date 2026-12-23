@@ -1102,7 +1102,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a large step: a new page, a tax module (D-100), new market data (D-099) and the commission columns of the XTB export (D-101).
 
 ### D-099 Section A: the same money in other investments
-- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009); the series of MSCI World, the Polish market and gold, and the deposits line, amended by D-104; the start on the first day of the history refined by D-126
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009); the series of MSCI World, the Polish market and gold, and the deposits line, amended by D-104; the start on the first day of the history refined by D-126; a third measure of the chart, "Zwrot %", added by D-141
 - **Context:** the questions "how much would I have if I had invested only in X". The model of "Czy pobiłeś giełdę?" (D-080) already answers this for the S&P 500.
 - **Decision:**
   - **Model:** one shadow portfolio per alternative, as in D-080. On the period's first day it holds the alternative worth the portfolio's value; every later deposit buys it on its day, every withdrawal sells it. The answer is its value today and the difference to the portfolio.
@@ -1792,3 +1792,15 @@ Public data sources:
 - **Decision:** `ui.components.message_slot()`, a container that keeps its position with or without a message, holds every message shown once above controls. "Przebuduj bazę z plików" also becomes a two-run button with a spinner, as the guidelines ask of long actions; it and "Importuj" are disabled while either works.
 - **Consequences:** during a slow run the old message stays, dimmed, instead of the old controls.
 - **Testing:** `test_a_message_shown_once_does_not_move_the_controls_below_it`, `test_rebuild_run_draws_a_spinner_button_then_resets`; in the browser on the demo: an import, then a rebuild.
+
+### D-141 "Gdybym zrobił inaczej" in per cent
+- **Date:** 2026-12-23 · **Status:** Accepted (extends D-099)
+- **Context:** the chart showed only złoty ("Wynik" and "Wartość"). The user asked for the return in % on its axis too.
+- **Decision:** a third choice of "Pokaż", "Zwrot %": the cumulative TWR of every line since the start of the period, as "Zwrot" means elsewhere in the app (D-092, Porównanie).
+  - **Twój portfel:** the TWR of the page (`twr_index`), so it ends at the figure of "Ile jest dziś wart mój pierwszy tysiąc złotych?".
+  - **Alternatives:** `Shadow.growth`, what one złoty put in on the first day is worth. For a price series it is the change of the price in PLN; for "Skarpeta" always 1; for bonds the daily change of the bonds held without the day's flows, the fee and the tax of an early redemption counted as a loss. A debt (D-099) does not touch it.
+  - **A line that starts later** leaves the portfolio's line at that day's return, as it does in złoty.
+  - **"Po inflacji":** each line over the inflation since its first day, so "Skarpeta" shows the loss of purchasing power. **"Na rękę":** the chart stays before tax (D-105).
+- **Alternatives:** the result over the money paid in: the same curves as "Wynik" with another scale, and a meaningless per cent once withdrawals leave little of the money paid in.
+- **Consequences:** the order of the lines can differ from the one in złoty, which also depends on how much money was at work and when; the tooltip of "Pokaż" says so. The ranking table is unchanged.
+- **Testing:** hand-computed cases in `tests/test_scenarios.py` (money and debt, a late start, inflation, bonds with a deposit and an early redemption); on the page the lines end at the portfolio's TWR, 0 % for the sock and the change of the gold price.
