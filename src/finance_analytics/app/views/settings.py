@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import streamlit as st
-from ui.components import page_header, section
+from ui.components import message_slot, page_header, section
 from ui.fmt import fmt_number, interval_text, plural
 from ui.glossary import G
 from ui.health import HealthTile, fmt_bytes, fmt_cpu, health_tiles
@@ -179,8 +179,9 @@ section(
     "Usuwa pliki źródłowe z katalogu danych aplikacji i opróżnia bazę. Tej operacji nie da się cofnąć.",
     help=G["reset"],
 )
-if message := st.session_state.pop("reset_done", None):
-    st.success(message, icon=":material/check_circle:")
+with message_slot():
+    if message := st.session_state.pop("reset_done", None):
+        st.success(message, icon=":material/check_circle:")
 with st.container(border=True):
     st.markdown("##### Co usunąć")
     reset_choice = ResetChoice(

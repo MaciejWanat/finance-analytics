@@ -251,6 +251,16 @@ def section(title: str, caption: str | None = None, *, help: str | None = None) 
         st.caption(caption)
 
 
+def message_slot():
+    """A fixed place for messages shown once (the result of a save or an import), used as `with message_slot():`.
+
+    Streamlit matches elements between runs by their position. A message drawn straight on the page moves everything
+    below it when it goes, so during a slow run the old controls stay, greyed out, under the new ones. The slot keeps
+    its position with or without a message; empty, it takes no space.
+    """
+    return st.container()
+
+
 def _trend_color(kpi: Kpi, delta: str | None) -> str:
     """The sparkline takes the delta's colour; a neutral tile takes the accent (first series colour), not grey."""
     tokens = TOKENS[current_mode()]

@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 from ui.charts import area_total, current_mode, show
-from ui.components import Kpi, empty_state, kpi_row, page_header, section, table
+from ui.components import Kpi, empty_state, kpi_row, message_slot, page_header, section, table
 from ui.data import require_database
 from ui.fmt import fmt_date, fmt_money, fmt_money_compact, fmt_pct, plural
 from ui.glossary import G
@@ -77,12 +77,13 @@ def purchase_form(known: set[str], accounts: pd.DataFrame) -> None:
             run_sync(f"Dodano {plural(int(quantity), 'sztukę', 'sztuki', 'sztuk')} {code}.")
 
 
-if "bonds_message" in st.session_state:
-    message, errors = st.session_state.pop("bonds_message")
-    st.success(message, icon=":material/check_circle:")
-    if errors:
-        st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
-                   icon=":material/warning:")
+with message_slot():
+    if "bonds_message" in st.session_state:
+        message, errors = st.session_state.pop("bonds_message")
+        st.success(message, icon=":material/check_circle:")
+        if errors:
+            st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
+                       icon=":material/warning:")
 
 if reports.bond_series(settings.db_path).empty:
     sync(settings)  # a database synced before bonds existed: build the bond tables now (local, no network)

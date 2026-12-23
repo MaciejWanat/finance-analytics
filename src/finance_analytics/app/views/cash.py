@@ -8,7 +8,7 @@ from decimal import Decimal
 import pandas as pd
 import streamlit as st
 from ui.charts import area_total, category_bars, current_mode, line_chart, show
-from ui.components import Kpi, empty_state, kpi_row, page_header, section, table
+from ui.components import Kpi, empty_state, kpi_row, message_slot, page_header, section, table
 from ui.data import load_valuation, require_database
 from ui.fmt import fmt_date, fmt_money_compact, plural
 from ui.glossary import G
@@ -86,12 +86,13 @@ def balance_form(accounts: pd.DataFrame) -> None:
             run_sync(f"Zapisano saldo konta {options[account]} na dzień {fmt_date(day)}.")
 
 
-if "cash_message" in st.session_state:
-    message, errors = st.session_state.pop("cash_message")
-    st.success(message, icon=":material/check_circle:")
-    if errors:
-        st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
-                   icon=":material/warning:")
+with message_slot():
+    if "cash_message" in st.session_state:
+        message, errors = st.session_state.pop("cash_message")
+        st.success(message, icon=":material/check_circle:")
+        if errors:
+            st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
+                       icon=":material/warning:")
 
 accounts = reports.bank_accounts(settings.db_path)
 snapshots = reports.cash_snapshots(settings.db_path)

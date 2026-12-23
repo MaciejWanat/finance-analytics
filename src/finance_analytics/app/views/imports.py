@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import PurePosixPath
 
 import streamlit as st
-from ui.components import empty_state, page_header, section, table
+from ui.components import empty_state, message_slot, page_header, section, table
 from ui.data import require_database
 from ui.fmt import fmt_date, fmt_money, plural
 from ui.glossary import G
@@ -80,21 +80,32 @@ with st.container(border=True):
             key=f"xtb_upload_{upload_round}", help=G["import_files"],
         )
     uploads = [*(folder_uploads or []), *(file_uploads or [])]
-    if summary := st.session_state.pop("xtb_upload_summary", None):
-        st.success(summary, icon=":material/check_circle:")
-    for message in st.session_state.pop("xtb_upload_failed", []):
-        st.error(message, icon=":material/error:")
+    with message_slot():
+        if summary := st.session_state.pop("xtb_upload_summary", None):
+            st.success(summary, icon=":material/check_circle:")
+        for message in st.session_state.pop("xtb_upload_failed", []):
+            st.error(message, icon=":material/error:")
     left, right = st.columns([2, 3])
     # Two runs: the click only flips a flag, so the button redraws as a disabled spinner
-    # before the import starts; the next run imports and redraws it back.
+    # before the work starts; the same run then imports or rebuilds, and the next one redraws it back.
     importing = st.session_state.get("xtb_importing", False)
+    rebuilding = st.session_state.get("xtb_rebuilding", False)
+    busy = importing or rebuilding
     left.button(
         "Importuję…" if importing else "Importuj",
         type="primary",
-        disabled=importing or not uploads,
+        disabled=busy or not uploads,
         icon="spinner" if importing else ":material/download:",
         key="xtb_import",
         on_click=lambda: st.session_state.update(xtb_importing=True),
+    )
+    right.button(
+        "Przebudowuję bazę…" if rebuilding else "Przebuduj bazę z plików",
+        disabled=busy,
+        icon="spinner" if rebuilding else ":material/sync:",
+        help="fa rebuild",
+        key="xtb_rebuild",
+        on_click=lambda: st.session_state.update(xtb_rebuilding=True),
     )
     if importing:
         stored, known, failed = 0, 0, []
@@ -128,8 +139,12 @@ with st.container(border=True):
         finally:
             st.session_state["xtb_importing"] = False
         st.rerun()
-    if right.button("Przebuduj bazę z plików", icon=":material/sync:", help="fa rebuild"):
-        st.session_state["last_sync"] = sync(settings, force=True)
+    if rebuilding:
+        try:
+            st.session_state["last_sync"] = sync(settings, force=True)
+        finally:
+            st.session_state["xtb_rebuilding"] = False
+        st.rerun()
     try:
         inbox_dir = load_preferences(settings).inbox_dir
     except PreferencesError:

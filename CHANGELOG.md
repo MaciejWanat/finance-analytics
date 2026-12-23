@@ -6,6 +6,12 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- "Przebuduj bazę z plików" clicked right after an import no longer shows a second, greyed-out row of buttons while it
+  works; the same went for the forms on Gotówka and Obligacje saved twice in a row (D-140).
+- "Przebuduj bazę z plików" shows a spinner and cannot be clicked again until the rebuild ends, like "Importuj" (D-140).
+
 ## [0.18.4] - 2026-12-23
 
 ### Changed

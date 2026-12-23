@@ -20,7 +20,7 @@ from finance_analytics.sources import bonds as bond_files
 from finance_analytics.sources import cash as cash_files
 from finance_analytics.sources.manual_csv import template
 from finance_analytics.sources.sync import sync
-from ui.components import table
+from ui.components import message_slot, table
 from ui.fmt import fmt_date, plural
 from ui.glossary import G
 
@@ -119,12 +119,13 @@ def _dataset(settings: Settings, dataset: Dataset) -> None:
 
 def manual_data_section(settings: Settings) -> None:
     """The download and upload block; call it once on a page that already checked the database exists."""
-    if "manual_message" in st.session_state:
-        message, errors = st.session_state.pop("manual_message")
-        st.success(message, icon=":material/check_circle:")
-        if errors:
-            st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na stronach "
-                       "Gotówka i Obligacje.", icon=":material/warning:")
+    with message_slot():
+        if "manual_message" in st.session_state:
+            message, errors = st.session_state.pop("manual_message")
+            st.success(message, icon=":material/check_circle:")
+            if errors:
+                st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na stronach "
+                           "Gotówka i Obligacje.", icon=":material/warning:")
     with st.container(border=True):
         st.markdown("#### :material/table_view: Dane wpisywane ręcznie (CSV)")
         st.caption("Salda kont i zakupy obligacji to zwykłe pliki CSV w `data/manual/`. Możesz je pobrać, edytować "

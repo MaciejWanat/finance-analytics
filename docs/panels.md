@@ -275,8 +275,8 @@ Profiled times are about 1.5–2× the real ones.
 
 ## Importy (`views/imports.py`)
 
-- **Refresh:** full run on load and after an import (upload or inbox, then `st.rerun()`). No timer; the inbox is
-  checked by the sidebar.
+- **Refresh:** full run on load and after an import (upload or inbox) or "Przebuduj bazę z plików", then `st.rerun()`.
+  Both buttons are disabled while either works (D-140). No timer; the inbox is checked by the sidebar.
 - **Inputs:** `source_files`, `accounts`, `cash_ledger`, `positions`, `issues` (via `reports`), the manual CSV
   files.
 - **Computed once per data version:** nothing cached; every query is a small read of SQLite.

@@ -1785,3 +1785,10 @@ Public data sources:
 - **Alternatives:** every second or third day in a year, for less data: it misses highs and lows, and the saving is small. Every day in three years too: over a thousand points on 200 px.
 - **Consequences:** a tile sends about 6 KB of data in a year instead of under 1 KB. A redraw with a new price takes as long as before, within the noise of the measurement: 84 → 78 ms in 3M, 83 → 83 in 1R, 88 → 95 in "Maks." (demo data, a PC). The bars of "Skład portfela w czasie" keep their steps.
 - **Testing:** `test_a_daily_sparkline_has_every_weekday_and_a_long_one_every_week`, `test_the_sparklines_of_longer_periods_are_not_a_few_corners`, `test_the_annual_rate_leaves_out_the_first_month`; in the browser on the demo: every period, the menu opened and closed, the window resized, the enlarged chart with a zoom, both themes.
+
+### D-140 Messages shown once have a fixed place
+- **Date:** 2026-12-23 · **Status:** Accepted (refines D-044, D-060)
+- **Context:** the user clicked "Przebuduj bazę z plików" and saw a second, greyed-out row of buttons under the first. Streamlit matches elements between runs by their position. The result of the last import was drawn straight on the page above the buttons; the next run no longer had it, so the buttons moved one place up, and the old row stayed below until the rebuild ended. Gotówka, Obligacje, the CSV section and the reset on Ustawienia drew their messages the same way.
+- **Decision:** `ui.components.message_slot()`, a container that keeps its position with or without a message, holds every message shown once above controls. "Przebuduj bazę z plików" also becomes a two-run button with a spinner, as the guidelines ask of long actions; it and "Importuj" are disabled while either works.
+- **Consequences:** during a slow run the old message stays, dimmed, instead of the old controls.
+- **Testing:** `test_a_message_shown_once_does_not_move_the_controls_below_it`, `test_rebuild_run_draws_a_spinner_button_then_resets`; in the browser on the demo: an import, then a rebuild.

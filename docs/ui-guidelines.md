@@ -58,6 +58,7 @@ Use `layout="wide"` (set once in `main.py`). Sections are separated by `section(
 | Empty / guard states | `empty_state(title, body, icon=, steps=)` | `st.info` walls of text |
 | Explaining terms | `help=G[...]` from `ui/glossary.py` on KPIs, `section(..., help=)`, filters, and `table(..., helps=)` for column headers | ad-hoc tooltip texts written in a page |
 | Long actions | button with a spinner state (see §6) | plain `st.spinner` under a button |
+| Messages shown once (after a save, an import) | `with message_slot():` around the `st.success`/`st.warning` (D-140) | a conditional message straight on the page above controls: when it goes, they show twice during a slow run |
 
 If a page needs something these do not cover, **add it to `src/finance_analytics/app/ui/` first** (with a test in `tests/test_ui_layer.py`) and then use it. Do not inline it in the page.
 

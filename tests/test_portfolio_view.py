@@ -507,6 +507,14 @@ def test_many_prices_keep_only_a_few_views_and_no_valuations(live):
     from ui.data import live_key
     from ui.portfolio_view import Headline, headline_view, positions_view
 
+    def alive() -> list:
+        gc.collect()
+        return [o for o in gc.get_objects() if isinstance(o, (Headline, Valuation))]
+
+    # The caches are shared by the whole process: what the tests before this one left in them does not count. The list
+    # keeps those objects alive, so their ids cannot go to new ones.
+    earlier = alive()
+    known = {id(o) for o in earlier}
     quotes = base_quotes(live)
     store_quotes(live, quotes, datetime.now(UTC))
     state = page_state(live, "1R")
@@ -515,11 +523,10 @@ def test_many_prices_keep_only_a_few_views_and_no_valuations(live):
         key, live_at = live_key(live)
         headline_view(live, state, key, live_at)
         positions_view(live, state, key)
-    gc.collect()
-    kept = [o for o in gc.get_objects() if isinstance(o, (Headline, Valuation))]
-    assert sum(isinstance(o, Headline) for o in kept) <= 8
-    # The history (2), the valuations (2) and the filtered ones of both (2 + 2), with room for the ones tests hold.
-    assert sum(isinstance(o, Valuation) for o in kept) <= 10
+    kept = [o for o in alive() if id(o) not in known]
+    assert 1 <= sum(isinstance(o, Headline) for o in kept) <= 8
+    # The history (2), the valuations (2) and the filtered ones of both (2 + 2).
+    assert 1 <= sum(isinstance(o, Valuation) for o in kept) <= 8
 
 
 # ------------------------------------------------------------------------------------------------------- the page
