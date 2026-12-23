@@ -32,13 +32,13 @@ You give it three kinds of input:
   purchase date and quantity. The app values them itself, interest and inflation indexation included.
 - **Cash at banks**: a balance on a date, entered by hand. A balance holds until the next one.
 
-It adds public market data (prices from Yahoo, NBP exchange rates, GUS inflation, sale prices of flats), keeps
+It adds public market data (prices from Yahoo, NBP exchange rates, GUS inflation, sale prices of property), keeps
 everything in one local SQLite file and shows it in a browser UI on `localhost`, in Polish:
 
 | Page | What it shows |
 |---|---|
 | **Portfel** | A daily check of the period: the result in zł over time (or the value with deposits), within today every 5 minutes (1D) and every hour for a week or a month; live in online mode. A dotted "S&P 500 dla porównania" line of the same deposits in the index. Tiles for the value, today's result, the result in the period (TWR), "Czy pobiłeś giełdę?", the result on currencies, contributed capital, profit vs deposits and the annual return since the start (XIRR). The result tiles count the investments, without bank accounts. A "Filtr" that limits the page to chosen asset classes or instruments; today's allocation; current holdings with cost (NBP rate of the purchase day), result in PLN, result % and today's % in the instrument's own currency, and a 90-day sparkline; a "Po inflacji" switch that shows everything in today's złoty; an "Estymacja z USA" switch that keeps European ETFs moving with their US counterparts after Europe closes. |
-| **Majątek** | Everything you own minus your debts, on one page: the portfolio, property, land, cars, physical gold, PPK and other items, minus mortgages and loans. Flats can be valued from the public register of sale prices, with a measured error; everything else by hand. The net worth over time and its change, split into four parts. |
+| **Majątek** | Everything you own minus your debts, on one page: the portfolio, property, land, cars, physical gold, PPK and other items, minus mortgages and loans. Property, land, gold and cars can be valued from public prices, with a measured error where there are sales to check it on; anything can be typed in by hand. The net worth over time and its change, split into four parts. |
 | **Porównanie** | Up to 8 lines on one chart (the whole portfolio, asset classes, single instruments, the S&P 500), each measured like a portfolio of its own, with a table of TWR, result, largest fall and end value. |
 | **Co by było, gdyby…** | The same deposits put into the S&P 500, MSCI World, WIG20TR, gold, treasury bonds or a sock; what your sales, purchases and timing gave; taxes, fees and what IKE/IKZE saved; curiosities and when you reach a target. Before or after tax, optionally after inflation. |
 | **Optymalizacja podatkowa** | What to sell before the year ends to pay less capital-gains tax (PIT-38) and until when on each exchange: losses against this year's gains, or gains against a loss about to expire; only as many shares as needed, by chosen positions or FIFO, with the cost of buying back. An estimate, not tax advice. |
@@ -47,13 +47,13 @@ everything in one local SQLite file and shows it in a browser UI on `localhost`,
 | **Obligacje** | Treasury bonds valued from the issue-letter rules: gross value, accrued interest, current rate and where it comes from, payout today after the early-redemption fee and tax; a form to add or delete purchases. |
 | **Gotówka** | Bank balances valued in PLN; stale balances are flagged; forms to add bank accounts and balances. |
 | **Importy** | Upload xStation exports, rebuild the database, check the inbox folder; download, template and validated upload of the manual CSV files; accounts, cash operations, positions and import warnings. |
-| **Dane rynkowe** | What is cached locally: prices per instrument, NBP rates, GUS CPI, sales of flats per county; a button to fetch what is missing. |
+| **Dane rynkowe** | What is cached locally: prices per instrument, NBP rates, GUS CPI, sales of property per county; a button to fetch what is missing. |
 | **Ustawienia** | Offline / online mode, live prices (polling every 2 min to 1 h, or a stream with the page redrawn every 5 to 60 s), the XTB inbox folder, resetting your data. |
 
 Under the hood:
 
 - XTB exports are parsed into lots and a cash ledger; overlapping exports are merged and cross-checked.
-- Prices come from Yahoo (split-adjusted, not dividend-adjusted), FX from NBP table A, CPI from GUS, sale prices of flats from the public register of GUGiK (with GUS and Eurostat where it has gaps); all of it is cached in SQLite and fetched incrementally.
+- Prices come from Yahoo (split-adjusted, not dividend-adjusted), FX from NBP table A, CPI from GUS, sale prices of property from the public register of GUGiK (with GUS and Eurostat where it has gaps and for farmland and cars); all of it is cached in SQLite and fetched incrementally.
 - Bonds are valued to the grosz without any network access: the parameters and official rates of every series sold since 2019 ship with the app.
 - Every number has a tooltip that explains it in plain Polish.
 
@@ -287,7 +287,7 @@ export FA_DATA_DIR="$HOME/finanse/data"  # macOS / Linux, this shell only
 | `fa demo [--no-ui] [--port N]` | Build the demo folder from synthetic data and open the UI on it. |
 | `fa import xtb <folder\|zip\|xlsx>` | Archive an xStation export into the data folder and sync. |
 | `fa import inbox` | Check the inbox folder set on *Ustawienia* once. |
-| `fa update-market` | Download missing prices (Yahoo), FX rates (NBP), CPI (GUS) and sale prices of flats for *Majątek*; works in offline mode too, because you asked. |
+| `fa update-market` | Download missing prices (Yahoo), FX rates (NBP), CPI (GUS) and the prices *Majątek* needs; works in offline mode too, because you asked. |
 | `fa settings [--online\|--offline] [--live poll\|stream] [--refresh 5s]` | Show or change the network mode and live prices: polling (`--refresh 2m` to `60m`) or a stream (`--refresh 5s` to `60s`, how often Portfel redraws); a bare number means minutes. |
 | `fa sync` / `fa rebuild` | Rebuild the database when a file changed / always. |
 | `fa reset [--keep-exports] [--keep-manual] [--keep-accounts] [--market] [--backup ZIP] [--yes]` | Delete source files in the data folder and rebuild. |
@@ -303,7 +303,7 @@ can be edited by hand or through the UI.
 | `raw/xtb/<account>/*.xlsx` | Archived xStation exports (copied by `fa import xtb`, the inbox or the *Importy* page). |
 | `manual/bonds.csv` | Bond purchases: `account_id,series,purchase_date,quantity,note`. Series like `EDO0736`; date `YYYY-MM-DD` (or `DD.MM.YYYY`); whole bonds of 100 zł. |
 | `manual/asset_values.csv` | Dated values of items and balances of debts of *Majątek*: `item_id,date,amount,note`. A value holds until the next one; it is for the whole item, in its currency. |
-| `config/assets.yaml` | Items of *Majątek*: assets and debts, with `id, name, kind, currency, share, since, until` (debts: `asset_id`); for an automatic value also `method, county, place, area`. |
+| `config/assets.yaml` | Items of *Majątek*: assets and debts, with `id, name, kind, currency, share, since, until` (debts: `asset_id`); for an automatic value also `method` and, by kind, `county, place, area, soil, grams, make, model, year, yearly_loss`. |
 | `manual/cash_balances.csv` | Bank balances: `account_id,date,balance,note`. The balance is in the account's currency and holds until the next row for that account; decimal comma accepted. |
 | `config/accounts.yaml` | Accounts: `id, institution, kind (broker / bank / bonds), currency, alias, external_no, tax_wrapper (null / IKE / IKZE)`. XTB and bond accounts are added automatically, bank accounts on *Gotówka*; change `alias` to rename. |
 | `config/settings.yaml` | Preferences: `network (offline / online)`, `live_source (poll / stream)`, `poll_seconds (120–3600)`, `stream_seconds (1–60)`, `inbox_dir`, `today_tile`. |

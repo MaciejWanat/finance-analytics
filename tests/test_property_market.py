@@ -105,7 +105,7 @@ def fetch(*members):
 def test_a_sale_keeps_price_size_date_area_and_a_hash_only():
     (sale,) = fetch(flat(7, price=600000, area="40.5"))
     assert sale[:4] == (date(2026, 2, 10), 600000.0, 40.5, "146512_8.1114")
-    assert sale.object != 0 and isinstance(sale.object, int) and len(sale) == 5
+    assert sale.object != 0 and isinstance(sale.object, int) and sale.kind == "flat"
 
 
 def test_the_filter_asks_for_free_market_sales_of_whole_second_hand_flats():
@@ -224,8 +224,8 @@ class Fake:
         self.calls: list[tuple] = []
         self.fail_from, self.flats, self.place = fail_from, flats, place
 
-    def sales(self, county, start, end):
-        self.calls.append(("sales", county, start, end))
+    def sales(self, county, start, end, query="flat"):
+        self.calls.append(("sales", county, start, end) if query == "flat" else (query, county, start, end))
         if self.fail_from is not None and start < self.fail_from:
             raise PropertyError("brak połączenia z serwerem")
         return [Sale(end, 500000.0, 50.0, self.place, i + 1) for i in range(self.flats)]
@@ -238,13 +238,22 @@ class Fake:
         self.calls.append(("country",))
         return [(date(2026, 3, 31), 170.0)]
 
+    def land_prices(self, unit):
+        self.calls.append(("land_prices", unit))
+        return [("all", date(2025, 12, 31), 60000.0), ("good", date(2025, 12, 31), 70000.0)]
+
+    def used_cars(self):
+        self.calls.append(("used_cars",))
+        return [(date(2026, 10, 31), 90.5)]
+
     def name(self, area):
         self.calls.append(("name", area))
         return f"Obręb {area[-4:]}"
 
     @property
     def clients(self):
-        return PropertyClients(self.sales, self.medians, self.country, self.name, pause=lambda seconds: None)
+        return PropertyClients(self.sales, self.medians, self.country, self.name, pause=lambda seconds: None,
+                               land_prices=self.land_prices, used_cars=self.used_cars)
 
     def asked(self, what):
         return [call for call in self.calls if call[0] == what]

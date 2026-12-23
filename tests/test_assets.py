@@ -316,7 +316,7 @@ def test_an_automatic_flat_round_trips_and_is_synced(settings, paths):
 
 
 @pytest.mark.parametrize(("changes", "message"), [
-    ({"kind": "house"}, "tylko dla mieszkań"),
+    ({"kind": "pension"}, "nie da się wycenić automatycznie"),
     ({"currency": "EUR"}, "tylko w PLN"),
     ({"since": None}, "mam od"),
     ({"county": None}, "wybierz miasto lub powiat"),
@@ -353,3 +353,76 @@ def test_an_unquoted_county_written_by_hand(paths):
     loaded = files.load_items(path)
     assert [a.county for a in loaded.assets] == ["1061"]
     assert len(loaded.errors) == 1 and "county" in loaded.errors[0]
+
+
+AUTO = {
+    "garage": {"county": "1061"},
+    "premises": {"county": "1061", "area": Decimal(80)},
+    "house": {"county": "1061"},
+    "plot": {"county": "1061"},
+    "farmland": {"county": "1061", "area": Decimal(12500), "soil": "medium"},
+    "gold": {"grams": Decimal("62.2")},
+    "car": {"make": "Marka", "model": "206", "year": 2019},
+}
+
+
+def add_kind(path, kind, **changes):
+    fields = {"name": kind, "kind": kind, "since": date(2020, 1, 2), "method": "auto", **AUTO[kind], **changes}
+    return files.add_asset(path, **fields)
+
+
+def test_every_automatic_kind_round_trips_and_is_synced(settings, paths):
+    path, _ = paths
+    added = [add_kind(path, kind) for kind in AUTO]
+    assert files.load_items(path).assets == added and files.load_items(path).errors == []
+    assert sync(settings).errors == []
+    rows = query(settings, "SELECT kind, county, area, soil, grams, make, model, year, yearly_loss FROM wealth_items "
+                           "ORDER BY rowid")
+    assert rows == [
+        ("garage", "1061", None, None, None, None, None, None, None),
+        ("premises", "1061", 80.0, None, None, None, None, None, None),
+        ("house", "1061", None, None, None, None, None, None, None),
+        ("plot", "1061", None, None, None, None, None, None, None),
+        ("farmland", "1061", 12500.0, "medium", None, None, None, None, None),
+        ("gold", None, None, None, 62.2, None, None, None, None),
+        ("car", None, None, None, None, "Marka", "206", 2019, 0.12),  # the default loss, as a fraction
+    ]
+
+
+def test_the_loss_of_a_car_is_in_percent_in_the_file(settings, paths):
+    path, _ = paths
+    add_kind(path, "car", yearly_loss=Decimal("15.5"))
+    assert "yearly_loss: 15.5\n" in path.read_text(encoding="utf-8")
+    sync(settings)
+    assert query(settings, "SELECT yearly_loss FROM wealth_items") == [(0.155,)]
+
+
+def test_a_car_written_by_hand_with_a_numbered_model(paths):
+    path, _ = paths
+    write(path, "assets:\n- {id: a, name: A, kind: car, method: auto, make: Marka, model: 206, year: 2019, "
+                "since: 2020-01-01}\n")
+    loaded = files.load_items(path)
+    assert loaded.errors == [] and loaded.assets[0].model == "206" and loaded.assets[0].yearly_loss is None
+
+
+@pytest.mark.parametrize(("kind", "changes", "message"), [
+    ("garage", {"county": None}, "wybierz miasto"),
+    ("premises", {"area": None}, "wpisz metraż"),
+    ("premises", {"area": Decimal(5001)}, "od 5 do 5000"),
+    ("house", {"since": None}, "mam od"),
+    ("farmland", {"area": None}, "wpisz powierzchnię"),
+    ("farmland", {"area": Decimal(99)}, "od 0.01 do 1000 ha"),
+    ("farmland", {"soil": "sand"}, "soil"),
+    ("gold", {"grams": None}, "w gramach"),
+    ("gold", {"grams": Decimal(0)}, "większa od 0"),
+    ("gold", {"currency": "EUR"}, "tylko w PLN"),
+    ("car", {"model": " "}, "markę i model"),
+    ("car", {"year": None}, "rok produkcji"),
+    ("car", {"year": 1800}, "rok produkcji"),
+    ("car", {"yearly_loss": Decimal(100)}, "od 0 do 99"),
+])
+def test_what_each_kind_needs(paths, kind, changes, message):
+    path, _ = paths
+    with pytest.raises(ValueError, match=message):
+        add_kind(path, kind, **changes)
+    assert not path.exists()

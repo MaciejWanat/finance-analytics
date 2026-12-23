@@ -77,7 +77,7 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0018_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0019_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
@@ -94,7 +94,7 @@ report, never from memory.
     - `sync.py` for import, rebuild (fingerprint of every source file) and reconciliation.
   - `reports.py`: read-only queries for the UI.
   - `mock/`: synthetic data generators (XTB export, demo bond purchases, demo bank balances, demo assets and debts, sale
-    prices of flats).
+    prices of property).
   - `resources/`: public data shipped with the app (bond series parameters, official bond rates, NBP
     reference rate history), built from official sources (D-026), the published model portfolios (D-116), and the counties and
     communes of Poland (`places.csv`, built by `scripts/build_places.py`, D-149). The only
@@ -103,7 +103,8 @@ report, never from memory.
     - `network.py`: the online/offline gate. Every network entry point calls `require_online` first;
     - `update.py`: works out what the portfolio needs (tickers, currencies of accounts, bank balances and prices) and runs the incremental update;
     - `yahoo.py` for prices, splits and dividends; `nbp.py` for FX rates and the gold price (D-104); `gus.py` for the CPI (D-025);
-    - `property.py`: prices for "Majątek": sales of flats from the register (RCN), GUS medians, the Eurostat index (D-145, D-149);
+    - `property.py`: prices for "Majątek": sales of property from the register (RCN), GUS medians and farmland prices, Eurostat indexes of
+      dwellings and used cars (D-145, D-146, D-149, D-150);
     - `cache.py` for the covered ranges (`fetch_log`);
     - `closes.py`: days whose daily close Yahoo left out or has not confirmed; the last quote of the day stands in (D-130);
     - `live.py`: live quotes in online mode (polling client, `live_quotes`); `auto.py`: the daily auto-update schedule and
@@ -125,7 +126,8 @@ report, never from memory.
     - `slicing.py`: a filtered part of the portfolio (asset classes, instruments) with its own flows (D-085).
     - `dividends.py`: dividends in PLN at NBP D-1 and the PIT-38 estimate (D-024).
     - `net_worth.py`: "Majątek": the net worth of each day (investments, bank accounts, assets and debts, each at its share), and the four parts of its change (D-143).
-    - `appraisal.py`: what a flat is worth by public sale prices, and the measured error of that (D-145, D-147, D-149).
+    - `appraisal.py`: what property, land, gold and cars are worth by public prices, one table of rules per kind, and the measured
+      error of that (D-145 to D-147, D-149, D-150).
     - `inflation.py`: price level from CPI, real returns, value in today's złoty (D-025).
     - `bonds.py`: treasury bonds: interest periods, rates, daily value, coupons, early redemption (D-026).
     - `scenarios.py`: "Co by było, gdyby…" section A: the same flows in other investments, per account (D-099, D-105).
@@ -148,6 +150,7 @@ report, never from memory.
     - `data.py`: shared guard states (`require_database`, `require_valued_data`), periods and the cached valuation;
     - `portfolio_view.py`: the figures of Portfel, computed apart from drawing them and kept until something in their key
       changes (D-111): a new input must join `_view_key`;
+    - `wealth_forms.py`: the forms of "Majątek": adding, changing and removing items and debts (D-146);
     - `manual_data.py`: CSV download, template and validated upload for the manual files (on "Importy").
 - `scripts/`: standalone tools (inspector, privacy check, `build_places.py`). Standard library plus openpyxl only; `bench_pages.py` (page and
   redraw times on demo data, no network) uses the app itself.

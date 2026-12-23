@@ -14,9 +14,12 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from finance_analytics import reports
 from finance_analytics.config import APP_DIR, DATA_DIR_ENV, Settings
 from finance_analytics.db import connect, migrate
+from finance_analytics.market import cache
 from finance_analytics.mock.assets import write_mock_assets
+from finance_analytics.mock.property import write_mock_property
 from finance_analytics.sources import assets
 from finance_analytics.sources.accounts import add_bank_account
 from finance_analytics.sources.cash import append_snapshot, cash_file
@@ -82,13 +85,13 @@ def test_empty_then_add_a_flat_and_its_loan_through_the_forms(settings):
     assert "Nie ma jeszcze majątku do pokazania" in texts(at.markdown)
     assert not at.metric
 
-    at.radio(key="asset_method_0").set_value("manual").run()
+    at.radio(key="asset_method_flat_0").set_value("manual").run()
     at.text_input(key="asset_name_0").input("Mieszkanie")
     button(at, "Dodaj składnik").click().run()
     assert any("Wpisz wartość" in e.value for e in at.error)
     assert not assets.assets_file(settings.config_dir).exists()  # nothing half saved
 
-    at.radio(key="asset_method_0").set_value("manual").run()
+    at.radio(key="asset_method_flat_0").set_value("manual").run()
     at.text_input(key="asset_name_0").input("Mieszkanie")
     at.number_input(key="asset_value_0").set_value(800000.0)
     button(at, "Dodaj składnik").click().run()
@@ -227,24 +230,37 @@ def test_a_broken_items_file_shows_a_message(settings):
     assert assets.assets_file(settings.config_dir).read_text(encoding="utf-8") == "assets: [\n"
 
 
-def test_the_demo_items(settings):
-    """The demo's items (mock values only): a sold car, half a plot and a mortgage linked to the flat."""
+def add_demo(settings) -> None:
     write_mock_assets(assets.assets_file(settings.config_dir), assets.values_file(settings.manual_dir))
     sync(settings)
+    write_mock_property(settings.db_path, TODAY)
+
+
+def test_the_demo_items(settings):
+    """The demo's items (mock values and prices only): a sold car, half a plot and a mortgage linked to the flat."""
+    add_demo(settings)
     at = run(wealth_view="Skład")
     assert [m.label for m in at.metric] == TILES
     rows = listed(at)
     assert "Samochód (sprzedany)" not in rows.index
     assert rows.loc["Kredyt hipoteczny", "Na co"] == "Mieszkanie"
-    assert rows.loc["Działka budowlana", "Wartość (zł)"] == 87500  # half of it
+    assert rows.loc["Działka budowlana", "Wartość (zł)"] > 0
+    assert rows.loc["Złoto fizyczne", "Skąd wartość"].startswith("cena NBP z ")
+    assert (rows.loc["Złoto fizyczne", "Pewność"], rows.loc["Złoto fizyczne", "Zwykle między"]) == ("wysoka", "–")
+    assert rows.loc["Samochód", "Skąd wartość"].startswith("indeks aut do ")
+    assert rows.loc["Samochód", "Pewność"] == "niska"
+    assert rows.loc["Garaż", "Skąd wartość"].startswith("ceny sprzedaży do ")
+    told = texts(at.markdown)
+    assert "g czystego złota razy cena NBP" in told and "ceny aut używanych" in told and "12% rocznie" in told
+    assert "Mediana (cena środkowa) garaży" in told
+    assert "z publicznych cen" in texts(at.caption) and "z cen sprzedaży:" not in texts(at.caption)
     assert "Samochód (sprzedany)" in texts(at.caption)
 
 
 def test_the_bars_have_no_gaps_so_every_part_stands_on_the_others(settings):
     """Plotly starts a stack again at zero above a part without a value: the car once stood in front of the flat in
     the years before the gold was bought."""
-    write_mock_assets(assets.assets_file(settings.config_dir), assets.values_file(settings.manual_dir))
-    sync(settings)
+    add_demo(settings)
     at = run(wealth_view="Skład")
     specs = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
     bars = next(spec["data"] for spec in specs if spec["data"][0]["type"] == "bar")
@@ -283,6 +299,7 @@ def add_sales(settings) -> None:
         conn.executemany("INSERT INTO property_sales (county, kind, date, price, area, place, object) "
                          "VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
         conn.execute("INSERT INTO property_places (code, name) VALUES (?, ?)", (AREA, "Zmyślona Okolica"))
+        cache.record(conn, "rcn", f"{COUNTY}:flat", date(2018, 1, 1), TODAY)
 
 
 def add_auto_flat(settings, *, share: str = "100") -> str:
@@ -296,7 +313,7 @@ def add_auto_flat(settings, *, share: str = "100") -> str:
 def add_through_the_form(at: AppTest) -> None:
     at.selectbox(key="asset_county_0").set_value(COUNTY).run()
     at.text_input(key="asset_name_0").input(FLAT)
-    at.number_input(key="asset_area_0").set_value(50.0)
+    at.number_input(key="asset_area_flat_0").set_value(50.0)
     at.date_input(key="asset_since_0").set_value(TODAY - timedelta(days=400))
     button(at, "Dodaj składnik").click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
@@ -306,7 +323,7 @@ def test_an_automatic_flat_through_the_form_waits_for_prices(settings):
     at = run()
     button(at, "Dodaj składnik").click().run()
     assert any("Wybierz miasto" in e.value for e in at.error)
-    assert "tylko kod powiatu" in texts(at.caption)
+    assert "tylko kod powiatu i rodzaj nieruchomości" in texts(at.caption)
     assert not any(b.label == "Pobierz ceny" for b in at.button)
 
     add_through_the_form(at)
@@ -389,3 +406,166 @@ def test_switching_between_the_two_ways(settings):
     changed = assets.load_items(path).assets[0]
     assert (changed.method, changed.county, changed.area, changed.place) == ("auto", COUNTY, Decimal(48), AREA)
     assert "Zmyślona Okolica" in texts(at.markdown)
+
+
+# ------------------------------------------------------------------------------------------ the other kinds (D-146)
+
+CAR_URL = "https://www.otomoto.pl/osobowe/skoda-marka/model-x/od-2019?search%5Bfilter_float_year%3Ato%5D=2019"
+
+
+def choose(at: AppTest, kind: str, method: str | None = None) -> None:
+    at.selectbox(key="asset_kind_0").set_value(kind).run()
+    if method:
+        at.radio(key=f"asset_method_{kind}_0").set_value(method).run()
+
+
+def links(at: AppTest) -> list[str]:
+    return [element.proto.url for element in at.get("link_button")]
+
+
+@pytest.mark.parametrize(("kind", "method"), [
+    ("flat", "auto"), ("house", "manual"), ("garage", "auto"), ("premises", "auto"), ("plot", "manual"),
+    ("farmland", "auto"), ("car", "manual"), ("gold", "auto"),
+])
+def test_how_each_kind_is_valued_by_default(settings, kind, method):
+    at = run()
+    choose(at, kind)
+    assert at.radio(key=f"asset_method_{kind}_0").value == method
+
+
+@pytest.mark.parametrize("kind", ["pension", "other"])
+def test_kinds_valued_by_hand_only(settings, kind):
+    at = run()
+    choose(at, kind)
+    assert not [r for r in at.radio if r.label == "Jak wyceniać"]
+
+
+def fill(at: AppTest, kind: str) -> dict:
+    """The fields of one kind; returns what assets.yaml should then say."""
+    suffix = f"{kind}_0"
+    if kind != "gold" and kind != "car":
+        at.selectbox(key="asset_county_0").set_value(COUNTY).run()  # first: it redraws the form
+    at.text_input(key="asset_name_0").input(kind)
+    at.date_input(key="asset_since_0").set_value(TODAY - timedelta(days=400))
+    if kind == "premises":
+        at.number_input(key=f"asset_area_{suffix}").set_value(80.0)
+        return {"county": COUNTY, "area": Decimal(80)}
+    if kind == "farmland":
+        at.number_input(key=f"asset_area_{suffix}").set_value(2.5)
+        at.selectbox(key=f"asset_soil_{suffix}").set_value("good")
+        return {"county": COUNTY, "area": Decimal(25000), "soil": "good"}
+    if kind == "gold":
+        at.number_input(key=f"asset_grams_{suffix}").set_value(31.1)
+        return {"grams": Decimal("31.1"), "county": None}
+    if kind == "car":
+        at.text_input(key=f"asset_make_{suffix}").input("Skoda Marka")
+        at.text_input(key=f"asset_model_{suffix}").input("Model X")
+        at.number_input(key=f"asset_year_{suffix}").set_value(2019)
+        return {"make": "Skoda Marka", "model": "Model X", "year": 2019, "yearly_loss": Decimal(12), "county": None}
+    return {"county": COUNTY, "area": None}
+
+
+@pytest.mark.parametrize("kind", ["garage", "premises", "house", "plot", "farmland", "gold", "car"])
+def test_adding_each_kind_to_be_valued_automatically(settings, kind):
+    at = run()
+    choose(at, kind, "auto")
+    expected = fill(at, kind)
+    required = kind in ("house", "plot", "car")
+    if required:
+        button(at, "Dodaj składnik").click().run()
+        assert any("Wpisz wartość, którą znasz" in e.value for e in at.error)
+        assert not assets.assets_file(settings.config_dir).exists()
+        at.number_input(key="asset_known_0").set_value(100000.0)
+        at.date_input(key="asset_known_day_0").set_value(TODAY - timedelta(days=200))
+    button(at, "Dodaj składnik").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    (item,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
+    assert (item.kind, item.method) == (kind, "auto")
+    assert {field: getattr(item, field) for field in expected} == expected
+    if kind == "gold":
+        assert not [n for n in at.number_input if n.key == "asset_known_0"]
+    assert (CAR_URL in links(at)) == (kind == "car")
+
+
+def test_the_offers_of_a_car_are_only_linked(settings, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("the app must not ask Otomoto")
+
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+    monkeypatch.setattr("http.client.HTTPConnection.request", refuse)
+    path = assets.assets_file(settings.config_dir)
+    car = assets.add_asset(path, "Auto", "car", since=TODAY - timedelta(days=400), method="auto",
+                           make="Škoda Marka", model="Model X", year=2019)
+    assets.append_amount(assets.values_file(settings.manual_dir), car.id, TODAY - timedelta(days=400),
+                         Decimal("80000"))
+    sync(settings)
+    at = run()
+    assert links(at).count(CAR_URL) == 2  # next to its explanation and in the block that changes it
+    told = texts(at.caption)
+    assert "wyśle tam markę, model i rok" in told and "zwykle wyższe" in told
+
+
+def test_switching_a_car_to_automatic_asks_for_a_known_value(settings):
+    path = assets.assets_file(settings.config_dir)
+    car = assets.add_asset(path, "Auto", "car")
+    sync(settings)
+    at = run()
+    at.radio(key=f"change_method_{car.id}_0").set_value("auto").run()
+    key = f"{car.id}_0"
+    at.text_input(key=f"change_make_{key}").input("Marka")
+    at.text_input(key=f"change_model_{key}").input("Model")
+    at.number_input(key=f"change_year_{key}").set_value(2019)
+    at.date_input(key=f"change_since_{key}").set_value(TODAY - timedelta(days=400))
+    button(at, "Zapisz składnik").click().run()
+    assert any("którą znasz" in e.value for e in at.error)
+    assert assets.load_items(path).assets[0].method == "manual"
+
+    at.number_input(key=f"change_known_{key}").set_value(80000.0)
+    at.date_input(key=f"change_known_day_{key}").set_value(TODAY - timedelta(days=400))
+    button(at, "Zapisz składnik").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    changed = assets.load_items(path).assets[0]
+    assert (changed.method, changed.make, changed.year, changed.yearly_loss) == ("auto", "Marka", 2019, Decimal(12))
+    saved = assets.read_amounts(assets.values_file(settings.manual_dir), {car.id}).amounts
+    assert [a.amount for a in saved] == [Decimal("80000.0")]
+
+
+def test_farmland_keeps_its_area_when_saved_again(settings):
+    path = assets.assets_file(settings.config_dir)
+    field = assets.add_asset(path, "Pole", "farmland", since=TODAY - timedelta(days=400), method="auto",
+                             county=COUNTY, area=Decimal(12345))
+    sync(settings)
+    at = run()
+    assert at.number_input(key=f"change_area_{field.id}_0").value == 1.2345
+    button(at, "Zapisz składnik").click().run()
+    assert "Nic się nie zmieniło" in texts(at.info)
+    assert assets.load_items(path).assets[0] == field
+
+
+def test_a_county_read_without_such_sales_is_not_asked_for_again(settings):
+    add_sales(settings)
+    path = assets.assets_file(settings.config_dir)
+    assets.add_asset(path, "Garaż", "garage", since=TODAY - timedelta(days=400), method="auto", county=COUNTY)
+    sync(settings)
+    assert button(run(), "Pobierz ceny")
+
+    with closing(connect(settings.db_path)) as conn, conn:
+        cache.record(conn, "rcn", f"{COUNTY}:garage", date(2018, 1, 1), TODAY)  # read, and there were none
+    at = run()
+    assert not at.exception, at.exception
+    assert not any(b.label == "Pobierz ceny" for b in at.button)
+    assert "Nie ma jeszcze czego pokazać" in texts(at.markdown)
+
+
+def test_gold_waits_for_prices_that_reach_back_to_its_first_day(settings):
+    path = assets.assets_file(settings.config_dir)
+    gold = assets.add_asset(path, "Złoto", "gold", since=date(2015, 6, 1), method="auto", grams=Decimal(10))
+    old = assets.add_asset(path, "Stare złoto", "gold", since=date(2001, 6, 1), method="auto", grams=Decimal(10))
+    sync(settings)
+    assert reports.wealth_without_prices(settings.db_path) == {gold.id, old.id}
+    with closing(connect(settings.db_path)) as conn, conn:
+        cache.record(conn, "nbp_gold", "XAU", date(2015, 5, 25), TODAY)
+    assert reports.wealth_without_prices(settings.db_path) == {old.id}
+    with closing(connect(settings.db_path)) as conn, conn:
+        cache.record(conn, "nbp_gold", "XAU", date(2013, 1, 2), TODAY)  # NBP has none before
+    assert reports.wealth_without_prices(settings.db_path) == set()

@@ -5,8 +5,8 @@ Two private files are the source of truth (D-002):
 - `data/manual/asset_values.csv`: dated amounts, `item_id,date,amount,note`: the known value of an asset or the
   balance of a debt on a day, for the whole item (not the user's share), in the item's currency.
 
-An amount holds until the next one. A flat can instead be valued from public sale prices (`method: auto`, D-145):
-its amounts are then optional known values that move with the prices.
+An amount holds until the next one. Most kinds can instead be valued from public prices (`method: auto`, D-145,
+D-146): the amounts are then known values that move with the prices (gold ignores them: its price is a market price).
 
 Validation problems become messages; nothing here raises on bad user data.
 """
@@ -32,7 +32,7 @@ from finance_analytics.sources.cash import parse_balance
 from finance_analytics.sources.manual_csv import append_row, dialect
 from finance_analytics.sources.places import PLACE_CODE, counties
 
-ASSETS_PARSER_VERSION = 2
+ASSETS_PARSER_VERSION = 3
 AMOUNT_COLUMNS = ["item_id", "date", "amount", "note"]
 
 HEADER = """\
@@ -43,17 +43,34 @@ HEADER = """\
 #         currency, share (your part in percent), since, until (the day it was sold), note
 # debts:  id, name, currency, share, asset_id (the asset it paid for, or null), note
 #
-# A flat in PLN can be valued from public sale prices instead. Then it also has, with the codes in quotes:
-#   method: auto, county (4-digit TERYT code), area (m2), since (required),
-#   place (optional: a commune, district or cadastral area of that county)
+# An item in PLN can be valued from public prices instead: method: auto, since (required) and, by kind:
+#   flat:     county (4-digit TERYT code, in quotes), area (m2), place (optional: commune, district or cadastral area)
+#   garage, house, plot: county
+#   premises: county, area (m2)
+#   farmland: county, area (m2, also here), soil (optional: good | medium | poor)
+#   gold:     grams (of pure gold)
+#   car:      make, model, year (of production), yearly_loss (percent a year by age, 12 when left out)
+# A house, a plot and a car also need a known value in asset_values.csv.
 """
 
 AssetKind = Literal["flat", "house", "garage", "premises", "plot", "farmland", "car", "gold", "pension", "other"]
 ASSET_KINDS: tuple[str, ...] = (
     "flat", "house", "garage", "premises", "plot", "farmland", "car", "gold", "pension", "other",
 )
-AUTO_KINDS: tuple[str, ...] = ("flat",)  # the kinds that can be valued from public prices
-AUTO_AREA = (10, 400)  # m2, the sizes of the sales that are kept
+# The kinds that can be valued from public prices, with the fields each of them uses then.
+AUTO_FIELDS: dict[str, tuple[str, ...]] = {
+    "flat": ("county", "area", "place"), "garage": ("county",), "premises": ("county", "area"),
+    "house": ("county",), "plot": ("county",), "farmland": ("county", "area", "soil"),
+    "gold": ("grams",), "car": ("make", "model", "year", "yearly_loss"),
+}
+AUTO_KINDS: tuple[str, ...] = tuple(AUTO_FIELDS)
+VALUATION_FIELDS = ("county", "place", "area", "soil", "grams", "make", "model", "year", "yearly_loss")
+AUTO_AREA = {"flat": (10, 400), "premises": (5, 5000), "farmland": (100, 10_000_000)}  # m2
+KNOWN_REQUIRED = ("house", "plot", "car")  # no public median: the value the owner knows is the only start
+SOILS = ("good", "medium", "poor")
+MAX_GRAMS = 1_000_000
+FIRST_CAR_YEAR = 1900
+DEFAULT_YEARLY_LOSS = Decimal(12)  # percent of a car's value lost each year by age
 
 
 class AssetConfig(BaseModel):
@@ -71,6 +88,12 @@ class AssetConfig(BaseModel):
     county: str | None = None  # TERYT, 4 digits; this and the two below serve `auto` only
     place: str | None = None  # a commune, district or cadastral area of the county; None: the whole county
     area: Decimal | None = None  # m2
+    soil: Literal["good", "medium", "poor"] | None = None
+    grams: Decimal | None = None  # pure gold
+    make: str | None = None
+    model: str | None = None
+    year: int | None = None  # of production
+    yearly_loss: Decimal | None = None  # percent; None: DEFAULT_YEARLY_LOSS
 
 
 class DebtConfig(BaseModel):
@@ -193,8 +216,14 @@ def _build(model: type[AssetConfig] | type[DebtConfig], values: dict) -> AssetCo
     # An unquoted county is a number to YAML. One below 1000 may have been read as octal ("0201"), so it stays wrong.
     if isinstance(values.get("county"), int) and values["county"] >= 1000:
         values = {**values, "county": str(values["county"])}
-    if values.get("place") == "":
-        values = {**values, "place": None}
+    for key in ("place", "soil", "make", "model"):
+        if values.get(key) == "":
+            values = {**values, key: None}
+    for key in ("make", "model"):  # a model such as 206 is a number to YAML
+        if isinstance(values.get(key), int):
+            values = {**values, key: str(values[key])}
+        elif isinstance(values.get(key), str):
+            values = {**values, key: values[key].strip() or None}
     if isinstance(values.get("currency"), str):
         values = {**values, "currency": values["currency"].strip().upper()}
     if isinstance(values.get("name"), str):
@@ -220,24 +249,42 @@ def _build(model: type[AssetConfig] | type[DebtConfig], values: dict) -> AssetCo
 
 
 def _check_auto(asset: AssetConfig) -> None:
-    """What an estimate from sale prices needs."""
-    low, high = AUTO_AREA
+    """What an estimate from public prices needs, by kind."""
     if asset.kind not in AUTO_KINDS:
-        raise ValueError("automatyczna wycena działa na razie tylko dla mieszkań")
+        raise ValueError("tego rodzaju nie da się wycenić automatycznie")
     if asset.currency != "PLN":
         raise ValueError("automatyczna wycena jest tylko w PLN")
-    if asset.county is None:
-        raise ValueError("wybierz miasto lub powiat")
-    if asset.county not in counties():
-        raise ValueError(f"nie ma powiatu o kodzie {asset.county!r}")
-    if asset.area is None:
-        raise ValueError("wpisz metraż w m²")
-    if not low <= asset.area <= high:
-        raise ValueError(f"metraż musi być od {low} do {high} m²")
+    used = AUTO_FIELDS[asset.kind]
+    if "county" in used:
+        if asset.county is None:
+            raise ValueError("wybierz miasto lub powiat")
+        if asset.county not in counties():
+            raise ValueError(f"nie ma powiatu o kodzie {asset.county!r}")
+    if "area" in used:
+        low, high = AUTO_AREA[asset.kind]
+        if asset.area is None:
+            raise ValueError("wpisz powierzchnię" if asset.kind == "farmland" else "wpisz metraż w m²")
+        if not low <= asset.area <= high:
+            if asset.kind == "farmland":
+                raise ValueError(f"powierzchnia musi być od {low / 10_000:g} do {high // 10_000} ha")
+            raise ValueError(f"metraż musi być od {low} do {high} m²")
+    if "place" in used and asset.place and not (PLACE_CODE.fullmatch(asset.place)
+                                                and asset.place.startswith(asset.county)):
+        raise ValueError("dzielnica lub okolica nie należy do wybranego powiatu")
+    if "grams" in used:
+        if asset.grams is None:
+            raise ValueError("wpisz wagę czystego złota w gramach")
+        if not 0 < asset.grams <= MAX_GRAMS:
+            raise ValueError("waga złota musi być większa od 0 (w gramach)")
+    if "make" in used:
+        if not (asset.make and asset.model):
+            raise ValueError("wpisz markę i model auta")
+        if asset.year is None or not FIRST_CAR_YEAR <= asset.year <= date.today().year + 1:
+            raise ValueError("wpisz rok produkcji auta")
+        if asset.yearly_loss is not None and not 0 <= asset.yearly_loss < 100:
+            raise ValueError("roczna utrata wartości musi być od 0 do 99%")
     if asset.since is None:
         raise ValueError("automatyczna wycena potrzebuje daty „mam od”")
-    if asset.place and not (PLACE_CODE.fullmatch(asset.place) and asset.place.startswith(asset.county)):
-        raise ValueError("dzielnica lub okolica nie należy do wybranego powiatu")
 
 
 def _editable(path: Path) -> ItemsResult:
@@ -257,11 +304,11 @@ def _plain(item: AssetConfig | DebtConfig) -> dict:
     if isinstance(item, AssetConfig):
         if item.method == "manual":
             del values["method"]
-        for key in ("county", "place", "area"):
+        for key in VALUATION_FIELDS:
             if values[key] is None:
                 del values[key]
-        if item.area is not None:
-            values["area"] = _number(item.area)
+            elif isinstance(values[key], Decimal):
+                values[key] = _number(values[key])
     return values
 
 
@@ -306,7 +353,9 @@ def _new_id(name: str, ids: set[str], fallback: str) -> str:
 
 def add_asset(path: Path, name: str, kind: str, *, currency: str = "PLN", share: Decimal = Decimal(100),
               since: date | None = None, note: str = "", method: str = "manual", county: str | None = None,
-              place: str | None = None, area: Decimal | None = None) -> AssetConfig:
+              place: str | None = None, area: Decimal | None = None, soil: str | None = None,
+              grams: Decimal | None = None, make: str | None = None, model: str | None = None,
+              year: int | None = None, yearly_loss: Decimal | None = None) -> AssetConfig:
     """Append an asset; its id is the slug of the name, made unique with a number. ValueError (Polish) when invalid:
     an empty name or one already taken (case-insensitive, assets and debts together), an unknown kind or currency, a
     share outside (0, 100], a future `since`, or what `method="auto"` still needs. AssetsFileError when the existing
@@ -314,7 +363,9 @@ def add_asset(path: Path, name: str, kind: str, *, currency: str = "PLN", share:
     items = _editable(path)
     asset = _build(AssetConfig, {"id": _new_id(name, items.ids, "majatek"), "name": name, "kind": kind,
                                  "currency": currency, "share": share, "since": since, "note": note.strip(),
-                                 "method": method, "county": county, "place": place, "area": area})
+                                 "method": method, "county": county, "place": place, "area": area, "soil": soil,
+                                 "grams": grams, "make": make, "model": model, "year": year,
+                                 "yearly_loss": yearly_loss})
     _check_change(items, asset, {"name", "since"})
     items.assets.append(asset)
     _save(path, items)

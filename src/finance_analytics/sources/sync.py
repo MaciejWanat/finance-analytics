@@ -427,6 +427,14 @@ def _write_cash(conn, settings: Settings, accounts, result: SyncResult) -> None:
     )
 
 
+def _yearly_loss(asset: asset_files.AssetConfig) -> float | None:
+    """The fraction a year, from the percent of the file; a car valued automatically always has one."""
+    loss = asset.yearly_loss
+    if loss is None and asset.kind == "car" and asset.method == "auto":
+        loss = asset_files.DEFAULT_YEARLY_LOSS
+    return None if loss is None else float(loss / 100)
+
+
 def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
     """Assets and debts from assets.yaml and their dated amounts from asset_values.csv (D-144)."""
     now = datetime.now(UTC).replace(microsecond=0).isoformat()
@@ -453,14 +461,22 @@ def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
             )
             result.errors.append(message)
     # Assets first: a debt's linked_id refers to one.
-    rows = [(a.id, "asset", a.name, a.kind, a.currency, float(a.share / 100), a.since and a.since.isoformat(),
-             a.until and a.until.isoformat(), None, a.note or None, a.method, a.county, a.place, _float(a.area))
-            for a in items.assets]
-    rows += [(d.id, "debt", d.name, None, d.currency, float(d.share / 100), None, None, d.asset_id, d.note or None,
-              "manual", None, None, None) for d in items.debts]
+    rows = [{
+        "id": a.id, "side": "asset", "name": a.name, "kind": a.kind, "currency": a.currency,
+        "share": float(a.share / 100), "since": a.since and a.since.isoformat(),
+        "until": a.until and a.until.isoformat(), "linked_id": None, "note": a.note or None, "method": a.method,
+        "county": a.county, "place": a.place, "area": _float(a.area), "soil": a.soil, "grams": _float(a.grams),
+        "make": a.make, "model": a.model, "year": a.year, "yearly_loss": _yearly_loss(a),
+    } for a in items.assets]
+    unused = dict.fromkeys(("kind", "since", "until", *asset_files.VALUATION_FIELDS))  # a debt is never valued
+    rows += [{
+        **unused, "id": d.id, "side": "debt", "name": d.name, "currency": d.currency, "share": float(d.share / 100),
+        "linked_id": d.asset_id, "note": d.note or None, "method": "manual",
+    } for d in items.debts]
+    columns = ("id", "side", "name", "kind", "currency", "share", "since", "until", "linked_id", "note", "method",
+               *asset_files.VALUATION_FIELDS)
     conn.executemany(
-        "INSERT INTO wealth_items (id, side, name, kind, currency, share, since, until, linked_id, note, method, "
-        "county, place, area) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        f"INSERT INTO wealth_items ({', '.join(columns)}) VALUES ({', '.join(f':{c}' for c in columns)})",
         rows,
     )
     conn.executemany(

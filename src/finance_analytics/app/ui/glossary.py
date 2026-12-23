@@ -799,8 +799,8 @@ G: dict[str, str] = {
         "rzeczy. Liczy się tu też nowy dług, obok tego, na co poszedł."
     ),
     "wealth_over_time": (
-        "Majątek netto dzień po dniu albo jego skład. Wpisana wartość obowiązuje do kolejnego wpisu, a wycena z cen "
-        "sprzedaży zmienia się raz w miesiącu."
+        "Majątek netto dzień po dniu albo jego skład. Wpisana wartość obowiązuje do kolejnego wpisu; wycena "
+        "automatyczna zmienia się razem z publicznymi cenami (złoto co dzień roboczy, reszta zwykle raz w miesiącu)."
     ),
     "wealth_view": (
         "Netto: jedna linia, aktywa minus długi. Skład: słupki z częściami majątku na koniec każdego dnia, "
@@ -842,47 +842,70 @@ G: dict[str, str] = {
         "składnika."
     ),
     "wealth_date": (
-        "Dzień, którego dotyczy kwota. Obowiązuje do kolejnego wpisu; przy wycenie z cen sprzedaży zmienia się od "
+        "Dzień, którego dotyczy kwota. Obowiązuje do kolejnego wpisu; przy wycenie automatycznej zmienia się od "
         "niego razem z cenami."
     ),
     "wealth_status": (
         "Czy warto coś zrobić. Wartość wpisana starsza niż rok albo saldo długu starsze niż 90 dni to „nieaktualne”. "
-        "Wycena z cen sprzedaży ostrzega, gdy cen nie ma albo sięgają dalej wstecz niż 6 miesięcy."
+        "Wycena automatyczna ostrzega, gdy brakuje cen albo znanej wartości, lub gdy ceny są stare."
     ),
     "wealth_method": (
-        "Automatycznie: aplikacja liczy wartość z prawdziwych cen sprzedaży mieszkań z rejestru publicznego. "
-        "Wpisuję wartość sam: liczy się tylko to, co wpiszesz."
+        "Automatycznie: aplikacja liczy wartość z publicznych cen (sprzedaży nieruchomości, złota w NBP, aut "
+        "używanych). Wpisuję wartość sam: liczy się tylko to, co wpiszesz."
     ),
     "wealth_county": (
-        "Miasto na prawach powiatu albo powiat, w którym jest mieszkanie. Możesz wpisać też nazwę miasteczka. "
-        "Aplikacja pobiera ceny z całego powiatu."
+        "Miasto na prawach powiatu albo powiat, w którym to jest. Możesz wpisać też nazwę miasteczka. Aplikacja "
+        "pobiera ceny z całego powiatu."
     ),
-    "wealth_area": "Powierzchnia mieszkania w metrach. Porównywane są sprzedaże o metrażu większym lub mniejszym "
-                   "najwyżej o jedną czwartą.",
+    "wealth_area": (
+        "Powierzchnia mieszkania w metrach. Porównywane są sprzedaże o metrażu większym lub mniejszym najwyżej o "
+        "jedną czwartą."
+    ),
+    "wealth_area_premises": (
+        "Powierzchnia lokalu w metrach. Porównywane są sprzedaże o metrażu większym lub mniejszym najwyżej o połowę."
+    ),
+    "wealth_area_farmland": "Powierzchnia w hektarach. 1 ha to 10 000 m².",
+    "wealth_soil": (
+        "Klasa gleby, jeśli ją znasz: dobra (klasy I do IIIa), średnia (IIIb i IV), słaba (V i VI). Według niej "
+        "dobierane są ceny ziemi z GUS. Klasy są w wypisie z ewidencji gruntów."
+    ),
+    "wealth_grams": (
+        "Sama waga złota, bez domieszek i kamieni. Uncja to 31,1 g. Próba 585 oznacza, że w 10 g wyrobu jest "
+        "5,85 g złota."
+    ),
+    "wealth_make": "Np. jak w dowodzie rejestracyjnym. Służy tylko do linku z podobnymi ofertami.",
+    "wealth_model": "Sam model, bez wersji i silnika. Służy tylko do linku z podobnymi ofertami.",
+    "wealth_year": "Rok produkcji auta. Służy do linku z podobnymi ofertami; wartość liczy się od znanej kwoty.",
+    "wealth_loss": (
+        "Ile wartości auto traci co roku przez sam wiek, poza zmianami cen na rynku. Opublikowane szacunki utraty "
+        "od 48% do 60% w pięć lat to od 12% do 17% rocznie."
+    ),
     "wealth_place": (
         "Zawęża porównanie do podobnej okolicy, gdy jest tam co najmniej 15 sprzedaży z ostatniego roku; inaczej "
         "liczy się cały powiat. Więcej okolic pojawia się po pobraniu cen."
     ),
     "wealth_known": (
-        "Np. cena zakupu albo wycena rzeczoznawcy, za całe mieszkanie. Aplikacja przesuwa ją tak, jak zmieniały się "
-        "ceny. Tylko w ten sposób uwzględni standard i wiek budynku."
+        "Np. cena zakupu albo wycena rzeczoznawcy, za całość. Aplikacja przesuwa ją tak, jak zmieniały się ceny. "
+        "Tylko w ten sposób uwzględni stan i wiek Twojej rzeczy."
     ),
     "wealth_range": (
         "Wartość minus i plus typowy błąd, dla Twojego udziału. W połowie sprawdzonych sprzedaży prawdziwa cena "
-        "mieściła się w takim przedziale, a w połowie wyszła poza niego."
+        "mieściła się w takim przedziale, a w połowie wyszła poza niego. Kreska: błędu nie da się zmierzyć albo "
+        "(przy złocie) liczy się cena z rynku."
     ),
     "wealth_confidence": (
-        "Jak bardzo można ufać wycenie. Aplikacja sprawdza to na sprzedażach z Twojego powiatu: połowa z nich była "
-        "dalej od wyliczenia niż pokazany przedział. Wysoka: typowy błąd do 10%. Średnia: do 25%. Niska: większy "
-        "albo nie da się go sprawdzić."
+        "Jak bardzo można ufać wycenie. Przy nieruchomościach i ziemi aplikacja sprawdza to na prawdziwych "
+        "sprzedażach: połowa z nich była dalej od wyliczenia niż pokazany przedział. Wysoka: typowy błąd do 10%. "
+        "Średnia: do 25%. Niska: większy albo nie da się go sprawdzić (tak jest przy aucie). Złoto ma wysoką, bo to "
+        "cena kruszcu z NBP."
     ),
     "wealth_source": (
-        "Na czym opiera się kwota: na cenach sprzedaży (i do którego miesiąca sięgają), na tym, co wpisałeś, albo na "
+        "Na czym opiera się kwota: na publicznych cenach (i do kiedy sięgają), na tym, co wpisałeś, albo na "
         "portfelu."
     ),
     "wealth_estimated": (
-        "Ta część majątku to wyliczenie z cen innych mieszkań, a nie cena, którą ktoś za Twoje zapłacił. Może się "
-        "różnić od tego, co dałoby się dostać."
+        "Ta część majątku to wyliczenie z publicznych cen, a nie kwota, którą ktoś za Twoje rzeczy zapłacił. Może "
+        "się różnić od tego, co dałoby się dostać."
     ),
     "wealth_edit": (
         "Wszystkie wpisane wartości i salda. Zmieniasz komórki, dodajesz wiersz na dole, usuwasz zaznaczony ikoną "

@@ -20,8 +20,8 @@ from finance_analytics.market.update import update_market
 from finance_analytics.portfolio import inflation
 from finance_analytics.preferences import load_preferences
 
-page_header("Dane rynkowe", "Ceny instrumentów z Yahoo, kursy walut NBP, inflacja GUS i ceny mieszkań, zapisane "
-                            "w lokalnej bazie.")
+page_header("Dane rynkowe", "Ceny instrumentów z Yahoo, kursy walut NBP, inflacja GUS i publiczne ceny do "
+                            "wycen „Majątku”, zapisane w lokalnej bazie.")
 settings = get_settings()
 require_database(settings)
 
@@ -49,8 +49,10 @@ with st.container(border=True):
     st.markdown("#### :material/cloud_download: Aktualizacja")
     st.caption(
         "Do Yahoo i NBP trafiają wyłącznie tickery, kody walut i daty; z GUS pobierany jest publiczny plik "
-        "z inflacją. Dla mieszkań wycenianych automatycznie do rejestru cen (GUGiK), GUS i Eurostatu trafiają "
-        "tylko kod powiatu, kody obrębów i daty. Nic o Twoich rachunkach ani o samym mieszkaniu. "
+        "z inflacją. Dla składników „Majątku” wycenianych automatycznie do rejestru cen (GUGiK) trafiają kod "
+        "powiatu, rodzaj nieruchomości i daty (po nazwy okolic także kody obrębów), a do GUS kod powiatu lub "
+        "województwa; z Eurostatu i NBP pobierane są publiczne indeksy i cena złota. "
+        "Nic o Twoich rachunkach ani o samych przedmiotach. "
         "Pobierane są tylko brakujące dni; reszta jest już w lokalnej bazie. Ceny "
         "sprzedanych instrumentów pobierane są tylko do dnia sprzedaży."
     )
@@ -75,7 +77,7 @@ with st.container(border=True):
     if updating:
         bar = st.progress(0.0, text="Łączę się z Yahoo…")
         sources = {"yahoo": "Ceny z Yahoo", "nbp": "Kursy walut z NBP", "nbp_gold": "Cena złota z NBP",
-                   "gus": "Inflacja z GUS", "property": "Ceny mieszkań"}
+                   "gus": "Inflacja z GUS", "property": "Ceny do „Majątku”"}
 
         def _progress(source: str, item: str, done: int, total: int) -> None:
             label = f"{sources[source]}: {item}" if item else sources[source]
@@ -102,7 +104,7 @@ with st.container(border=True):
             cpi_note = f", {plural(report.gold.fetched, 'cenę', 'ceny', 'cen')} złota (NBP)" + cpi_note
         if report.property_prices.fetched:
             sales = sum(report.property_prices.fetched.values())
-            cpi_note += f" i {plural(sales, 'sprzedaż mieszkania', 'sprzedaże mieszkań', 'sprzedaży mieszkań')}"
+            cpi_note += f" i {plural(sales, 'sprzedaż', 'sprzedaże', 'sprzedaży')} nieruchomości"
         st.success(
             f"Zapisano {plural(prices, 'notowanie', 'notowania', 'notowań')} dla "
             f"{plural(len(report.prices.fetched), 'instrumentu', 'instrumentów', 'instrumentów')} i "
@@ -166,14 +168,26 @@ else:
         helps={"last_yoy": G["inflation"], "estimated": G["cpi_estimated"]},
     )
 
-flats = reports.property_coverage(settings.db_path)
-if not flats.empty:
-    section("Ceny mieszkań", "Sprzedaże z rynku wtórnego z Rejestru Cen Nieruchomości, do wycen na stronie „Majątek”.")
+KINDS = {"flat": "Mieszkania", "garage": "Garaże", "premises": "Lokale użytkowe", "house": "Domy", "plot": "Działki",
+         "farmland": "Grunty rolne"}
+
+sales = reports.property_coverage(settings.db_path)
+if not sales.empty:
+    section("Ceny sprzedaży nieruchomości", "Transakcje z Rejestru Cen Nieruchomości, do wycen na stronie „Majątek”.")
     table(
-        flats[["name", "first", "last", "sales", "error"]],
+        sales.assign(kind=sales["kind"].map(KINDS))[["name", "kind", "first", "last", "sales", "error"]],
         numbers={"sales": 0},
-        labels={"name": "Miasto lub powiat", "first": "Od", "last": "Do", "sales": "Sprzedaże",
+        labels={"name": "Miasto lub powiat", "kind": "Rodzaj", "first": "Od", "last": "Do", "sales": "Sprzedaże",
                 "error": "Ostatni błąd"},
+        helps={"error": G["last_error"]},
+    )
+
+series = reports.property_series_coverage(settings.db_path)
+if not series.empty:
+    section("Indeksy i statystyki cen", "Publiczne dane GUS i Eurostatu, którymi przesuwane są wyceny w czasie.")
+    table(
+        series,
+        labels={"name": "Dane", "first": "Od", "last": "Do", "error": "Ostatni błąd"},
         helps={"error": G["last_error"]},
     )
 

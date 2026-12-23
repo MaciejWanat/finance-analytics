@@ -1,10 +1,11 @@
-"""Flats valued from sale prices: tiny hand-computed cases, then a synthetic county with a known trend and spread
-(D-145, D-147). All prices are made up."""
+"""Values from public prices: tiny hand-computed cases for flats, then for each other kind, random broken data, and a
+synthetic county with a known trend and spread (D-145 to D-149). All prices are made up."""
 
 from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -14,23 +15,30 @@ import pytest
 from finance_analytics.db.migrate import migrate
 from finance_analytics.portfolio import appraisal
 from finance_analytics.portfolio.appraisal import (
+    ASK,
+    KINDS,
     SALES_COLUMNS,
     Appraisal,
     CountyData,
+    Market,
     PriceIndex,
     appraisal_version,
     appraise,
     appraise_all,
+    appraise_gold,
+    car_market,
     confidence,
-    flat_level,
+    farmland_index,
     gus_bracket,
     last_complete_month,
     load_county,
+    median_level,
     prepare,
     resale_misses,
 )
 from finance_analytics.portfolio.net_worth import (
     ITEM_COLUMNS,
+    NUMBER_COLUMNS,
     WealthInputs,
     explain_change,
     load_wealth,
@@ -69,22 +77,31 @@ def county(sales=(), medians=(), country=()) -> CountyData:
             {"date": "datetime64[ns]", "value": float}), index)
 
 
-def flat(item_id="flat", *, since="2026-01-01", until=None, place=None, area=50.0, share=1.0):
-    return (item_id, "asset", "Mieszkanie", "flat", "PLN", share, since, until, None, "auto", COUNTY, place, area)
+def flat(item_id="flat", *, kind="flat", since="2026-01-01", until=None, share=1.0, **needs) -> dict:
+    """An item valued automatically; `needs`: place, area, soil, grams, yearly_loss."""
+    return dict.fromkeys(ITEM_COLUMNS) | {
+        "id": item_id, "side": "asset", "name": "Rzecz", "kind": kind, "currency": "PLN", "share": share,
+        "since": since, "until": until, "method": "auto", "county": COUNTY, "area": 50.0} | needs
 
 
 def wealth(items, known=()) -> WealthInputs:
     return WealthInputs(
-        pd.DataFrame(items, columns=ITEM_COLUMNS).astype({"since": "datetime64[ns]", "until": "datetime64[ns]"}),
+        pd.DataFrame(items, columns=ITEM_COLUMNS).astype(
+            {"since": "datetime64[ns]", "until": "datetime64[ns]"} | dict.fromkeys(NUMBER_COLUMNS, float)),
         pd.DataFrame(list(known), columns=["item_id", "date", "amount"]).astype(
             {"date": "datetime64[ns]", "amount": float}),
         pd.DataFrame({"currency": [], "date": pd.DatetimeIndex([]), "mid": np.array([], dtype=float)}))
 
 
-def value(data: CountyData, *known, today=TODAY, **item) -> Appraisal:
-    """One flat; `known`: (day, amount) pairs."""
+def one(*known, **item) -> tuple:
+    """(the item, its amounts); `known`: (day, amount) pairs."""
     inputs = wealth([flat(**item)], [("flat", *pair) for pair in known])
-    return appraise(next(inputs.items.itertuples(index=False)), inputs.amounts, prepare(data, today), today)
+    return next(inputs.items.itertuples(index=False)), inputs.amounts
+
+
+def value(data: CountyData, *known, today=TODAY, **item) -> Appraisal:
+    """One flat."""
+    return appraise(*one(*known, **item), prepare(data, today), today)
 
 
 def steps(a: Appraisal) -> dict[str, float]:
@@ -191,7 +208,7 @@ def test_with_few_sales_the_medians_of_gus_are_averaged_over_a_year():
 
 
 def level(data, area=50.0, place=None):
-    return flat_level(prepare(data, TODAY), area, place)
+    return median_level(prepare(data, TODAY), area, place)
 
 
 def test_similar_flats_are_within_a_quarter_of_the_size():
@@ -211,7 +228,7 @@ def test_prices_of_the_last_twelve_months_are_moved_to_the_newest_one():
     assert found.compared == 40 and found.unit == 1500  # nothing moved: 20 x 1000 and 20 x 2000
     market = prepare(county(sales), TODAY)
     doubled = PriceIndex(month("2025-12"), np.linspace(1, 2, 11), np.array(["rcn"] * 11))
-    found = flat_level(appraisal.Market(market.sales, market.last, market.medians, doubled), 50.0, None)
+    found = median_level(replace(market, index=doubled), 50.0, None)
     assert found.compared == 40 and found.unit == pytest.approx(2000)
 
 
@@ -362,7 +379,7 @@ def test_a_flat_sold_twice_in_a_year_is_not_compared_with_itself():
     rows = [(D("2026-10-15"), 50_000.0 * (1 + i / 100), 50.0, AREA, i // 11) for i in range(1, 22)]
     # Objects 1 (rows 11 to 21); object 0 is "no id", so those ten differ. 1 is compared with the ten others only.
     market = prepare(county(rows), TODAY)
-    misses = flat_level(market, 50.0, None).misses
+    misses = median_level(market, 50.0, None).misses
     unit = 1000 * (1 + np.arange(1, 22) / 100)
     assert misses[-1] == pytest.approx(unit[-1] / np.median(unit[:10]) - 1)
     assert misses[0] == pytest.approx(abs(unit[0] / np.median(unit[1:]) - 1))
@@ -420,13 +437,16 @@ def test_confidence(error, word):
 def test_nothing_downloaded_yet_and_nothing_to_compare_with():
     empty = value(county(), ("2026-02-01", 500_000))
     assert empty.steps.empty and empty.amount is None and empty.low is None and empty.confidence == "low"
-    assert empty.problem == appraisal.NO_PRICES == value(county()).problem
+    assert empty.problem == KINDS["flat"].no_prices == value(county()).problem and empty.prices_to is None
     few = county(block("2026-10", 1000, n=14))
-    assert value(few).problem == appraisal.NO_LEVEL
+    assert value(few).problem == f"{KINDS['flat'].no_level} {ASK}"
+    # Downloaded, and nothing was sold there: not a price that waits for a download
+    asked = value(replace(county(country=quarters("2026-09-30", 100)), fetched=True))
+    assert asked.problem == value(few).problem and asked.prices_to == D("2026-09-30")
     assert value(few, ("2026-02-01", 500_000)).problem == appraisal.NO_CHANGES  # 14 sales move nothing
     # Eurostat alone moves a known value, but says nothing about the level
     europe = county(country=quarters("2026-03-31", 100, 105, 110))
-    assert value(europe).problem == appraisal.NO_PRICES
+    assert value(europe).problem == KINDS["flat"].no_prices
     a = value(europe, ("2026-03-05", 500_000))
     # Averaged over a year: 100, 102.5, 105
     assert (a.source, a.amount, a.confidence) == ("eurostat", 525_000, "low")
@@ -448,33 +468,287 @@ def test_sales_without_a_size_or_a_date_and_from_the_future():
     assert a.compared == 420 and a.unit_price == pytest.approx(1354.1667, abs=0.001)
 
 
-def test_random_counties_never_break_it():
+@pytest.mark.parametrize("kind", KINDS)
+def test_random_data_never_break_it(kind):
     """Whatever is missing: a value that is positive on every step and exact on known days, or a reason why not."""
     rng = np.random.default_rng(20261223)
-    for _ in range(150):
-        sales = synthetic(rng, a_month=rng.choice([0, 0.05, 1, 6, 40, 90]), first=rng.choice(["2018-01", "2026-08"]))
-        sales = sales[(sales["date"] < "2021-03-01") | (sales["date"] > rng.choice(["2021-02-28", "2023-01-10"]))]
-        sales.loc[rng.random(len(sales)) < 0.05, "area"] = np.nan
-        gus = quarters("2010-03-31", *rng.uniform(4_000, 9_000, 66))
-        gus = [row for row in gus if rng.random() < 0.7][:rng.choice([0, 20, 66])]
-        europe = quarters("2010-03-31", *np.linspace(100, 200, 66))[:rng.choice([0, 66])]
+    valued = 0
+    for _ in range(150 if kind == "flat" else 60):
         since = D("1998-01-01") + pd.Timedelta(days=int(rng.integers(0, 10_500)))
         until = since + pd.Timedelta(days=int(rng.integers(0, 4_000))) if rng.random() < 0.3 else None
         known = {since + pd.Timedelta(days=int(rng.integers(-300, 5_000))): rng.choice([0, 200_000, 600_000])
                  for _ in range(rng.integers(0, 4))}
-        a = value(county(sales.itertuples(index=False), gus, europe), *known.items(), since=since, until=until,
-                  place=rng.choice([None, DISTRICT, AREA]), area=rng.choice([12, 40, 60, 300, np.nan]))
+        item = one(*known.items(), kind=kind, since=since, until=until, place=rng.choice([None, DISTRICT, AREA]),
+                   area=rng.choice([12, 40, 60, 300, 25_000, np.nan]), soil=rng.choice([None, "good", "poor"]),
+                   grams=rng.choice([31.1, 5, 0, np.nan]), yearly_loss=rng.choice([0, 0.12, 0.5, 1, np.nan]))
+        if kind == "gold":
+            days = pd.date_range(rng.choice(["2013-01-02", "2026-12-01"]), TODAY, freq="B")
+            days = days[rng.random(len(days)) < rng.choice([0, 0.5, 1])]
+            a = appraise_gold(*item, pd.Series(rng.uniform(100, 600, len(days)), days), TODAY)
+        elif kind == "car":
+            months = pd.date_range("2014-12-31", rng.choice(["2020-01-31", "2026-11-30"]), freq="ME")
+            months = months[:rng.choice([0, 1, 999])]
+            prices = pd.Series(rng.uniform(80, 120, len(months)), months)
+            a = appraise(*item, car_market(*item, prices, TODAY), TODAY)
+        else:
+            a = appraise(*item, random_market(rng, kind), TODAY)
         if a.steps.empty:
             assert a.problem
             continue
+        valued += 1
         amounts = a.steps.set_index("date")["amount"]
-        assert amounts.index.is_monotonic_increasing and amounts.index.is_unique
-        assert amounts.index[0] == since.to_period("M").start_time
+        assert amounts.index.is_monotonic_increasing and amounts.index.is_unique and amounts.index[-1] <= D(TODAY)
+        assert amounts.index[0] == (since if kind == "gold" else since.to_period("M").start_time)
         assert np.isfinite(amounts).all() and (amounts > 0).all()
         for day, amount in known.items():
-            if amount and since <= day <= (until or D(TODAY)) and day <= D(TODAY):
+            counts = day == until or (kind != "gold" and since <= day <= (until or D(TODAY)))
+            if amount and counts and day <= D(TODAY):
                 assert amounts[day] == amount
         assert a.error is None or a.low <= a.amount <= a.high
+        assert (a.source and a.prices_to is not None) or a.problem
+    assert valued >= 15
+
+
+def random_market(rng, kind) -> Market:
+    """A county with few sales, gaps, unknown sizes, and published series that stop early or are missing."""
+    def sold(a_month):
+        sales = synthetic(rng, a_month=a_month, first=rng.choice(["2018-01", "2026-08"]), resold=0.2)
+        sales = sales[(sales["date"] < "2021-03-01") | (sales["date"] > rng.choice(["2021-02-28", "2023-01-10"]))]
+        sales.loc[rng.random(len(sales)) < 0.05, "area"] = np.nan
+        return sales
+
+    gus = quarters("2010-03-31", *rng.uniform(4_000, 9_000, 66))
+    gus = [row for row in gus if rng.random() < 0.7][:rng.choice([0, 20, 66])]
+    europe = quarters("2010-03-31", *np.linspace(100, 200, 66))[:rng.choice([0, 66])]
+    flats = county(sold(rng.choice([0, 0.05, 1, 6, 40, 90])).itertuples(index=False), gus, europe)
+    if kind == "flat":
+        return prepare(flats, TODAY)
+    sales = sold(rng.choice([0, 0.05, 1, 6]))
+    if kind == "farmland":
+        years = pd.date_range("1999-12-31", periods=20, freq="YE").repeat(2)
+        prices = pd.DataFrame({"soil": rng.choice(["all", "good", "poor"], 40), "date": years,
+                               "value": rng.uniform(5_000, 90_000, 40)}).drop_duplicates(["soil", "date"])
+        return prepare(county(sales.assign(area=sales["area"] * 1_000).itertuples(index=False)), TODAY, kind,
+                       farmland_index(prices[:rng.choice([0, 3, 40])], rng.choice([None, "good", "medium"])))
+    if kind == "house":
+        sales["area"] = np.nan
+    market = prepare(flats, TODAY)
+    return prepare(county(sales.itertuples(index=False)), TODAY, kind, market.index, market.last)
+
+
+# ------------------------------------------------------------------------------------ other kinds
+
+
+def other(kind, sales, *known, flats=RISING, **item) -> Appraisal:
+    """An item of another kind of property in a county with these flats."""
+    market = prepare(flats, TODAY)
+    return appraise(*one(*known, kind=kind, **item), prepare(county(sales), TODAY, kind, market.index, market.last),
+                    TODAY)
+
+
+def whole(day, price, n, area=np.nan) -> list[tuple]:
+    """`n` sales at one price for the whole."""
+    return [(D(day), price, area, AREA, 0)] * n
+
+
+def test_a_garage_costs_the_median_of_whole_garages_and_moves_with_flats():
+    # Flats 1100 in August and 1300 in October: 22 000 then is 26 000 now. The middle of 8 x 26 000 and 8 x 30 000.
+    # The size does not matter: 900 m2 is the whole hall
+    sales = whole("2026-08-10", 22_000, 8) + whole("2026-10-10", 30_000, 4, area=18.0) + whole(
+        "2026-10-10", 30_000, 4, area=900.0)
+    a = other("garage", sales, since="2026-08-20", area=np.nan)
+    assert (a.basis, a.source, a.compared, a.prices_to) == ("median", "rcn", 16, D("2026-10-31"))
+    assert a.unit_price == pytest.approx(28_000) and a.amount == pytest.approx(28_000)
+    assert steps(a)["2026-08-01"] == pytest.approx(28_000 * 11 / 13, abs=0.01)
+    # Without itself each one sees 7 of its own price and 8 of the other: off by 4/30 or by 4/26
+    assert a.checked == 16 and a.error == pytest.approx((4 / 30 + 4 / 26) / 2) and a.confidence == "medium"
+    a = other("garage", sales, ("2026-08-20", 33_000), since="2026-08-20")
+    assert (a.basis, a.amount, a.unit_price) == ("known", 39_000, None)
+
+
+def test_garages_sold_twice_are_the_same_ones_whatever_their_size():
+    flats = county(block("2020-01", *[1000] * 82))
+    pairs = twice("2025-01-10", "2026-01-10", 40_000, 50_000, 30, 1, area=(18.0, 900.0))
+    known = ("2025-06-01", 45_000)
+    a = other("garage", pairs, known, flats=flats, since="2025-06-01")
+    assert (a.checked, a.error) == (30, pytest.approx(0.25))
+    assert other("premises", pairs, known, flats=flats, since="2025-06-01").checked == 0  # there the size counts
+
+
+def test_too_few_garages():
+    a = other("garage", whole("2026-10-10", 30_000, 14), since="2026-08-20")
+    assert a.steps.empty and a.problem == f"{KINDS['garage'].no_level} {ASK}" and "garaży" in a.problem
+    assert a.prices_to == D("2026-10-31")  # there are prices, only not enough
+    a = other("garage", [], since="2026-08-20")  # never asked for, though the flats of the county are there
+    assert a.problem == KINDS["garage"].no_prices and a.prices_to is None
+
+
+def test_a_month_without_garages_is_complete_when_the_one_of_flats_is():
+    # The last garage was sold in 2025-11; the flats say that the register is complete up to 2026-10
+    sales = whole("2025-10-10", 90_000, 20) + whole("2025-11-10", 30_000, 15)
+    a = other("garage", sales, since="2026-08-20")
+    assert (a.amount, a.compared, a.prices_to) == (pytest.approx(39_000), 15, D("2026-10-31"))  # x 1300 / 1000
+
+
+def test_premises_are_compared_within_half_of_the_size():
+    def sold(area, unit, n):
+        return whole("2026-10-10", unit * area, n, area=area)
+
+    sales = sold(50, 8_000, 8) + sold(150, 6_000, 7) + sold(49.9, 1, 30) + sold(150.1, 1, 30) + sold(np.nan, 1, 30)
+    a = other("premises", sales, since="2026-10-01", area=100.0)
+    assert (a.compared, a.unit_price, a.amount, a.place) == (15, 8_000, 800_000, None)
+    assert other("premises", sales, area=np.nan).problem == appraisal.NO_AREA
+    few = other("premises", sold(50, 8_000, 14), area=100.0)
+    assert few.steps.empty and "lokali" in few.problem and ASK in few.problem
+
+
+@pytest.mark.parametrize("kind", ["house", "plot"])
+def test_houses_and_plots_start_from_a_known_value(kind):
+    sales = whole("2026-10-10", 700_000, 50, area=800.0)  # however many were sold
+    a = other(kind, sales, since="2026-08-20")
+    assert a.steps.empty and a.problem == f"{KINDS[kind].no_level} {ASK}" and a.prices_to == D("2026-10-31")
+    a = other(kind, sales, ("2026-08-20", 440_000), since="2026-08-20", area=np.nan)
+    assert steps(a) == {"2026-08-01": 440_000, "2026-08-20": 440_000, "2026-09-01": 480_000, "2026-10-01": 520_000}
+    assert (a.basis, a.source, a.error, a.checked, a.confidence, a.problem) == ("known", "rcn", None, 0, "low", None)
+    # Older than all prices and no median to lead to
+    a = other(kind, sales, ("2003-07-01", 100_000), since="2003-07-01")
+    assert (a.amount, a.confidence) == (130_000, "low") and "nie są doliczone" in a.problem
+
+
+def test_the_error_of_a_house_is_measured_on_houses_sold_twice():
+    flats = county(block("2020-01", *[1000] * 82))
+    pairs = twice("2025-01-10", "2026-01-10", 400_000, 480_000, 30, 1, area=(np.nan, np.nan))
+    a = other("house", pairs, ("2025-06-01", 500_000), flats=flats, since="2025-06-01")
+    assert (a.checked, a.error, a.confidence) == (30, pytest.approx(0.2), "medium")
+    assert other("house", pairs[2:], ("2025-06-01", 500_000), flats=flats).error is None  # 29: never a guess
+
+
+def land(*values, soil="all") -> pd.DataFrame:
+    """Prices of arable land at the end of 2023, 2024, …"""
+    return pd.DataFrame({"soil": soil, "date": pd.date_range("2023-12-31", periods=len(values), freq="YE"),
+                         "value": np.array(values, dtype=float)})
+
+
+def field(sales, *known, prices=None, soil=None, **item) -> Appraisal:
+    index = farmland_index(land(50_000, 50_000, 60_000) if prices is None else prices, soil)
+    return appraise(*one(*known, kind="farmland", soil=soil, **item), prepare(county(sales), TODAY, "farmland", index),
+                    TODAY)
+
+
+def fields(day, hectare, n, hectares=2.0) -> list[tuple]:
+    return whole(day, hectare * hectares, n, area=hectares * 10_000)
+
+
+def test_farmland_costs_the_median_of_a_hectare():
+    # 40 000 zl per ha at the end of 2024 is 48 000 at the end of 2025, and after that prices stand still
+    sales = fields("2024-12-10", 40_000, 10) + fields("2026-10-10", 60_000, 10, hectares=7.5)
+    small, old = fields("2026-10-10", 900_000, 50, hectares=0.99), fields("2023-10-10", 900_000, 50)
+    a = field(sales + small + old, since="2024-12-01", area=30_000.0)
+    assert (a.compared, a.unit_price, a.amount) == (20, 54_000, 162_000)  # 3 ha
+    assert (a.basis, a.source, a.prices_to) == ("median", "rcn", D("2026-10-31"))
+    assert steps(a)["2024-12-01"] == 135_000 and steps(a)["2025-06-01"] == 148_500  # half way to the end of 2025
+    assert a.error == pytest.approx(0.225) and a.confidence == "medium"  # off by 12/60 or by 12/48
+    few = field(fields("2026-10-10", 60_000, 14), area=30_000.0)
+    assert few.steps.empty and few.problem == f"{KINDS['farmland'].no_level} {ASK}"
+    assert field(sales, area=np.nan).problem == appraisal.NO_AREA
+
+
+@pytest.mark.parametrize(("off", "used"), [(0.34, True), (0.36, False)])
+def test_a_median_of_farmland_that_is_too_often_wrong_is_not_used(off, used):
+    # The median is 100 000 for each of them: 20 are right, and the median of 41 misses is the first of the others
+    sales = (fields("2026-10-10", 100_000, 20) + fields("2026-10-10", 100_000 * (1 + off), 10)
+             + fields("2026-10-10", 100_000 * (1 - off), 11))
+    a = field(sales, area=10_000.0)
+    if used:
+        assert (a.amount, a.error, a.confidence) == (100_000, pytest.approx(off), "low")
+    else:
+        assert a.steps.empty and a.problem == f"{KINDS['farmland'].too_wrong} {ASK}"
+        assert a.prices_to == D("2025-12-31")
+        known = field(sales, ("2025-12-05", 90_000), area=10_000.0)
+        assert (known.basis, known.amount) == ("known", 90_000)
+        # A value older than the prices has nothing to lead to either
+        old = field(sales, ("2003-07-01", 5_000), area=10_000.0, since="2003-07-01")
+        assert (old.basis, old.error, old.checked) == ("known", None, 0) and "nie są doliczone" in old.problem
+
+
+def test_a_known_value_of_farmland_moves_with_the_soil_of_the_voivodeship():
+    prices = pd.concat([land(50_000, 50_000, 60_000), land(80_000, 100_000, soil="good")])  # no good soil in 2025
+    known, since = ("2023-12-05", 200_000), "2023-12-05"
+    a = field([], known, prices=prices, soil="good", since=since)
+    assert steps(a)["2024-12-01"] == 250_000 and a.amount == 300_000  # x 100/80, then x 60/50 of all land
+    assert (a.basis, a.source, a.prices_to) == ("known", "gus", D("2025-12-31"))
+    assert field([], known, prices=prices, soil="poor", since=since).amount == 240_000  # no such series: all land
+    # Nothing downloaded
+    assert field([], known, prices=land(), since=since).problem == KINDS["farmland"].no_prices
+    assert field([], since=since).problem == KINDS["farmland"].no_prices
+
+
+def car(*known, prices, today, **item) -> Appraisal:
+    found = one(*known, kind="car", area=np.nan, **item)
+    return appraise(*found, car_market(*found, prices, today), today)
+
+
+def test_a_car_loses_value_with_age_on_top_of_the_prices_of_used_cars():
+    prices = pd.Series(np.linspace(100, 90, 13), pd.date_range("2025-06-30", periods=13, freq="ME"))
+    bought = ("2025-06-20", 80_000)
+    a = car(bought, prices=prices, today=date(2026, 6, 15), since="2025-06-20")
+    # A year older and prices 10 % lower: 80 000 x 0.9 x 0.88
+    assert a.amount == pytest.approx(63_360) and steps(a)["2025-06-20"] == 80_000 and len(a.steps) == 14
+    assert steps(a)["2025-12-01"] == pytest.approx(80_000 * 0.95 * 0.88**0.5, abs=0.01)
+    assert (a.basis, a.source, a.prices_to) == ("known", "eurostat", D("2026-06-30"))
+    assert (a.error, a.checked, a.confidence, a.problem) == (None, 0, "low", None)
+    # Another yearly loss; the prices end in June, but the car goes on getting older
+    a = car(bought, prices=prices, today=date(2026, 12, 15), since="2025-06-20", yearly_loss=0.2)
+    assert a.amount == pytest.approx(80_000 * 0.9 * 0.8**1.5) and a.prices_to == D("2026-06-30")
+    # Known only now: it was worth more before
+    a = car(("2026-06-10", 63_360), prices=prices, today=date(2026, 6, 15), since="2025-06-20")
+    assert steps(a)["2025-06-01"] == 80_000 and a.amount == 63_360
+
+
+def test_a_car_older_than_the_prices_gets_older_without_them():
+    prices = pd.Series([100.0, 50.0], pd.DatetimeIndex(["2014-12-31", "2015-12-31"]))
+    a = car(("2010-12-05", 100_000), prices=prices, today=date(2015, 12, 15), since="2010-12-05")
+    assert steps(a)["2012-12-01"] == pytest.approx(100_000 * 0.88**2, abs=0.01)
+    assert steps(a)["2014-12-01"] == pytest.approx(100_000 * 0.88**4, abs=0.01)  # no straight line, no jump
+    assert a.amount == pytest.approx(100_000 * 0.88**5 / 2) and a.confidence == "low"
+    assert a.problem == ("Ceny używanych aut mamy dopiero od 12.2014. Zmiany cen przed tym miesiącem nie są doliczone, "
+                         "liczy się wtedy tylko wiek auta.")
+
+
+def test_a_car_without_a_value_or_without_prices():
+    prices = pd.Series([100.0], pd.DatetimeIndex(["2026-05-31"]))
+    a = car(prices=prices, today=date(2026, 6, 15))
+    assert a.steps.empty and a.problem == f"{KINDS['car'].no_level} {ASK}" and a.prices_to == D("2026-05-31")
+    a = car(("2022-06-01", 100_000), prices=prices[:0], today=date(2026, 6, 15))
+    assert a.steps.empty and a.problem == KINDS["car"].no_prices and a.prices_to is None
+
+
+GOLD = pd.Series([400.0, 410.0, 420.0], pd.DatetimeIndex(["2026-12-17", "2026-12-18", "2026-12-21"]))  # Thu, Fri, Mon
+
+
+def gold(*known, prices=GOLD, grams=31.1, **item) -> Appraisal:
+    return appraise_gold(*one(*known, kind="gold", grams=grams, **item), prices, TODAY)
+
+
+def test_gold_is_worth_its_grams_at_the_price_of_the_day():
+    a = gold(("2026-12-20", 1), since="2026-12-19")  # a value typed in does not count
+    assert steps(a) == {"2026-12-19": 12_751, "2026-12-21": 13_062}  # Saturday: the price of Friday
+    assert (a.basis, a.source, a.prices_to, a.unit_price) == ("market", "nbp", D("2026-12-21"), 420)
+    assert (a.confidence, a.error, a.low, a.known, a.problem) == ("high", None, None, None, None)
+    early = gold(since="2010-05-05")
+    assert steps(early) == {"2010-05-05": 12_440, "2026-12-17": 12_440, "2026-12-18": 12_751, "2026-12-21": 13_062}
+    assert early.problem == "Ceny złota mamy dopiero od 12.2026, więc wcześniej wartość stoi w miejscu."
+    assert steps(gold(since="2026-12-23")) == {"2026-12-23": 13_062}  # no price of today yet: the last one
+
+
+def test_gold_that_was_sold_and_gold_that_cannot_be_valued():
+    a = gold(("2026-12-21", 12_000), since="2026-12-17", until="2026-12-21")
+    assert steps(a) == {"2026-12-17": 12_440, "2026-12-18": 12_751, "2026-12-21": 12_000}  # what it was sold for
+    assert list(steps(gold(since="2026-12-17", until="2026-12-21"))) == ["2026-12-17", "2026-12-18"]
+    assert gold(prices=GOLD[:0]).problem == KINDS["gold"].no_prices and gold(prices=GOLD[:0]).prices_to is None
+    for grams in (0, np.nan):
+        a = gold(grams=grams)
+        assert a.steps.empty and a.problem == appraisal.NO_GRAMS and a.prices_to == D("2026-12-21")
 
 
 # ------------------------------------------------------------------------------ a synthetic county
@@ -599,7 +873,59 @@ def test_the_loader_and_its_version(tmp_path):
         conn.execute("INSERT INTO fetch_log VALUES ('rcn', '1261:flat', '2018-01-01', '2026-12-23', "
                      "'2026-12-23T10:00:00+00:00', NULL)")
         conn.commit()
-        assert len({before, filled, appraisal_version(db)}) == 3 and hash(filled)
+        fetched = appraisal_version(db)
+        conn.execute("INSERT INTO prices VALUES ('XAU.NBP', '2026-12-23', 420, 'PLN')")  # leaves no trace in fetch_log
+        conn.commit()
+        assert len({before, filled, fetched, appraisal_version(db)}) == 4 and hash(filled)
+        assert load_county(db, COUNTY, "flat").fetched and not load_county(db, COUNTY, "garage").fetched
+
+
+def test_every_kind_from_the_database(tmp_path):
+    db = tmp_path / "finance.db"
+    items = [
+        {"id": "flat", "kind": "flat", "area": 50}, {"id": "garage", "kind": "garage"},
+        {"id": "premises", "kind": "premises", "area": 120}, {"id": "house", "kind": "house"},
+        {"id": "plot", "kind": "plot", "area": 800}, {"id": "empty", "kind": "plot"},
+        {"id": "field", "kind": "farmland", "area": 20_000},
+        {"id": "poor", "kind": "farmland", "area": 20_000, "soil": "poor", "since": "2024-12-10"},
+        {"id": "gold", "kind": "gold", "grams": 10},
+        {"id": "car", "kind": "car", "make": "Marka", "model": "Model", "year": 2020, "yearly_loss": 0.12,
+         "since": "2025-12-10"},
+        {"id": "pension", "kind": "pension"}, {"id": "own", "kind": "house", "method": "manual"}]
+    with closing(sqlite3.connect(db)) as conn:
+        migrate(conn)
+        sales = {"flat": RISING.sales, "garage": county(whole("2026-10-10", 30_000, 15)).sales,
+                 "premises": county(whole("2026-10-10", 800_000, 15, area=100.0)).sales,
+                 "farmland": county(fields("2026-10-10", 60_000, 15)).sales}
+        for kind, rows in sales.items():
+            conn.executemany("INSERT INTO property_sales VALUES (?, ?, ?, ?, ?, ?, ?)", [
+                (COUNTY, kind, f"{day:%Y-%m-%d}", price, None if np.isnan(area) else area, place, flat_id)
+                for day, price, area, place, flat_id in rows.itertuples(index=False)])
+        conn.executemany("INSERT INTO price_series VALUES (?, ?, ?)", [
+            ("gus:farmland:12:all", "2024-12-31", 50_000), ("gus:farmland:12:all", "2025-12-31", 60_000),
+            ("gus:farmland:12:poor", "2024-12-31", 20_000), ("gus:farmland:12:poor", "2025-12-31", 30_000),
+            ("gus:farmland:14:all", "2025-12-31", 1), ("eurostat:used_cars", "2025-12-31", 100),
+            ("eurostat:used_cars", "2026-12-31", 90)])
+        conn.executemany("INSERT INTO prices VALUES ('XAU.NBP', ?, ?, 'PLN')",
+                         [("2026-12-21", 420), ("2026-12-22", 430)])
+        for item in items:
+            row = {"side": "asset", "name": "Rzecz", "currency": "PLN", "share": 1, "since": "2026-08-20",
+                   "method": "auto", "county": COUNTY} | item
+            conn.execute(f"INSERT INTO wealth_items ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                         list(row.values()))
+        conn.executemany("INSERT INTO wealth_amounts (item_id, date, amount, row_no) VALUES (?, ?, ?, 1)", [
+            ("house", "2026-08-20", 440_000), ("plot", "2026-08-20", 110_000), ("poor", "2024-12-10", 100_000),
+            ("car", "2025-12-10", 80_000)])
+        conn.commit()
+    inputs = load_wealth(db)
+    found = appraise_all(db, inputs, TODAY)
+    assert {item_id: a.amount and round(a.amount) for item_id, a in found.items()} == {
+        "flat": 67_708, "garage": 30_000, "premises": 960_000, "house": 520_000, "plot": 130_000, "empty": None,
+        "field": 120_000, "poor": 150_000, "gold": 4_300, "car": 63_360, "pension": None}
+    assert found["pension"].problem == appraisal.NOT_AUTOMATIC
+    nw = value_net_worth(with_appraisals(inputs, found), NOTHING.total, TODAY)
+    assert nw.net.iloc[-1] == pytest.approx(sum(a.amount or 0 for a in found.values()))
+    assert len(nw.warnings) == 3  # the plot without a value, the pension and the house by hand
 
 
 def test_a_database_without_the_tables(tmp_path):
@@ -608,4 +934,4 @@ def test_a_database_without_the_tables(tmp_path):
         conn.execute("CREATE TABLE fx_rates (currency TEXT, date TEXT, mid REAL)")
     assert load_county(db, COUNTY, "flat").sales.empty and appraisal_version(db) == ()
     assert appraise_all(db, load_wealth(db), TODAY) == {}
-    assert value(load_county(db, COUNTY, "flat")).problem == appraisal.NO_PRICES
+    assert value(load_county(db, COUNTY, "flat")).problem == KINDS["flat"].no_prices

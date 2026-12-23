@@ -11,7 +11,7 @@ Which days an item is held, and what it is worth on them:
 - an amount holds until the next one, and the first one is carried back to the first day; the rate is the last NBP one
   on or before the day, or the first one before it (as `valuation._fx_table`).
 
-An item valued from public prices (D-145) follows the same rules: `with_appraisals` puts the monthly amounts worked out
+An item valued from public prices (D-145, D-146) follows the same rules: `with_appraisals` puts the amounts worked out
 in `appraisal.py` in place of the ones typed in.
 """
 
@@ -52,7 +52,8 @@ DAILY_COLUMNS = ["date", "item_id", "name", "side", "kind", "group", "currency",
 class WealthInputs:
     items: pd.DataFrame  # id, side ('asset' | 'debt'), name, kind (None for a debt), currency, share (0-1],
     #                      since, until (datetime64, NaT when not set), linked_id (a debt's asset or None),
-    #                      method ('manual' | 'auto'), county, place (codes or None), area (m2, NaN when not set)
+    #                      method ('manual' | 'auto') and what the automatic valuation needs, None or NaN when not
+    #                      set: county, place (codes), area (m2), soil, grams, make, model, year, yearly_loss
     amounts: pd.DataFrame  # item_id, date (datetime64), amount: the whole item, in its currency
     fx: pd.DataFrame  # currency, date (datetime64), mid: NBP rates of the items' currencies
 
@@ -97,7 +98,9 @@ class Change:
 # ------------------------------------------------------------------------------------------- load
 
 ITEM_COLUMNS = ["id", "side", "name", "kind", "currency", "share", "since", "until", "linked_id", "method", "county",
-                "place", "area"]
+                "place", "area", "soil", "grams", "make", "model", "year", "yearly_loss"]
+TEXT_COLUMNS = ["kind", "linked_id", "county", "place", "soil", "make", "model"]
+NUMBER_COLUMNS = ["share", "area", "grams", "year", "yearly_loss"]
 AMOUNT_COLUMNS = ["item_id", "date", "amount"]
 
 
@@ -116,9 +119,9 @@ def load_wealth(db_path: Path) -> WealthInputs:
     for frame, columns in ((items, ["since", "until"]), (amounts, ["date"]), (fx, ["date"])):
         for column in columns:
             frame[column] = pd.to_datetime(frame[column])
-    for column in ("kind", "linked_id", "county", "place"):  # None, not NaN
+    for column in TEXT_COLUMNS:  # None, not NaN
         items[column] = items[column].astype(object).where(items[column].notna(), None)
-    return WealthInputs(items.astype({"share": float, "area": float}), amounts.astype({"amount": float}),
+    return WealthInputs(items.astype(dict.fromkeys(NUMBER_COLUMNS, float)), amounts.astype({"amount": float}),
                         fx.astype({"mid": float}))
 
 

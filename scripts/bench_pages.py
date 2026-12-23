@@ -26,8 +26,8 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-PAGES = ("portfolio", "returns", "compare", "what_if", "tax_plan", "dividends", "bonds", "cash", "imports", "market",
-         "settings")
+PAGES = ("portfolio", "net_worth", "returns", "compare", "what_if", "tax_plan", "dividends", "bonds", "cash", "imports",
+         "market", "settings")
 PERIODS = ("1D", "1T", "1M", "1R", "Maks.")
 
 

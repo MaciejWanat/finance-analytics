@@ -1850,7 +1850,7 @@ Public data sources:
 - **Testing:** the split, its levels and the unchanged level of the app in `tests/test_diagnostics.py`; the tiles and the line under them in `tests/test_ui_layer.py`; in the browser on the demo.
 
 ### D-143 "Majątek": net worth on its own page
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022); steps 1 (D-148) and 2 (D-149) built, steps 3 and 4 not yet
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built in four steps (D-148, D-149, D-150)
 - **Context:** the user wants one page with everything they own, property above all. Agreed in an interview (`/grill-me`). A flat worth many times the portfolio would hide every investment result if it entered the existing pages.
 - **Decision:**
   - **Net worth** = the value of the whole portfolio (XTB, bonds, bank cash) + property, land, cars, physical gold, PPK/PPE/OFE and "Inne" − debts. Every item and every debt has the user's share in %, 100 by default, and only that share counts.
@@ -1863,7 +1863,7 @@ Public data sources:
 - **Order of building:** (1) the page with values by hand, debts and history; (2) flats with their measured error; (3) garages, premises, houses, land, gold and cars on the Eurostat index; (4) Otomoto, if Q-014 allows. Each step leaves the app runnable.
 
 ### D-144 Items, values and debts of "Majątek" in files
-- **Date:** 2026-12-23 · **Status:** Accepted (R-011, R-022; follows D-002 and D-027); built for values by hand (D-148) and flats (D-149), the fields of the other kinds not yet
+- **Date:** 2026-12-23 · **Status:** Accepted (R-011, R-022; follows D-002 and D-027); built (D-148, D-149, D-150)
 - **Decision:**
   - **Items** in `data/config/assets.yaml`: id, name, kind, share, "mam od", "sprzedane", the method of valuation, and what the kind needs (county, district, area, weight, make, model, year). **Dated amounts** in `data/manual/asset_values.csv`: known values of assets and balances of debts, with a note. Both are projected by `fa sync`, in its fingerprint, and offered with the other manual files on "Importy". Bad rows become import issues, never a crash.
   - **Kinds:** flat, house, garage, commercial premises, building plot, farmland, car, physical gold, PPK/PPE/OFE, other. PPK/PPE/OFE and other have values by hand only; so do forests and other land, entered as "Inne".
@@ -1887,7 +1887,7 @@ Public data sources:
 - **Consequences:** a new market cache table; the first download of a large city is some tens of MB, later only recent months, read again because deeds arrive late. It has to be read in pieces for a small computer (R-020).
 
 ### D-146 Automatic values of the other items
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022), not built yet; Otomoto waits for Q-014, farmland prices for Q-016
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built, with its rules settled in D-150. Offers from Otomoto are replaced by a link (Q-014)
 - **Context:** the user asked for both ways, by hand and automatic, for everything. Medians are useless for some kinds: the register has no size of houses, and building plots miss by 36–59 %.
 - **Decision:**
 
@@ -1906,7 +1906,7 @@ Public data sources:
 - **Consequences:** a change of Otomoto's pages breaks that source; the car then falls back and the page says so.
 
 ### D-147 Every automatic value shows how far to trust it
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built for flats, its limits settled in D-149
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built, its limits settled in D-149
 - **Context:** the user wants people to know which figure can be trusted and by how much.
 - **Decision:**
   - Each automatic value comes with a **range** and a **confidence** in words, e.g. "640 000 zł, zwykle 545–735 tys., pewność: średnia" for a typical error of 15 %.
@@ -1948,3 +1948,20 @@ Public data sources:
 - **Checked on the public register, 2026-12-23:** made-up flats in three counties. Kraków: 38 578 sales in 29 s, about 14 600 zł/m² (GUS: 14 278 a year earlier), typical error 13–16 % from the median and 10 % from a known value of 2021. Powiat tatrzański: 818 sales, error 15–26 %. Powiat grójecki: 588 sales, one size without 15 similar sales uses GUS, and a known value has no measured error.
 - **Consequences:** the first download of a county takes about 20 to 40 s. A flat in a county missing from the register (Gdańsk) uses GUS, about a year late, carried on by the index for Poland. For a value known more than about 8 years ago the measured error is probably too small: the register has no pairs that far apart.
 - **Testing:** hand-computed cases, a synthetic county with a known trend and spread, and random broken data (`tests/test_appraisal.py`); fake servers for the downloads (`tests/test_property_market.py`).
+
+### D-150 "Majątek" steps 3 and 4: the rules of the other kinds, and a link to car offers
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022; settles details of D-146, follows D-149)
+- **Context:** steps 3 and 4 of D-143 are built. Q-014 ended with "no": Otomoto's terms do not allow a program to read its pages.
+- **Decision:**
+  - **One set of rules** for index, level, error, windows, old known values and sales (D-149); `appraisal.KINDS` lists only what differs by kind.
+  - **Garage:** the median price of a whole garage; its size in the register is sometimes that of the whole hall, so it is never used. **Commercial premises:** shops and offices within ±50 % of the size. **House and plot:** only from a known value. All of them move with the flats of the county, so its flats are downloaded too.
+  - **Farmland:** parcels used as arable land, of 1 ha or more and not meant for building, over 36 months; the median counts only when its typical error is at most 35 %. It moves with the yearly GUS price of the voivodeship by soil class, from 1999; years a class lacks come from all land.
+  - **Size of parcels:** the register has hectares in most counties and m² in some. The unit is decided once per download, on everything read (a median above 20 means m²). With fewer than 10 parcels it cannot be told, so nothing new is stored and what is there stays.
+  - **Gold:** grams of pure gold times the last NBP price, a market price with high confidence and no range. Amounts typed in do not count, except the price of a sale. The explanation says that a dealer pays less.
+  - **Car:** a known value moved by the Eurostat index of used cars, which starts in 12.2014, and lowered by its age each month (12 % a year, editable). Before the index only the age counts. Its error cannot be measured, so confidence is low.
+  - **Link to offers:** built from make, model and year, opened only by a click. The app never requests the page; the text next to the link says what the click sends and that these are asking prices.
+  - **"Pobierz ceny"** shows only when something was never downloaded, or gold is held from before the first stored price. A county that was read and has no such sales asks for a known value instead of another download.
+  - **Migration 0019** makes the two wealth tables anew instead of altering them: they are a projection of files, so the next sync fills them.
+- **Checked on the public register, 2026-12-23,** with made-up items. Kraków: garage 101 000 zł (226 sales, typical error 28 %), premises 15 200 zł/m² (35 sales, 21 %), house and plot from a value of 2021 with errors of 22 % and 34 %. Powiat grójecki: farmland 94 000 zł/ha (256 sales, 30 %; GUS gives 74 000 for the voivodeship); no garages sold, so a known value is asked for.
+- **Consequences:** the prices of houses and plots are moved by flats, which can drift apart from them over the years. Farmland prices are a year's average placed at its end, so they lag by about half a year. A house or plot bought before 2009 has no prices to move it that far back and says so.
+- **Testing:** each kind by hand (80 000 zł, a year later, index −10 %: 63 360 zł), random broken data for every kind, and a test that the app never requests the offers page.

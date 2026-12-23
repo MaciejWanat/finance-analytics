@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from finance_analytics.market.nbp import GOLD_FIRST_DAY, GOLD_KEY, GOLD_SOURCE
 from finance_analytics.sources.places import counties, sort_key
 
 
@@ -368,27 +369,94 @@ def property_areas(db_path: Path, county: str) -> pd.DataFrame:
 
 
 def property_coverage(db_path: Path) -> pd.DataFrame:
-    """Per county: its name, the first and last day of the stored sales, how many there are and the last error."""
+    """Sales of the register by county and kind: county, name, kind, first and last day, how many, the last error."""
+    columns = ["county", "kind", "first", "last", "sales", "error"]
     try:
         df = _query(
             db_path,
             """
             WITH stored AS (
-                SELECT county, MIN(date) AS first, MAX(date) AS last, COUNT(*) AS sales
-                FROM property_sales GROUP BY county),
-            errors AS (
-                SELECT substr(key, 1, 4) AS county, MAX(last_error) AS error
-                FROM fetch_log WHERE source IN ('rcn', 'gus_bdl') AND last_error IS NOT NULL GROUP BY 1)
-            SELECT c.county, s.first, s.last, COALESCE(s.sales, 0) AS sales, e.error
-            FROM (SELECT county FROM stored UNION SELECT county FROM errors) c
-            LEFT JOIN stored s ON s.county = c.county LEFT JOIN errors e ON e.county = c.county
+                SELECT county, kind, MIN(date) AS first, MAX(date) AS last, COUNT(*) AS sales
+                FROM property_sales GROUP BY county, kind),
+            asked AS (
+                SELECT substr(key, 1, 4) AS county, substr(key, 6) AS kind, last_error AS error
+                FROM fetch_log WHERE source = 'rcn')
+            SELECT c.county, c.kind, s.first, s.last, COALESCE(s.sales, 0) AS sales, a.error
+            FROM (SELECT county, kind FROM stored UNION SELECT county, kind FROM asked WHERE error IS NOT NULL) c
+            LEFT JOIN stored s ON s.county = c.county AND s.kind = c.kind
+            LEFT JOIN asked a ON a.county = c.county AND a.kind = c.kind
             """,
         )
     except (sqlite3.OperationalError, pd.errors.DatabaseError):
-        df = pd.DataFrame(columns=["county", "first", "last", "sales", "error"])
+        df = pd.DataFrame(columns=columns)
     known = counties()
     df.insert(1, "name", [known[c].name if c in known else c for c in df["county"]])
-    return _by_polish_name(df, "county")
+    return _by_polish_name(df, "kind")
+
+
+def wealth_without_prices(db_path: Path) -> set[str]:
+    """Ids of the automatically valued items of "Majątek" whose prices were not downloaded yet; of gold, not as far back
+    as it is held. One whose county was read but has no such sales is not among them: another download would bring
+    nothing."""
+    items = _query(db_path, "SELECT id, kind, county, since FROM wealth_items WHERE side = 'asset' AND method = 'auto'")
+    read = {(r.source, r.key): r.date_from for r in
+            _query(db_path, "SELECT source, key, date_from FROM fetch_log WHERE date_to IS NOT NULL").itertuples()}
+    first_gold = GOLD_FIRST_DAY.isoformat()
+
+    def needed(kind: str, county: str | None) -> list[tuple[str, str]]:
+        if kind == "car":
+            return [("eurostat", "used_cars")]
+        other = ("gus_bdl", f"farmland:{(county or '')[:2]}") if kind == "farmland" else ("rcn", f"{county}:flat")
+        return [("rcn", f"{county}:{kind}"), other]
+
+    def missing(item) -> bool:
+        if item.kind == "gold":
+            return read.get((GOLD_SOURCE, GOLD_KEY), "9999") > max(item.since or first_gold, first_gold)
+        return any(key not in read for key in needed(item.kind, item.county))
+
+    return {item.id for item in items.itertuples(index=False) if missing(item)}
+
+
+def property_series_coverage(db_path: Path) -> pd.DataFrame:
+    """The published prices and indexes "Majątek" moves values with: name, first and last period, the last error."""
+    try:
+        stored = _query(db_path, "SELECT series, MIN(date) AS first, MAX(date) AS last FROM price_series "
+                                 "GROUP BY series")
+        asked = _query(db_path, "SELECT source, key, last_error FROM fetch_log WHERE source IN ('gus_bdl', 'eurostat') "
+                                "AND last_error IS NOT NULL")
+    except (sqlite3.OperationalError, pd.errors.DatabaseError):
+        return pd.DataFrame(columns=["name", "first", "last", "error"])
+    found: dict[str, dict] = {}
+
+    def row(name: str) -> dict:
+        return found.setdefault(name, {"name": name, "first": None, "last": None, "error": None})
+
+    for series, first, last in stored.itertuples(index=False):
+        entry = row(_series_name(series))
+        entry["first"] = min(first, entry["first"] or first)
+        entry["last"] = max(last, entry["last"] or last)
+    for source, key, error in asked.itertuples(index=False):
+        if source == "eurostat":
+            series = f"eurostat:{key}"
+        else:
+            series = f"gus:{key}:" if key.startswith("farmland:") else f"gus:flat:{key}:"
+        row(_series_name(series))["error"] = error
+    df = pd.DataFrame(list(found.values()), columns=["name", "first", "last", "error"])
+    return _by_polish_name(df, "name")
+
+
+def _series_name(series: str) -> str:
+    """'gus:flat:1261:all' -> "Ceny mieszkań za m²: Kraków (GUS)"."""
+    if series == "eurostat:dwellings":
+        return "Ceny mieszkań w Polsce (Eurostat)"
+    if series == "eurostat:used_cars":
+        return "Ceny samochodów używanych w Polsce (Eurostat)"
+    _, what, code, *_ = series.split(":")
+    if what == "farmland":
+        region = next((c.region for c in counties().values() if c.code.startswith(code)), code)
+        return f"Ceny gruntów rolnych: woj. {region} (GUS)"
+    county = counties().get(code)
+    return f"Ceny mieszkań za m²: {county.name if county else code} (GUS)"
 
 
 def tax_wrappers(db_path: Path) -> dict[str, str | None]:

@@ -10,9 +10,11 @@ from pathlib import Path
 import yaml
 
 # Made-up items with round values: a flat and its mortgage, a car, physical gold, a PPK, a plot (half owned),
-# a car sold in 2024 and a second flat valued from public prices alone. Every date is in the past; the newest
-# amount is in 2026, the one reminder is the plot. The flat is valued from public prices (method auto) and keeps
-# only its purchase price as a known value; the second flat has no known value at all.
+# a garage, a car sold in 2024 and a second flat. Every date is in the past; the newest amounts are in 2026.
+# Automatic items (method auto) are valued from public prices and keep only what the user typed: the purchase
+# price of the flat, the car and the plot as their known values; the gold has no amounts at all (its grams are
+# valued at the NBP price of the day), and the garage and the second flat are valued from the median alone.
+# The PPK stays by hand.
 DEMO_ASSETS = [
     {"id": "flat-main", "name": "Mieszkanie", "kind": "flat", "currency": "PLN", "share": 100,
      "since": date(2021, 3, 1), "note": "demo", "method": "auto", "county": "1061", "place": "106105_9",
@@ -21,13 +23,18 @@ DEMO_ASSETS = [
      "since": date(2024, 6, 1), "note": "demo: wycena tylko z cen", "method": "auto", "county": "1061",
      "place": "106104_9", "area": 38},
     {"id": "car-main", "name": "Samochód", "kind": "car", "currency": "PLN", "share": 100,
-     "since": date(2022, 6, 1), "note": "demo"},
+     "since": date(2022, 6, 1), "note": "demo: cena zakupu", "method": "auto", "make": "Kompakt",
+     "model": "Hatchback", "year": 2021, "yearly_loss": 12},
     {"id": "gold-physical", "name": "Złoto fizyczne", "kind": "gold", "currency": "PLN", "share": 100,
-     "since": date(2023, 1, 10), "note": "demo"},
+     "since": date(2023, 1, 10), "note": "demo", "method": "auto", "grams": 40},
     {"id": "ppk", "name": "PPK", "kind": "pension", "currency": "PLN", "share": 100,
      "since": date(2021, 7, 1), "note": "demo"},
     {"id": "plot-main", "name": "Działka budowlana", "kind": "plot", "currency": "PLN", "share": 50,
-     "since": date(2022, 4, 1), "note": "demo: połowa działki"},
+     "since": date(2022, 4, 1), "note": "demo: połowa działki", "method": "auto", "county": "1061",
+     "place": "106102_9"},
+    {"id": "garage-main", "name": "Garaż", "kind": "garage", "currency": "PLN", "share": 100,
+     "since": date(2023, 9, 1), "note": "demo: wycena z cen garaży", "method": "auto", "county": "1061",
+     "place": "106103_9"},
     {"id": "car-sold", "name": "Samochód (sprzedany)", "kind": "car", "currency": "PLN", "share": 100,
      "since": date(2019, 9, 1), "until": date(2024, 5, 15), "note": "demo"},
 ]
@@ -41,13 +48,6 @@ DEMO_DEBTS = [
 DEMO_AMOUNTS = [
     ("flat-main", date(2021, 3, 1), "480000.00", "demo: cena zakupu"),
     ("car-main", date(2022, 6, 1), "96000.00", "demo: zakup"),
-    ("car-main", date(2023, 6, 1), "84000.00", "demo"),
-    ("car-main", date(2024, 6, 1), "74000.00", "demo"),
-    ("car-main", date(2025, 6, 1), "65000.00", "demo"),
-    ("car-main", date(2026, 4, 1), "58000.00", "demo"),
-    ("gold-physical", date(2023, 1, 10), "12000.00", "demo"),
-    ("gold-physical", date(2025, 1, 10), "15500.00", "demo"),
-    ("gold-physical", date(2026, 6, 30), "19800.00", "demo"),
     ("ppk", date(2021, 12, 31), "4200.00", "demo: saldo na koniec roku"),
     ("ppk", date(2022, 12, 31), "7100.00", "demo"),
     ("ppk", date(2023, 12, 31), "10300.00", "demo"),
@@ -55,7 +55,6 @@ DEMO_AMOUNTS = [
     ("ppk", date(2025, 12, 31), "17800.00", "demo"),
     ("ppk", date(2026, 11, 30), "21500.00", "demo"),
     ("plot-main", date(2022, 4, 1), "150000.00", "demo: cena zakupu"),
-    ("plot-main", date(2024, 9, 1), "175000.00", "demo: stara wycena, przypomnienie"),
     ("car-sold", date(2019, 9, 1), "52000.00", "demo: zakup"),
     ("car-sold", date(2023, 3, 1), "31000.00", "demo"),
     ("car-sold", date(2024, 4, 1), "27000.00", "demo: sprzedaż w maju"),

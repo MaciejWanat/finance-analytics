@@ -79,6 +79,16 @@ def needed_tickers(conn: sqlite3.Connection) -> tuple[dict[str, date], list[str]
     return tickers, sorted(unresolved)
 
 
+def gold_items(conn: sqlite3.Connection) -> list[tuple[date, date | None]]:
+    """(first day held, day sold) of every automatically valued item of gold (D-146)."""
+    rows = conn.execute(
+        "SELECT COALESCE(w.since, (SELECT MIN(a.date) FROM wealth_amounts a WHERE a.item_id = w.id)), w.until "
+        "FROM wealth_items w WHERE w.side = 'asset' AND w.method = 'auto' AND w.kind = 'gold'"
+    ).fetchall()
+    return [(date.fromisoformat(since), date.fromisoformat(until) if until else None)
+            for since, until in rows if since]
+
+
 def closed_until(conn: sqlite3.Connection) -> dict[str, date]:
     """Yahoo ticker -> last day it is needed, for tickers with no open position (D-042).
 
@@ -188,20 +198,35 @@ def update_property_prices(
     *,
     today: date | None = None,
     clients: PropertyClients | None = None,
+    gold_fetch: GoldFetch = fetch_gold,
     manual: bool = False,
     progress: Progress | None = None,
 ) -> PropertyReport:
-    """Only the property prices of "Majątek" (D-145), for its button. `manual` as in `update_market` (D-031)."""
+    """Only the public prices of "Majątek" (D-145, D-146), for its button: property, indexes and, when gold valued
+    automatically is held, the NBP gold price. `manual` as in `update_market` (D-031)."""
     if not manual:
         require_online(settings)
     today = today or date.today()
     with _one_at_a_time, closing(connect(settings.db_path)) as conn:
         migrate(conn)
         with market_update(settings.db_path):
-            return update_property(
-                conn, today, clients=clients, force=manual,
-                progress=progress and (lambda item, done, total: progress("property", item, done, total)),
-            )
+            held = [since for since, until in gold_items(conn) if until is None or until > today]
+            steps = 0  # of the property downloads; the gold price is one more, asked for last
+
+            def moved(item: str, done: int, total: int) -> None:
+                nonlocal steps
+                steps = total
+                progress("property", item, done, total + bool(held))
+
+            report = update_property(conn, today, clients=clients, force=manual, progress=progress and moved)
+            if held:
+                if progress:
+                    progress("property", "cena złota", steps, steps + 1)
+                gold = update_gold(conn, min(held), today, fetch=gold_fetch)
+                report.gold = gold.fetched
+                if gold.error:
+                    report.errors["NBP złoto"] = gold.error
+            return report
 
 
 def _update(conn: sqlite3.Connection, today: date, price_client: PriceClient | None, fx_fetch: Fetch,
@@ -224,7 +249,9 @@ def _update(conn: sqlite3.Connection, today: date, price_client: PriceClient | N
     step("nbp", "", len(tickers))
     fx = update_fx(conn, needed_currencies(conn, tickers), today, fetch=fx_fetch)
     step("nbp_gold", "", len(tickers) + 1)
-    gold = update_gold(conn, first, today, fetch=gold_fetch)
+    # Gold valued automatically needs the price from the day it was got, which may be before the portfolio (D-146).
+    gold_first = min((d for d in [first, *(since for since, _ in gold_items(conn))] if d), default=None)
+    gold = update_gold(conn, gold_first, today, fetch=gold_fetch)
     step("gus", "", len(tickers) + 2)
     cpi = update_cpi(conn, today, fetch=cpi_fetch)  # monthly data, fetched at most once a day (D-025)
     # Last: its downloads come on top of the steps above, so the total grows only when something is due.

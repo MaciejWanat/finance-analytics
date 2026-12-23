@@ -392,7 +392,9 @@ def test_load_wealth_and_its_version(tmp_path):
         assert loaded.items["linked_id"].tolist() == [None, "flat"] and loaded.items["kind"].tolist() == ["flat", None]
         assert loaded.items["since"].tolist()[0] == D("2026-01-05") and loaded.items["until"].isna().all()
         assert loaded.items["method"].tolist() == ["manual", "manual"]  # valued by hand unless the file says otherwise
-        assert loaded.items["county"].tolist() == [None, None] and loaded.items["area"].isna().all()
+        for column in ("county", "place", "soil", "make", "model"):
+            assert loaded.items[column].tolist() == [None, None]
+        assert loaded.items[["area", "grams", "year", "yearly_loss"]].isna().all(axis=None)
         assert set(loaded.fx["currency"]) == {"EUR"}
         nw = worth(loaded, "2026-01-06")
         assert nw.net.tolist() == pytest.approx([400_000 - 400_000, 400_000 - 410_000])
@@ -411,7 +413,8 @@ def test_a_database_without_the_tables_gives_no_items(tmp_path):
     assert inputs.items.empty and inputs.amounts.empty and inputs.fx.empty
     for column in (inputs.items["since"], inputs.items["until"], inputs.amounts["date"], inputs.fx["date"]):
         assert pd.api.types.is_datetime64_any_dtype(column)
-    for column in (inputs.items["share"], inputs.items["area"], inputs.amounts["amount"], inputs.fx["mid"]):
+    for column in (*(inputs.items[c] for c in ("share", "area", "grams", "year", "yearly_loss")),
+                   inputs.amounts["amount"], inputs.fx["mid"]):
         assert column.dtype == float
     assert wealth_version(db) == ()
     assert worth(inputs, "2026-01-06").net.empty
