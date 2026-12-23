@@ -77,7 +77,7 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0019_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0020_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
@@ -89,7 +89,8 @@ report, never from memory.
       `config/instruments.yaml` overrides;
     - `model_portfolios.py`: the model portfolios shipped in `resources/model_portfolios.yaml` and the user's own in
       `config/model_portfolios.yaml`, checked (D-116);
-    - `manual_csv.py`: shared helpers for the hand-edited CSV files (separator, append, delete, templates);
+    - `manual_csv.py`: shared helpers for the hand-edited CSV files (separator, append, delete, templates, what stops the app
+      from writing to a file: `file_problem`, `extra_columns`, D-154);
     - `inbox.py`: the XTB inbox folder (D-028);
     - `sync.py` for import, rebuild (fingerprint of every source file) and reconciliation.
   - `reports.py`: read-only queries for the UI.

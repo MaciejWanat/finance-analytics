@@ -2,8 +2,9 @@
 
 `import_xtb` archives export files under data/raw/xtb/<account number>/.
 `sync` rebuilds every projection table when any source file, the accounts file or
-the parser version changed since the last sync; otherwise it does nothing. The market
-cache (later migrations) is never touched here.
+the parser version changed since the last sync, or when the day of a row that was dated
+in the future has come (D-154); otherwise it does nothing. The market cache (later
+migrations) is never touched here.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ from finance_analytics.sources.xtb.parser import (
 
 PROJECTION_TABLES = (
     "wealth_amounts", "wealth_items", "cash_snapshots", "bond_lots", "bond_rates", "bond_series", "bond_reference_rate",
-    "import_issues", "cash_ledger", "positions", "instruments", "accounts", "source_files",
+    "import_issues", "cash_ledger", "positions", "instruments", "accounts", "future_rows", "source_files",
 )
 YAHOO_SUFFIX = {".US": "", ".UK": ".L", ".DE": ".DE", ".PL": ".WA"}  # XTB suffix -> Yahoo suffix
 # A symbol whose Yahoo ticker is not the suffix rule's result is mapped by the user in config/yahoo_tickers.yaml
@@ -324,6 +325,21 @@ def bonds_changed(settings: Settings) -> bool:
                               **dict.fromkeys(_bond_candidates(settings), bond_files.BONDS_PARSER_VERSION)})
 
 
+def rows_due(settings: Settings) -> bool:
+    """Whether the day of a row that was dated in the future at the last sync has come (D-154). One small query."""
+    with closing(connect(settings.db_path)) as conn:
+        return _rows_due(conn)
+
+
+def _rows_due(conn) -> bool:
+    return conn.execute("SELECT 1 FROM future_rows WHERE day <= ?", (date.today().isoformat(),)).fetchone() is not None
+
+
+def _note_future_rows(conn, file_id: int | None, day: date | None) -> None:
+    if day is not None:
+        conn.execute("INSERT INTO future_rows (source_file_id, day) VALUES (?, ?)", (file_id, day.isoformat()))
+
+
 def sync(settings: Settings, *, force: bool = False) -> SyncResult:
     with closing(connect(settings.db_path)) as conn:
         migrate(conn)
@@ -331,7 +347,7 @@ def sync(settings: Settings, *, force: bool = False) -> SyncResult:
             row["path"]: (row["sha256"], row["parser_version"])
             for row in conn.execute("SELECT path, sha256, parser_version FROM source_files")
         }
-        if not force and recorded == _source_state(settings):
+        if not force and recorded == _source_state(settings) and not _rows_due(conn):
             return SyncResult(rebuilt=False, files=sum(1 for p in recorded if p.startswith("raw/")))
 
         # Parse outside the transaction; a broken file becomes an error, not a crash.
@@ -418,6 +434,7 @@ def _write_bonds(conn, settings: Settings, accounts, series: bond_files.SeriesTa
 
     csv_path = bond_files.bonds_file(settings.manual_dir)
     csv_id = file_ids.get(csv_path)
+    _note_future_rows(conn, csv_id, lots.next_day)
     for message in lots.errors:
         issue(csv_id, None, message)
     kinds = {a.id: a.kind for a in accounts}
@@ -448,6 +465,7 @@ def _write_cash(conn, settings: Settings, accounts, result: SyncResult) -> None:
         (path.relative_to(settings.data_dir).as_posix(), _sha256(path), cash_files.CASH_PARSER_VERSION, now,
          json.dumps({"cash_snapshots": len(parsed.snapshots)})),
     ).lastrowid
+    _note_future_rows(conn, file_id, parsed.next_day)
     for message in parsed.errors:
         conn.execute(
             "INSERT INTO import_issues (source_file_id, account_id, severity, message) VALUES (?, NULL, 'error', ?)",
@@ -490,6 +508,7 @@ def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
             (kind, path.relative_to(settings.data_dir).as_posix(), _sha256(path), asset_files.ASSETS_PARSER_VERSION,
              now, json.dumps(rows)),
         ).lastrowid
+    _note_future_rows(conn, file_ids.get(values_path), amounts.next_day)
     for path, errors in ((items_path, items.errors), (values_path, amounts.errors)):
         for message in errors:
             conn.execute(

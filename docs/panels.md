@@ -38,6 +38,9 @@ has a section with all five fields.
   in full.
 - While a market update saves prices (ticker by ticker, in its own thread), `data_version` keeps the market parts it
   had at the start (`valuation.market_update`), so pages value the history again once, when the update is whole.
+- A row dated in the future in a CSV file kept by hand is skipped when the file is read, and its day is noted
+  (`future_rows`). On every full run, each page that shows figures asks whether that day has come (`sync.rows_due` in
+  `require_database`, one small query) and if so syncs before it is drawn, once per such day (D-154).
 - Keys used below: *data version* = `valuation.data_version(db)` + today's date + `MODEL_VERSION`; *live key* =
   the live prices and rates from `live_quotes` (today's only; a newer saved bar of the day replaces one, D-114).
 
@@ -154,7 +157,9 @@ Profiled times are about 1.5–2× the real ones.
 - **Refresh:** full run on load, on every control of the page (also "Rodzaj", "Jak wyceniać" and "Miasto lub powiat",
   which stand outside their forms) and after saving a form (then `sync` and `st.rerun()`). "Pobierz ceny" takes two
   runs, as on "Dane rynkowe", then `st.rerun()`; so does "Sprawdź ceny ofert" (D-155). No timer. Each run hashes the
-  two files of the page and syncs first when they were edited by hand since the last sync (`wealth_changed`, D-151).
+  two files of the page and syncs first when they were edited by hand since the last sync (`wealth_changed`, D-151). The
+  forms and the table are left out while `asset_values.csv` is not UTF-8 or lacks a column (`values_problem`), and the
+  table is locked while the file has a bad row or columns of the user's own (`extra_columns`, D-154).
 - **Inputs:** `load_net_worth` (the valuation with live quotes, `net_worth.load_wealth` and the downloaded public
   prices), `wealth_items`, `wealth_amounts`, `wealth_issues`, `bank_accounts`, `property_areas` (the county of the add,
   change and explanation blocks of a flat); the files `config/assets.yaml` and `manual/asset_values.csv` for the forms
@@ -280,8 +285,9 @@ Profiled times are about 1.5–2× the real ones.
   then `sync` and `st.rerun()`). No timer: bonds do not use live quotes. Each run hashes `bonds.csv`, `bond_series.yaml`
   and `accounts.yaml` and syncs first when they were edited by hand since the last sync (`bonds_changed`, D-153).
 - **Inputs:** `bond_lots`, `bond_series`, `bond_accounts`, `bond_issues`, the shipped series and rate files,
-  `cpi_monthly`; the file `manual/bonds.csv` when a purchase is deleted: its row is compared with the confirmed purchase
-  (`bonds.delete_lot`).
+  `cpi_monthly`; the file `manual/bonds.csv`, looked at on each run: while it is not UTF-8 or lacks a column, the page
+  shows only the reason (`file_problem`, D-154). When a purchase is deleted, its row is compared with the confirmed
+  purchase (`bonds.delete_lot`).
 - **Computed once per data version:** `bond_inputs` and `bond_history` (`bonds.value_lots`), both `st.cache_data`
   keyed by the data version.
 - **Computed on every redraw:** tables, KPI tiles and the value chart from the cached history.
@@ -291,10 +297,12 @@ Profiled times are about 1.5–2× the real ones.
 
 - **Refresh:** full run on load and after an edit of `manual/cash_balances.csv` (form, table or upload, then `sync` and
   `st.rerun()`). No timer. Each run hashes `cash_balances.csv` and `accounts.yaml` and syncs first when they were edited
-  by hand since the last sync (`cash_changed`, D-152).
+  by hand since the last sync (`cash_changed`, D-152). While `cash_balances.csv` is not UTF-8 or lacks a column, the page
+  shows only the reason (`file_problem`, D-154).
 - **Inputs:** `bank_accounts`, `cash_snapshots`, `cash_issues`, `account_kinds`, `load_valuation` (bank rows of the
   valuation, live rates on the last day in online mode); the file `manual/cash_balances.csv` for the editable table
-  (`ui/saved_rows.py`).
+  (`ui/saved_rows.py`), which is locked while the file has a bad row or columns of the user's own (`extra_columns`,
+  D-154).
 - **Computed once per data version:** the valued history (`_history`).
 - **Computed on every redraw:** live valuation (`apply_live`, only on a full run here), balances per account and
   currency, charts.

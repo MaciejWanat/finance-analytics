@@ -18,11 +18,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from finance_analytics.sources.bonds import parse_date
-from finance_analytics.sources.manual_csv import append_row, dialect
+from finance_analytics.sources.manual_csv import NOT_UTF8, append_row, dialect
 from finance_analytics.sources.manual_csv import delete_row as _delete_row
 from finance_analytics.sources.manual_csv import replace_row as _replace_row
 
-CASH_PARSER_VERSION = 1
+CASH_PARSER_VERSION = 2
 SNAPSHOT_COLUMNS = ["account_id", "date", "balance", "note"]
 CURRENCIES = ["PLN", "EUR", "USD", "GBP", "CHF"]
 
@@ -44,6 +44,7 @@ class Snapshot:
 class SnapshotsResult:
     snapshots: list[Snapshot] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    next_day: date | None = None  # the earliest day a row skipped as dated in the future will count (D-154)
 
 
 def parse_balance(text: str) -> Decimal:
@@ -73,7 +74,11 @@ def read_snapshots(path: Path, kinds: dict[str, str], today: date | None = None)
     """Parse cash_balances.csv. Bad rows are reported with their row number and skipped."""
     if not path.exists():
         return SnapshotsResult()
-    return parse_snapshots(path.read_text(encoding="utf-8-sig"), path.name, kinds, today)
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return SnapshotsResult(errors=[NOT_UTF8.format(name=path.name)])
+    return parse_snapshots(text, path.name, kinds, today)
 
 
 def parse_snapshots(text: str, name: str, kinds: dict[str, str], today: date | None = None) -> SnapshotsResult:
@@ -99,6 +104,8 @@ def parse_snapshots(text: str, name: str, kinds: dict[str, str], today: date | N
             if not account_id:
                 raise ValueError("brak account_id")
             day = parse_date(row["date"], "data salda")
+            if today is not None and day > today:
+                result.next_day = min(result.next_day or day, day)
             balance = parse_balance(row["balance"])
             problem = check_snapshot(account_id, day, kinds, today)
             if problem:

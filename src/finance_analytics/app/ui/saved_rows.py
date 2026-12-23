@@ -18,6 +18,7 @@ import pandas as pd
 import streamlit as st
 
 from finance_analytics.config import Settings
+from finance_analytics.sources.manual_csv import extra_columns
 from finance_analytics.sources.sync import sync
 from ui.fmt import plural
 
@@ -26,8 +27,8 @@ COLUMNS = ["item", "day", "value", "notes"]
 
 
 def sync_edited_files(settings: Settings, edited: bool) -> None:
-    """Sync before the page is drawn when its files were `edited` by hand: the table reads the file, so the figures
-    must come from it too."""
+    """Sync before the page is drawn when its files were `edited` by hand, or a row's day has come: the table reads the
+    file, so the figures must come from it too."""
     if not edited:
         return
     try:
@@ -45,7 +46,7 @@ def unique_labels(labels: dict[str, str]) -> dict[str, str]:
 
 def saved_rows_editor(
     path: Path, rows: Sequence[Row], problems: Sequence[str], labels: dict[str, str], *, state: str,
-    what: tuple[str, str], columns: dict[str, object],
+    what: tuple[str, str], columns: dict[str, object], file_columns: Sequence[str],
     check: Callable[[list[tuple]], tuple[list[Row], list[str]]], write: Callable[[Path, list[Row]], None],
     saved: Callable[[str], None],
 ) -> None:
@@ -55,7 +56,10 @@ def saved_rows_editor(
     the future too) is not in the table, so any problem locks it. `labels` names the ids, each differently; `state`
     prefixes the session state; `what` names the rows ("salda", "saldami"); `columns` configures item, day and value.
     `check` validates the edited table, `write` replaces the file and `saved` gets the message to show afterwards.
+    `file_columns` are the only ones `write` keeps, so a file with more of them locks the table too (D-154).
     """
+    extra = [] if problems else extra_columns(path, file_columns)
+    locked = bool(problems or extra)
     ids = {label: key for key, label in labels.items()}
     original = pd.DataFrame(
         [(labels[key], day, float(amount), note)
@@ -68,7 +72,7 @@ def saved_rows_editor(
     content = hashlib.sha256(path.read_bytes() if path.exists() else b"").hexdigest()[:12]
     edited = st.data_editor(
         original, key=f"{state}_editor_{edit_round}_{content}", num_rows="dynamic", hide_index=True, width="stretch",
-        disabled=bool(problems),
+        disabled=locked,
         column_config={**columns, "notes": st.column_config.TextColumn("Notatka", max_chars=120)},
     )
     changed = not edited.reset_index(drop=True).equals(original)
@@ -81,7 +85,11 @@ def saved_rows_editor(
         st.warning(f"Plik z {what[1]} ma błędne wiersze (szczegóły na dole strony). Popraw je w pliku CSV albo wgraj "
                    "plik na stronie Importy; do tego czasu edycja w tabeli jest wyłączona, żeby ich nie skasować.",
                    icon=":material/warning:")
-    can_save = changed and not problems
+    elif extra:
+        st.warning(f"Plik z {what[1]} ma dane, których ta tabela nie pokazuje: {', '.join(extra)}. Zapis z tabeli by "
+                   "je skasował, więc edycja jest tu wyłączona. Nowy wpis dodasz formularzem powyżej, a resztę "
+                   "zmienisz w pliku CSV.", icon=":material/warning:")
+    can_save = changed and not locked
     with st.container(horizontal=True):  # buttons sized to their labels, side by side
         save = st.button("Zapisz zmiany", type="primary", icon=":material/save:", disabled=not can_save)
         undo = st.button("Cofnij zmiany", icon=":material/undo:", disabled=not changed)

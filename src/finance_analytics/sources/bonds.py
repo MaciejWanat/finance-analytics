@@ -26,10 +26,10 @@ from pathlib import Path
 import yaml
 
 from finance_analytics.portfolio.bonds import TYPES, maturity, series_maturity_month
-from finance_analytics.sources.manual_csv import append_row, dialect
+from finance_analytics.sources.manual_csv import NOT_UTF8, append_row, dialect
 from finance_analytics.sources.manual_csv import delete_row as _delete_row
 
-BONDS_PARSER_VERSION = 1
+BONDS_PARSER_VERSION = 2
 LOT_COLUMNS = ["account_id", "series", "purchase_date", "quantity", "note"]
 SERIES_COLUMNS = ["series", "type", "first_rate", "margin", "early_fee"]
 SERIES_RE = re.compile(r"^(OTS|ROR|DOR|TOS|COI|EDO|ROS|ROD)(0[1-9]|1[0-2])(\d{2})$")
@@ -157,6 +157,7 @@ class BondLot:
 class LotsResult:
     lots: list[BondLot] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    next_day: date | None = None  # the earliest day a row skipped as dated in the future will count (D-154)
 
 
 def parse_date(text: str, what: str = "data") -> date:
@@ -194,7 +195,11 @@ def read_lots(path: Path, known_series: set[str] | dict, today: date | None = No
     """Parse bonds.csv. Bad rows are reported with their row number and skipped."""
     if not path.exists():
         return LotsResult()
-    return parse_lots(path.read_text(encoding="utf-8-sig"), path.name, known_series, today)
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return LotsResult(errors=[NOT_UTF8.format(name=path.name)])
+    return parse_lots(text, path.name, known_series, today)
 
 
 def parse_lots(text: str, name: str, known_series: set[str] | dict, today: date | None = None) -> LotsResult:
@@ -216,6 +221,8 @@ def parse_lots(text: str, name: str, known_series: set[str] | dict, today: date 
                 raise ValueError("brak account_id")
             series = row["series"].upper()
             purchase = _parse_date(row["purchase_date"])
+            if today is not None and purchase > today:
+                result.next_day = min(result.next_day or purchase, purchase)
             try:
                 quantity = int(row["quantity"])
             except ValueError:

@@ -297,7 +297,8 @@ export FA_DATA_DIR="$HOME/finanse/data"  # macOS / Linux, this shell only
 ## Your data files
 
 Files in the data folder are the source of truth; the database is rebuilt from them. All of them
-can be edited by hand or through the UI.
+can be edited by hand or through the UI. Save the CSV files as UTF-8 ("CSV UTF-8" in Excel). A row dated in the future
+is counted from its day. Columns of your own are allowed; the table of saved rows in the app is then read-only.
 
 | File | Content |
 |---|---|

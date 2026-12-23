@@ -19,6 +19,7 @@ from finance_analytics import reports
 from finance_analytics.config import get_settings
 from finance_analytics.sources import accounts as account_files
 from finance_analytics.sources import cash as cash_files
+from finance_analytics.sources.manual_csv import file_problem
 from finance_analytics.sources.sync import cash_changed, sync
 
 STALE_DAYS = 30
@@ -99,6 +100,11 @@ sync_edited_files(settings, cash_changed(settings))
 accounts = reports.bank_accounts(settings.db_path)
 snapshots = reports.cash_snapshots(settings.db_path)
 issues = reports.cash_issues(settings.db_path)
+
+if problem := file_problem(csv_path, cash_files.SNAPSHOT_COLUMNS):  # nothing to show, and nothing may be written to it
+    st.error(f"{problem} Do tego czasu salda nie liczą się w aplikacji i nie można ich tu dodawać ani zmieniać.",
+             icon=":material/error:")
+    st.stop()
 
 if accounts.empty or snapshots.empty:
     if accounts.empty:
@@ -239,6 +245,7 @@ saved_rows_editor(
         "value": st.column_config.NumberColumn("Saldo (waluta konta)", format="%.2f", required=True,
                                                help=G["balance"]),
     },
+    file_columns=cash_files.SNAPSHOT_COLUMNS,
     check=lambda rows: cash_files.check_table(rows, kinds, date.today()),
     write=cash_files.write_snapshots, saved=run_sync,
 )
