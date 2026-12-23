@@ -118,7 +118,8 @@ def with_benchmark(conn: sqlite3.Connection, tickers: dict[str, date]) -> dict[s
 
 
 def needed_currencies(conn: sqlite3.Connection, tickers: dict[str, date]) -> dict[str, date]:
-    """Currency -> first day it is needed: currencies of accounts with operations or bank balances, and of prices."""
+    """Currency -> first day it is needed: currencies of accounts with operations or bank balances, of prices, and of
+    the assets and debts of "Majątek"."""
     needed: dict[str, date] = {}
 
     def need(currency: str | None, day: date) -> None:
@@ -133,6 +134,16 @@ def needed_currencies(conn: sqlite3.Connection, tickers: dict[str, date]) -> dic
         "GROUP BY a.currency"
     ):
         need(currency, date.fromisoformat(first))
+    # "Majątek" (D-144): from the first day an item is valued; a linked debt runs from its asset's first day. An item
+    # without amounts is not valued. These days stay out of `portfolio_start`: an old flat needs rates, not index
+    # prices.
+    for currency, *days in conn.execute(
+        "WITH firsts AS (SELECT item_id, MIN(date) AS day FROM wealth_amounts GROUP BY item_id) "
+        "SELECT w.currency, w.since, f.day, l.since, lf.day FROM wealth_items w "
+        "JOIN firsts f ON f.item_id = w.id "
+        "LEFT JOIN wealth_items l ON l.id = w.linked_id LEFT JOIN firsts lf ON lf.item_id = l.id"
+    ):
+        need(currency, min(date.fromisoformat(day) for day in days if day))
     info = dict(conn.execute("SELECT ticker, currency FROM ticker_info"))
     for ticker, first in tickers.items():
         need(info.get(ticker), first)

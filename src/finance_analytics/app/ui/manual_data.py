@@ -1,4 +1,4 @@
-"""CSV export and import of the hand-entered data: bank balances and bonds (R-011, D-027).
+"""CSV export and import of the hand-entered data: bank balances, bonds and net worth values (R-011, D-027, D-144).
 
 Everything stays on this computer: downloads are served by the local app, uploads are only read.
 An uploaded file is validated and previewed first; its valid rows are appended to the existing
@@ -16,6 +16,7 @@ import streamlit as st
 
 from finance_analytics import reports
 from finance_analytics.config import Settings
+from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources import bonds as bond_files
 from finance_analytics.sources import cash as cash_files
 from finance_analytics.sources.manual_csv import template
@@ -33,6 +34,7 @@ class Dataset:
     columns: list[str]
     path_of: Callable[[Settings], object]
     merge: Callable[..., tuple[list[str], list[dict], Callable[[], None]]]
+    hint: str = ""  # one more sentence under the columns
 
 
 def _merge_cash(settings: Settings, text: str, name: str):
@@ -64,14 +66,30 @@ def _merge_bonds(settings: Settings, text: str, name: str):
     return result.errors, rows, append
 
 
+def _merge_assets(settings: Settings, text: str, name: str):
+    items = asset_files.load_items(asset_files.assets_file(settings.config_dir))
+    path = asset_files.values_file(settings.manual_dir)
+    result, fresh = asset_files.merge_upload(path, text, name, items.ids, date.today())
+    rows = [{"item": a.item_id, "date": fmt_date(a.day), "amount": float(a.amount), "note": a.note} for a in fresh]
+
+    def append() -> None:
+        for a in fresh:
+            asset_files.append_amount(path, a.item_id, a.day, a.amount, a.note)
+
+    return [*items.errors, *result.errors], rows, append
+
+
 DATASETS = [
     Dataset("cash", "Salda kont", "cash_balances.csv", cash_files.SNAPSHOT_COLUMNS,
             lambda s: cash_files.cash_file(s.manual_dir), _merge_cash),
     Dataset("bonds", "Obligacje", "bonds.csv", bond_files.LOT_COLUMNS,
             lambda s: bond_files.bonds_file(s.manual_dir), _merge_bonds),
+    Dataset("assets", "Majątek", "asset_values.csv", asset_files.AMOUNT_COLUMNS,
+            lambda s: asset_files.values_file(s.manual_dir), _merge_assets,
+            "`item_id` to identyfikator pozycji ze strony Majątek (plik `data/config/assets.yaml`)."),
 ]
 PREVIEW_LABELS = {"account": "Konto", "date": "Data", "balance": "Saldo", "series": "Seria", "quantity": "Liczba",
-                  "note": "Notatka"}
+                  "item": "Pozycja", "amount": "Kwota", "note": "Notatka"}
 
 
 def _dataset(settings: Settings, dataset: Dataset) -> None:
@@ -84,7 +102,7 @@ def _dataset(settings: Settings, dataset: Dataset) -> None:
     right.download_button("Pobierz pusty szablon", data=template(dataset.columns),
                           file_name=f"{dataset.file_name.removesuffix('.csv')}_szablon.csv", mime="text/csv",
                           icon=":material/description:", key=f"{dataset.key}_template", width="stretch")
-    st.caption(f"Kolumny: `{','.join(dataset.columns)}`. Daty RRRR-MM-DD, separator `,` albo `;`.")
+    st.caption(f"Kolumny: `{','.join(dataset.columns)}`. Daty RRRR-MM-DD, separator `,` albo `;`. {dataset.hint}")
 
     round_ = st.session_state.get(f"{dataset.key}_round", 0)
     upload = st.file_uploader(f"Wgraj plik CSV: {dataset.title.lower()}", type="csv",
@@ -100,7 +118,7 @@ def _dataset(settings: Settings, dataset: Dataset) -> None:
     errors, rows, append = dataset.merge(settings, text, upload.name)
     if rows:
         st.markdown(f"**Do dopisania: {len(rows)}**. Sprawdź i zatwierdź.")
-        table(pd.DataFrame(rows), numbers={"balance": 2, "quantity": 0}, labels=PREVIEW_LABELS)
+        table(pd.DataFrame(rows), numbers={"balance": 2, "quantity": 0, "amount": 2}, labels=PREVIEW_LABELS)
     else:
         st.info("W tym pliku nie ma poprawnych wierszy do dopisania.", icon=":material/info:")
     if errors:
@@ -125,11 +143,12 @@ def manual_data_section(settings: Settings) -> None:
             st.success(message, icon=":material/check_circle:")
             if errors:
                 st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na stronach "
-                           "Gotówka i Obligacje.", icon=":material/warning:")
+                           "Gotówka, Obligacje i Majątek.", icon=":material/warning:")
     with st.container(border=True):
         st.markdown("#### :material/table_view: Dane wpisywane ręcznie (CSV)")
-        st.caption("Salda kont i zakupy obligacji to zwykłe pliki CSV w `data/manual/`. Możesz je pobrać, edytować "
-                   "w arkuszu i wgrać z powrotem. Pliki zostają na tym komputerze.", help=G["csv_export"])
+        st.caption("Salda kont, zakupy obligacji i wartości majątku to zwykłe pliki CSV w `data/manual/`. Możesz je "
+                   "pobrać, edytować w arkuszu i wgrać z powrotem. Pliki zostają na tym komputerze.",
+                   help=G["csv_export"])
         tabs = st.tabs([d.title for d in DATASETS])
         for tab, dataset in zip(tabs, DATASETS, strict=True):
             with tab:

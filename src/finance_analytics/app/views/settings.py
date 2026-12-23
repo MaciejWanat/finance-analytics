@@ -194,10 +194,10 @@ with st.container(border=True):
     reset_choice = ResetChoice(
         exports=st.checkbox("Zaimportowane eksporty XTB", value=True,
                             help="Pliki .xlsx w folderze `raw/` katalogu danych."),
-        manual=st.checkbox("Wpisy ręczne: obligacje i salda gotówki", value=True,
-                           help="`manual/bonds.csv` i `manual/cash_balances.csv`."),
-        accounts=st.checkbox("Rachunki (nazwy i ustawienia rachunków)", value=True,
-                             help="`config/accounts.yaml` i `config/bond_series.yaml`."),
+        manual=st.checkbox("Wpisy ręczne: obligacje, salda gotówki i wartości majątku", value=True,
+                           help="`manual/bonds.csv`, `manual/cash_balances.csv` i `manual/asset_values.csv`."),
+        accounts=st.checkbox("Rachunki i pozycje majątku (nazwy i ustawienia)", value=True,
+                             help="`config/accounts.yaml`, `config/bond_series.yaml` i `config/assets.yaml`."),
         market=st.checkbox("Dane rynkowe: ceny, kursy, inflacja", value=False, help=G["market_cache"]),
     )
     to_delete = files_for(settings, reset_choice)

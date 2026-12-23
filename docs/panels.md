@@ -149,6 +149,19 @@ Profiled times are about 1.5–2× the real ones.
   "Pełny wykres" is open, `headline()` also computes today every 5 minutes for that tile (`Kpi.series_today`,
   D-076), only then.
 
+## Majątek (`views/net_worth.py`)
+
+- **Refresh:** full run on load, on every control of the page and after saving a form (then `sync` and `st.rerun()`).
+  No timer.
+- **Inputs:** `load_net_worth` (the valuation with live quotes and `net_worth.load_wealth`), `wealth_items`,
+  `wealth_amounts`, `wealth_issues`, `bank_accounts`; the files `config/assets.yaml` and `manual/asset_values.csv` for
+  the forms and the editable table.
+- **Computed once per data version:** the valued history (`_history`); the net worth day by day (`_net_worth`), whose key
+  also has the items and amounts (`wealth_version`) and the live quotes.
+- **Computed on every redraw:** the four parts of the change over "Okres" (`explain_change`), the parts per day
+  (`by_group`), tiles, chart and tables.
+- **Sent to the browser:** the whole page on each run.
+
 ## Zwroty (`views/returns.py`)
 
 - **Refresh:** full run on load and on filter changes. No fragments. In online mode the sidebar reruns the whole

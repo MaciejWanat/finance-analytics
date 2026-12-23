@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -173,13 +174,14 @@ def live_status(state: LiveState, text: str, *, hover: str | None = None) -> Non
     )
 
 
-def allocation_html(values: pd.Series, colors: dict[str, str], mode: str) -> str:
+def allocation_html(values: pd.Series, colors: dict[str, str], mode: str, whole: str = "portfela") -> str:
     """Today's split of the portfolio (D-096): a thin segmented bar across the width, then each part's figures.
 
     The bar (8px, a 2px surface gap between the parts, no text) shows the proportions at a glance; under it a grid,
     largest part first, gives each part a swatch in its colour (the legend), its name, its share and its amount.
     `values`: amount per part, largest first; `colors`: the part's colour (it follows the part, never its rank).
-    A part at or below zero draws no block on the bar but keeps its figures.
+    A part at or below zero draws no block on the bar but keeps its figures. `whole`: what the shares are of, in the
+    genitive, for the hovers and the label ("portfela", "aktywów").
     """
     tokens = TOKENS[mode]
     total = float(values.sum())
@@ -187,7 +189,7 @@ def allocation_html(values: pd.Series, colors: dict[str, str], mode: str) -> str
     for name, value in values.items():
         name, value = str(name), float(value)
         share = value / total if total > 0 else None
-        of_total = f", {fmt_pct(share, 1, signed=False)} portfela" if share is not None else ""
+        of_total = f", {fmt_pct(share, 1, signed=False)} {whole}" if share is not None else ""
         hover = html.escape(f"{name}: {fmt_money(value, decimals=0)}{of_total}", quote=True)
         color = colors.get(name, tokens.other)
         if value > 0 and total > 0:
@@ -207,7 +209,7 @@ def allocation_html(values: pd.Series, colors: dict[str, str], mode: str) -> str
         )
     # One row for up to six parts; more go into two balanced rows. A narrow page gets two columns.
     columns = len(cells) if len(cells) <= 6 else -(-len(cells) // 2)
-    label = html.escape("Podział portfela: " + ", ".join(names), quote=True)
+    label = html.escape(f"Podział {whole}: " + ", ".join(names), quote=True)
     return (
         "<style>@media (max-width: 640px) { .fa-alloc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) "
         "!important; } }</style>"
@@ -218,9 +220,44 @@ def allocation_html(values: pd.Series, colors: dict[str, str], mode: str) -> str
     )
 
 
-def allocation(values: pd.Series, colors: dict[str, str]) -> None:
+def allocation(values: pd.Series, colors: dict[str, str], whole: str = "portfela") -> None:
     """Draw `allocation_html` in the current light or dark mode."""
-    st.html(allocation_html(values, colors, current_mode()))
+    st.html(allocation_html(values, colors, current_mode(), whole))
+
+
+def whole_parts(parts: Sequence[float], total: float) -> list[int]:
+    """`parts`, which add up to `total`, in whole units that add up to the rounded total: each is rounded down, and the
+    ones with the largest remainders get the missing units. Rounding each on its own could be a unit off."""
+    floors = [math.floor(p) for p in parts]
+    missing = round(total) - sum(floors)
+    order = sorted(range(len(parts)), key=lambda i: parts[i] - floors[i], reverse=True)
+    for i in order[: max(missing, 0)]:
+        floors[i] += 1
+    return floors
+
+
+@dataclass(frozen=True)
+class Part:
+    """One part of a change (`change_parts`): where it came from."""
+
+    label: str
+    amount: float | None  # signed, PLN; None: nothing to tell yet, shown as "–"
+    help: str  # ui/glossary.py
+
+
+def change_parts(parts: Sequence[Part], total: float | None) -> None:
+    """Where a change came from: one column per part with its signed whole złoty, then the sum they add up to.
+
+    The amounts are rounded together (`whole_parts`), so the columns add up to the sum shown under them."""
+    known = total is not None and all(p.amount is not None for p in parts)
+    amounts = whole_parts([p.amount for p in parts], total) if known else [None] * len(parts)
+    for column, part, amount in zip(st.columns(len(parts)), parts, amounts, strict=True):
+        with column.container(border=True, height="stretch", gap="small"):
+            st.markdown(part.label, help=part.help)
+            tone = "good" if amount and amount > 0 else "bad" if amount and amount < 0 else "neutral"
+            st.html(answer_html(fmt_money(amount, decimals=0, signed=True), tone, current_mode()))
+    shown = fmt_money(round(total) if known else None, decimals=0, signed=True)
+    st.caption(f"Te cztery części razem dają zmianę majątku netto w okresie: **{shown}**.")
 
 
 def run_end_marker() -> None:

@@ -132,7 +132,7 @@ def _base(mode: Mode, height: int) -> go.Figure:
 
 def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, reference: pd.Series | None = None,
                reference_name: str = "", pct: pd.Series | None = None,
-               reference_pct: pd.Series | None = None) -> go.Figure:
+               reference_pct: pd.Series | None = None, hover: str = HOVER_PLN) -> go.Figure:
     """One series over time, e.g. total portfolio value. No legend: the title names it. `reference`: a second line
     to compare with (the S&P 500 shadow portfolio, D-085), dashed, in the second series colour, with a legend.
     `pct`, `reference_pct`: each line's return since the start, added to its hover (D-092).
@@ -153,7 +153,7 @@ def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, r
             line={"color": color, "width": 2},
             fill="tozeroy",
             fillcolor=_rgba(color, 0.10),
-            **_with_pct(series, pct, HOVER_PLN),
+            **_with_pct(series, pct, hover),
         )
     )
     if reference is not None and len(reference):
@@ -259,11 +259,14 @@ def stacked_bars(
     colors: dict[str, str] | None = None,
     height: int = 360,
     hover: str = HOVER_PLN,
+    negatives_below: bool = False,
 ) -> go.Figure:
     """Composition over time. Index: periods (or hours within one day); one column per part, in a stable order.
 
     Segments are separated by a thin line in the surface colour (the "surface gap"),
     and the top of each stack has 4px rounded corners.
+    `negatives_below`: parts below zero (e.g. debts) stack downwards from the zero line, the others upwards, instead
+    of being taken off the top of the stack.
     """
     tokens = TOKENS[mode]
     colors = colors or color_map(list(df.columns), mode)
@@ -281,7 +284,8 @@ def stacked_bars(
             )
         )
     fig.update_xaxes(showspikes=False)
-    fig.update_layout(barmode="stack", barcornerradius=4, showlegend=len(df.columns) > 1)
+    barmode = "relative" if negatives_below else "stack"
+    fig.update_layout(barmode=barmode, barcornerradius=4, showlegend=len(df.columns) > 1)
     return fig
 
 

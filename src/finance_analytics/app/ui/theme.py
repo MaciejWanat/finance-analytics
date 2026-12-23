@@ -36,6 +36,11 @@ MODEL_CLASS_LABELS = {
     "gold": "Złoto", "commodities": "Surowce", "deposit": "Gotówka", "us_bills": "Bony skarbowe USA",
     "crypto": "Krypto", "outside": "Poza modelem", "unclassed": "Bez klasy",
 }
+# Polish names of the parts of the net worth (`net_worth.GROUP_ORDER`, D-143), in the order they are stacked and listed.
+WEALTH_GROUP_LABELS = {
+    "portfolio": "Portfel", "property": "Nieruchomości", "land": "Ziemia", "gold": "Złoto", "car": "Samochody",
+    "pension": "PPK, PPE i OFE", "other": OTHER_LABEL, "debt": "Długi",
+}
 MODEL_PROFILE_LABELS = {"cautious": "Ostrożne", "moderate": "Umiarkowane", "aggressive": "Agresywne", None: "Własne"}
 FONT_FAMILY ='"Source Sans Pro", "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif'
 
@@ -126,6 +131,19 @@ def asset_class_colors(mode: Mode) -> dict[str, str]:
     """The colour of each asset class by its Polish label, "Inne" in the neutral colour."""
     tokens = TOKENS[mode]
     colors = {ASSET_CLASS_LABELS[c]: tokens.series[slot] for c, slot in ASSET_CLASS_SLOTS.items()}
+    return colors | {OTHER_LABEL: tokens.other}
+
+
+# The palette slot of each part of the net worth: fixed, so a part keeps its colour when another appears. The slots
+# follow the stacking order, the one the palette was validated in. Debts take the violet, not a red: owing is not a
+# loss. "Inne" stays neutral.
+WEALTH_GROUP_SLOTS = {"portfolio": 0, "property": 1, "land": 2, "gold": 3, "car": 4, "pension": 5, "debt": 6}
+
+
+def wealth_colors(mode: Mode) -> dict[str, str]:
+    """The colour of each part of the net worth by its Polish label."""
+    tokens = TOKENS[mode]
+    colors = {WEALTH_GROUP_LABELS[g]: tokens.series[slot] for g, slot in WEALTH_GROUP_SLOTS.items()}
     return colors | {OTHER_LABEL: tokens.other}
 
 

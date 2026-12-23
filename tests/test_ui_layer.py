@@ -652,3 +652,67 @@ def test_settings_tell_the_apps_cpu_from_other_programs(tmp_path, monkeypatch, a
     tiles = next(h.proto.body for h in at.get("html") if "Procesor: aplikacja" in h.proto.body)
     assert "Procesor: komputer" in tiles and fmt_number(machine_cpu, 1) in tiles
     assert any(line in m.value for m in [*at.success, *at.warning, *at.error])
+
+
+def test_stacked_bars_can_stack_parts_below_zero_downwards():
+    """D-143: debts go under the zero line instead of being taken off the top of the stack."""
+    from ui.charts import stacked_bars
+
+    frame = pd.DataFrame({"Portfel": [10.0], "Długi": [-4.0]}, index=pd.to_datetime(["2026-01-31"]))
+    assert stacked_bars(frame, mode="light").layout.barmode == "stack"  # the existing charts stay as they were
+    assert stacked_bars(frame, mode="light", negatives_below=True).layout.barmode == "relative"
+
+
+def test_area_total_takes_its_own_hover():
+    from ui.charts import area_total
+
+    series = pd.Series([1.0, 2.0], index=pd.date_range("2026-01-01", periods=2))
+    fig = area_total(series, name="Majątek netto", mode="light", hover="%{y:,.0f} zł")
+    assert fig.data[0].hovertemplate.startswith("%{y:,.0f} zł")
+
+
+def test_wealth_parts_keep_their_colours_and_debts_are_not_red():
+    from ui.theme import WEALTH_GROUP_LABELS, WEALTH_GROUP_SLOTS, wealth_colors
+
+    from finance_analytics.portfolio.net_worth import GROUP_ORDER
+
+    assert set(WEALTH_GROUP_LABELS) == set(GROUP_ORDER)
+    for mode in ("light", "dark"):
+        colors = wealth_colors(mode)
+        assert set(colors) == set(WEALTH_GROUP_LABELS.values())
+        assert colors[OTHER_LABEL] == TOKENS[mode].other
+        assert len(set(colors.values())) == len(colors)
+        assert colors["Długi"] not in (TOKENS[mode].bad, TOKENS[mode].series[7])
+    assert list(WEALTH_GROUP_SLOTS.values()) == sorted(WEALTH_GROUP_SLOTS.values())
+
+
+def test_allocation_names_what_its_shares_are_of():
+    from ui.components import allocation_html
+
+    values = pd.Series({"Portfel": 3.0, "Ziemia": 1.0})
+    assert "Podział portfela" in allocation_html(values, {}, "light")
+    out = allocation_html(values, {}, "light", "aktywów")
+    assert "Podział aktywów" in out and "aktywów" in out and "portfela" not in out
+
+
+def test_whole_parts_add_up_to_the_rounded_total():
+    from ui.components import whole_parts
+
+    assert sum(whole_parts([0.4, 0.4, 0.4, 0.4], 1.6)) == 2
+    assert whole_parts([1000.0, -2500.0, 0.0], -1500.0) == [1000, -2500, 0]
+    assert sum(whole_parts([-0.3, -0.3, -0.3], -0.9)) == -1
+
+
+def test_change_parts_show_signed_amounts_and_dashes_when_unknown():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from ui.components import Part, change_parts
+
+        change_parts([Part("Wynik", 100.4, "a"), Part("Reszta", -30.0, "b")], 70.4)
+        change_parts([Part("Wynik", None, "a")], None)
+
+    at = AppTest.from_function(page).run()
+    assert not at.exception, at.exception
+    assert [c.value.rsplit("**", 2)[1] for c in at.caption] == [f"+70{NBSP}zł", "–"]
+    assert len(at.columns) == 3

@@ -1,0 +1,446 @@
+"""Assets and debts of "Majątek", entered by hand (R-022, D-144).
+
+Two private files are the source of truth (D-002):
+- `data/config/assets.yaml`: the items: what the user owns (`assets`) and owes (`debts`);
+- `data/manual/asset_values.csv`: dated amounts, `item_id,date,amount,note`: the known value of an asset or the
+  balance of a debt on a day, for the whole item (not the user's share), in the item's currency.
+
+An amount holds until the next one. Validation problems become messages; nothing here raises on bad user data.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from finance_analytics.sources.accounts import slug
+from finance_analytics.sources.bonds import parse_date
+from finance_analytics.sources.cash import CURRENCIES as CURRENCIES  # the same list as for bank accounts
+from finance_analytics.sources.cash import parse_balance
+from finance_analytics.sources.manual_csv import append_row, dialect
+
+ASSETS_PARSER_VERSION = 1
+AMOUNT_COLUMNS = ["item_id", "date", "amount", "note"]
+
+HEADER = """\
+# Assets and debts shown on the "Majątek" page. This file is private: data/ is git-ignored.
+# Their values and balances over time are in data/manual/asset_values.csv, keyed by `id`; keep `id` stable.
+#
+# assets: id, name, kind (flat | house | garage | premises | plot | farmland | car | gold | pension | other),
+#         currency, share (your part in percent), since, until (the day it was sold), note
+# debts:  id, name, currency, share, asset_id (the asset it paid for, or null), note
+"""
+
+AssetKind = Literal["flat", "house", "garage", "premises", "plot", "farmland", "car", "gold", "pension", "other"]
+ASSET_KINDS: tuple[str, ...] = (
+    "flat", "house", "garage", "premises", "plot", "farmland", "car", "gold", "pension", "other",
+)
+
+
+class AssetConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str  # unique among assets and debts together
+    name: str
+    kind: AssetKind
+    currency: str = "PLN"
+    share: Decimal = Decimal(100)  # the user's part, in percent: 0 < share <= 100
+    since: date | None = None  # owned from this day; None: from its first amount
+    until: date | None = None  # sold on this day: not held at the end of it (as a closed lot, D-019)
+    note: str = ""
+
+
+class DebtConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    currency: str = "PLN"
+    share: Decimal = Decimal(100)
+    asset_id: str | None = None  # the asset it paid for, e.g. the flat of a mortgage
+    note: str = ""
+
+
+@dataclass
+class ItemsResult:
+    assets: list[AssetConfig] = field(default_factory=list)
+    debts: list[DebtConfig] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # Polish, one per rejected entry (or one for a broken file)
+
+    @property
+    def ids(self) -> set[str]:
+        return {item.id for item in (*self.assets, *self.debts)}
+
+
+@dataclass(frozen=True)
+class Amount:
+    row: int  # 1-based data row in asset_values.csv, as in manual_csv
+    item_id: str
+    day: date
+    amount: Decimal  # >= 0; a debt's balance is positive, 0 = repaid
+    note: str
+
+
+@dataclass
+class AmountsResult:
+    amounts: list[Amount] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+class AssetsFileError(ValueError):
+    """assets.yaml cannot be read, so it is not changed either (the user's entries would be lost)."""
+
+
+def assets_file(config_dir: Path) -> Path:
+    return config_dir / "assets.yaml"
+
+
+def values_file(manual_dir: Path) -> Path:
+    return manual_dir / "asset_values.csv"
+
+
+# ------------------------------------------------------------------------------------------ items
+
+
+def load_items(path: Path) -> ItemsResult:
+    """The items of assets.yaml; a bad entry is reported and skipped, a broken file gives one error and no items."""
+    result = ItemsResult()
+    if not path.exists():
+        return result
+    try:
+        data = yaml.load(path.read_text(encoding="utf-8-sig"), Loader=_UniqueKeyLoader)  # noqa: S506 (a SafeLoader)
+        if data is None:
+            return result
+        if not isinstance(data, dict):
+            raise ValueError("oczekiwane są listy `assets` i `debts`")
+    except (yaml.YAMLError, ValueError, TypeError) as exc:  # UnicodeDecodeError and impossible dates are ValueErrors
+        result.errors.append(f"{path.name}: nie można odczytać pliku: {exc}")
+        return result
+    if unknown := [str(key) for key in data if key not in ("assets", "debts")]:
+        result.errors.append(f"{path.name}: nieznane klucze {unknown}; oczekiwane: assets, debts.")
+    seen: set[str] = set()
+    for section, model, found in (("assets", AssetConfig, result.assets), ("debts", DebtConfig, result.debts)):
+        entries = data.get(section) or []
+        if not isinstance(entries, list):
+            result.errors.append(f"{path.name}: `{section}` nie jest listą.")
+            continue
+        for number, entry in enumerate(entries, start=1):
+            where = f"{path.name}, {section}, pozycja {number}"
+            try:
+                if not isinstance(entry, dict):
+                    raise ValueError("wpis nie ma pól")
+                if entry.get("name"):
+                    where += f" ({entry['name']})"
+                # A field left empty by hand (`note:`) takes its default.
+                values = {k: v for k, v in entry.items() if v is not None or k not in ("currency", "share", "note")}
+                item = _build(model, values)
+                if item.id in seen:
+                    raise ValueError(f"id {item.id!r} jest już użyte")
+            except ValueError as exc:
+                result.errors.append(f"{where}: {exc}. Wpis pominięto.")
+                continue
+            seen.add(item.id)
+            found.append(item)
+    assets = {asset.id for asset in result.assets}
+    for index, debt in enumerate(result.debts):
+        if debt.asset_id is not None and debt.asset_id not in assets:
+            # The debt stays (leaving it out would overstate the net worth), only without the link.
+            result.errors.append(f"{path.name}, debts ({debt.name}): nie ma składnika majątku {debt.asset_id!r}; "
+                                 "dług policzono bez powiązania.")
+            result.debts[index] = debt.model_copy(update={"asset_id": None})
+    return result
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """A key written twice (e.g. a second `assets:` block) is an error: the plain loader keeps only the last, and the
+    next save would drop the rest."""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode)]
+        if repeated := sorted({key for key in keys if keys.count(key) > 1 and key != "<<"}):
+            raise yaml.constructor.ConstructorError(None, None, f"powtórzone klucze {repeated}", node.start_mark)
+        return super().construct_mapping(node, deep)
+
+
+def _build(model: type[AssetConfig] | type[DebtConfig], values: dict) -> AssetConfig | DebtConfig:
+    """One valid item from its fields; ValueError (Polish) otherwise. Dates in the future are checked on writes only."""
+    if model is AssetConfig and "kind" in values and values["kind"] not in ASSET_KINDS:
+        raise ValueError(f"rodzaj {values['kind']!r} jest nieznany ({', '.join(ASSET_KINDS)})")
+    if isinstance(values.get("currency"), str):
+        values = {**values, "currency": values["currency"].strip().upper()}
+    if isinstance(values.get("name"), str):
+        values = {**values, "name": values["name"].strip()}
+    try:
+        item = model.model_validate(values)
+    except ValidationError as exc:
+        fields = ", ".join(dict.fromkeys(str(error["loc"][0]) for error in exc.errors() if error["loc"]))
+        raise ValueError(f"niepoprawna lub brakująca wartość pól: {fields}") from None
+    if not item.id.strip():
+        raise ValueError("id nie może być puste")
+    if not item.name:
+        raise ValueError("nazwa nie może być pusta")
+    if item.currency not in CURRENCIES:
+        raise ValueError(f"waluta {item.currency!r} nie jest obsługiwana ({', '.join(CURRENCIES)})")
+    if not 0 < item.share <= 100:
+        raise ValueError(f"udział {item.share}% musi być większy od 0 i nie większy niż 100")
+    if isinstance(item, AssetConfig) and item.since and item.until and item.until < item.since:
+        raise ValueError(f"data sprzedaży {item.until:%d.%m.%Y} jest przed datą nabycia {item.since:%d.%m.%Y}")
+    return item
+
+
+def _editable(path: Path) -> ItemsResult:
+    """The items, for a change. A file with any problem is left alone: saving would drop what was not read."""
+    result = load_items(path)
+    if result.errors:
+        problems = " ".join(result.errors)
+        raise AssetsFileError(f"Plik {path.name} ma błędy, więc go nie zmieniono. Popraw go: {problems}")
+    return result
+
+
+def _plain(item: AssetConfig | DebtConfig) -> dict:
+    """The fields as YAML writes them: dates stay dates (ISO), the share a plain number (100, 50, 33.33)."""
+    values = item.model_dump()
+    share = item.share
+    if share == share.to_integral_value():
+        values["share"] = int(share)
+    else:
+        number = float(share)
+        values["share"] = number if Decimal(repr(number)) == share else str(share)
+    return values
+
+
+def _save(path: Path, items: ItemsResult) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = yaml.safe_dump(
+        {"assets": [_plain(a) for a in items.assets], "debts": [_plain(d) for d in items.debts]},
+        sort_keys=False, allow_unicode=True,
+    )
+    path.write_text(HEADER + "\n" + body, encoding="utf-8")
+
+
+def _check_change(items: ItemsResult, item: AssetConfig | DebtConfig, changed: set[str]) -> None:
+    """The checks of a write, for the fields being set."""
+    if "name" in changed and any(other.name.casefold() == item.name.casefold() and other.id != item.id
+                                 for other in (*items.assets, *items.debts)):
+        raise ValueError(f"pozycja o nazwie {item.name!r} już istnieje")
+    for key, what in (("since", "nabycia"), ("until", "sprzedaży")):
+        day = getattr(item, key, None)
+        if key in changed and day is not None and day > date.today():
+            raise ValueError(f"data {what} {day:%d.%m.%Y} jest w przyszłości")
+    linked = item.asset_id if isinstance(item, DebtConfig) and "asset_id" in changed else None
+    if linked is not None and linked not in {a.id for a in items.assets}:
+        raise ValueError(f"nie ma składnika majątku {linked!r}")
+
+
+def _new_id(name: str, ids: set[str], fallback: str) -> str:
+    base = slug(name) or fallback
+    item_id, number = base, 2
+    while item_id in ids:
+        item_id, number = f"{base}-{number}", number + 1
+    return item_id
+
+
+def add_asset(path: Path, name: str, kind: str, *, currency: str = "PLN", share: Decimal = Decimal(100),
+              since: date | None = None, note: str = "") -> AssetConfig:
+    """Append an asset; its id is the slug of the name, made unique with a number. ValueError (Polish) when invalid:
+    an empty name or one already taken (case-insensitive, assets and debts together), an unknown kind or currency, a
+    share outside (0, 100], a future `since`. AssetsFileError when the existing file has errors."""
+    items = _editable(path)
+    asset = _build(AssetConfig, {"id": _new_id(name, items.ids, "majatek"), "name": name, "kind": kind,
+                                 "currency": currency, "share": share, "since": since, "note": note.strip()})
+    _check_change(items, asset, {"name", "since"})
+    items.assets.append(asset)
+    _save(path, items)
+    return asset
+
+
+def add_debt(path: Path, name: str, *, currency: str = "PLN", share: Decimal = Decimal(100),
+             asset_id: str | None = None, note: str = "") -> DebtConfig:
+    """Append a debt, with the same checks; `asset_id` must be a known asset."""
+    items = _editable(path)
+    debt = _build(DebtConfig, {"id": _new_id(name, items.ids, "dlug"), "name": name, "currency": currency,
+                               "share": share, "asset_id": asset_id, "note": note.strip()})
+    _check_change(items, debt, {"name", "asset_id"})
+    items.debts.append(debt)
+    _save(path, items)
+    return debt
+
+
+def _find(items: ItemsResult, item_id: str) -> tuple[list, int]:
+    for found in (items.assets, items.debts):
+        for index, item in enumerate(found):
+            if item.id == item_id:
+                return found, index
+    raise ValueError(f"nie ma pozycji {item_id!r}")
+
+
+def update_item(path: Path, item_id: str, **changes: object) -> AssetConfig | DebtConfig:
+    """Change fields of one item (never its id), with the same checks as when adding; `until` must not be before
+    `since` nor in the future. ValueError when the item is unknown or a change is invalid; the file is then as it
+    was."""
+    items = _editable(path)
+    found, index = _find(items, item_id)
+    old = found[index]
+    if unknown := sorted(set(changes) - (set(type(old).model_fields) - {"id"})):
+        raise ValueError(f"tych pól nie można zmienić: {', '.join(unknown)}")
+    item = _build(type(old), {**old.model_dump(), **changes})
+    _check_change(items, item, {key for key in changes if getattr(item, key) != getattr(old, key)})
+    found[index] = item
+    _save(path, items)
+    return item
+
+
+def remove_item(path: Path, values_path: Path, item_id: str) -> int:
+    """Delete an item and all its amounts; debts linked to it lose the link. Returns how many amounts went."""
+    items = _editable(path)
+    found, index = _find(items, item_id)
+    removed = _remove_amounts(values_path, item_id)
+    del found[index]
+    items.debts = [d.model_copy(update={"asset_id": None}) if d.asset_id == item_id else d for d in items.debts]
+    _save(path, items)
+    return removed
+
+
+def _remove_amounts(path: Path, item_id: str) -> int:
+    """Drop the rows of one item and nothing else: rows with mistakes of other items stay as they are."""
+    if not path.exists():
+        return 0
+    text = path.read_text(encoding="utf-8-sig")
+    delimiter = dialect(text)
+    rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    if not rows or "item_id" not in rows[0]:
+        return 0
+    column = rows[0].index("item_id")
+    kept = [r for i, r in enumerate(rows) if i == 0 or len(r) <= column or r[column].strip() != item_id]
+    if removed := len(rows) - len(kept):
+        buffer = io.StringIO()
+        csv.writer(buffer, delimiter=delimiter, lineterminator="\n").writerows(kept)
+        path.write_text(buffer.getvalue(), encoding="utf-8")
+    return removed
+
+
+# ---------------------------------------------------------------------------------------- amounts
+
+
+def check_amount(item_id: str, day: date, amount: Decimal, ids: set[str], today: date | None = None) -> str | None:
+    """Why an amount is invalid, or None: a known item, not in the future, not negative."""
+    if item_id not in ids:
+        return f"pozycja {item_id} jest nieznana; dodaj ją na stronie Majątek albo w data/config/assets.yaml"
+    if today is not None and day > today:
+        return f"data {day:%d.%m.%Y} jest w przyszłości"
+    if amount < 0:
+        return "kwota nie może być ujemna (saldo długu wpisz jako liczbę dodatnią)"
+    return None
+
+
+def _parse_amount(text: str) -> Decimal:
+    try:
+        return parse_balance(text)
+    except ValueError:
+        raise ValueError(f"kwota {text!r} nie jest liczbą") from None
+
+
+def parse_amounts(text: str, name: str, ids: set[str], today: date | None = None) -> AmountsResult:
+    """Parse the text of an amounts CSV. A second row for the same item and day is an error (the later is skipped)."""
+    result = AmountsResult()
+    reader = csv.DictReader(io.StringIO(text), delimiter=dialect(text))
+    if missing := [c for c in AMOUNT_COLUMNS[:3] if c not in (reader.fieldnames or [])]:
+        result.errors.append(f"{name}: brak kolumn {missing}; oczekiwane: {','.join(AMOUNT_COLUMNS)}")
+        return result
+    seen: dict[tuple[str, date], int] = {}
+    for number, raw in enumerate(reader, start=1):
+        row = {k: (v or "").strip() for k, v in raw.items() if k}
+        if not any(row.values()):
+            continue
+        try:
+            item_id = row["item_id"]
+            if not item_id:
+                raise ValueError("brak item_id")
+            day = parse_date(row["date"], "data")
+            amount = _parse_amount(row["amount"])
+            if problem := check_amount(item_id, day, amount, ids, today):
+                raise ValueError(problem)
+            if (item_id, day) in seen:
+                raise ValueError(f"kwota pozycji {item_id} na dzień {day:%d.%m.%Y} jest już w wierszu "
+                                 f"{seen[(item_id, day)]}")
+        except ValueError as exc:
+            result.errors.append(f"{name}, wiersz {number}: {exc}. Wiersz pominięto.")
+            continue
+        seen[(item_id, day)] = number
+        result.amounts.append(Amount(number, item_id, day, amount, row.get("note", "")))
+    return result
+
+
+def read_amounts(path: Path, ids: set[str], today: date | None = None) -> AmountsResult:
+    if not path.exists():
+        return AmountsResult()
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return AmountsResult(errors=[f"{path.name}: plik nie jest zapisany w UTF-8. Zapisz go jako CSV UTF-8."])
+    return parse_amounts(text, path.name, ids, today)
+
+
+def append_amount(path: Path, item_id: str, day: date, amount: Decimal, note: str = "") -> None:
+    append_row(path, AMOUNT_COLUMNS, [item_id, day.isoformat(), f"{amount:f}", note])
+
+
+def check_table(rows: list[tuple[str | None, date | None, object, str]], ids: set[str], today: date | None = None
+                ) -> tuple[list[tuple[str, date, Decimal, str]], list[str]]:
+    """Validate a whole edited table (item id, day, amount, note), as `cash.check_table`. Nothing is written."""
+    clean, errors, seen = [], [], {}
+    for number, (item_id, day, amount, note) in enumerate(rows, start=1):
+        try:
+            if not item_id:
+                raise ValueError("wybierz pozycję")
+            if day is None:
+                raise ValueError("wpisz datę")
+            if amount is None or (isinstance(amount, float) and math.isnan(amount)):
+                raise ValueError("wpisz kwotę")
+            value = _parse_amount(str(amount))
+            if problem := check_amount(item_id, day, value, ids, today):
+                raise ValueError(problem)
+            if (item_id, day) in seen:
+                raise ValueError(f"ta sama pozycja i dzień co w wierszu {seen[(item_id, day)]}")
+        except ValueError as exc:
+            errors.append(f"Wiersz {number}: {exc}.")
+            continue
+        seen[(item_id, day)] = number
+        clean.append((item_id, day, value, (note or "").strip()))
+    return clean, errors
+
+
+def write_amounts(path: Path, rows: list[tuple[str, date, Decimal, str]]) -> None:
+    """Replace asset_values.csv with these rows, oldest first, keeping the file's separator."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=dialect(text) if text.strip() else ",", lineterminator="\n")
+    writer.writerow(AMOUNT_COLUMNS)
+    for item_id, day, amount, note in sorted(rows, key=lambda r: (r[1], r[0])):
+        writer.writerow([item_id, day.isoformat(), f"{amount:f}", note])
+    path.write_text(buffer.getvalue(), encoding="utf-8")
+
+
+def merge_upload(path: Path, text: str, name: str, ids: set[str], today: date | None = None
+                 ) -> tuple[AmountsResult, list[Amount]]:
+    """Validate an uploaded CSV against the saved file, as `cash.merge_upload`: (parse result, rows to append)."""
+    result = parse_amounts(text, name, ids, today)
+    existing = {(a.item_id, a.day) for a in read_amounts(path, ids).amounts}
+    fresh = []
+    for amount in result.amounts:
+        if (amount.item_id, amount.day) in existing:
+            result.errors.append(f"{name}, wiersz {amount.row}: kwota pozycji {amount.item_id} na dzień "
+                                 f"{amount.day:%d.%m.%Y} już jest w pliku. Wiersz pominięto.")
+        else:
+            fresh.append(amount)
+    return result, fresh

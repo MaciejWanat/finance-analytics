@@ -95,8 +95,8 @@ def rebuild() -> None:
 
 @main.command()
 @click.option("--keep-exports", is_flag=True, help="Keep the archived XTB exports (data/raw).")
-@click.option("--keep-manual", is_flag=True, help="Keep bonds.csv and cash_balances.csv.")
-@click.option("--keep-accounts", is_flag=True, help="Keep accounts.yaml and bond_series.yaml.")
+@click.option("--keep-manual", is_flag=True, help="Keep bonds.csv, cash_balances.csv and asset_values.csv.")
+@click.option("--keep-accounts", is_flag=True, help="Keep accounts.yaml, bond_series.yaml and assets.yaml.")
 @click.option("--market", is_flag=True, help="Also clear cached prices, FX rates and CPI.")
 @click.option("--backup", type=click.Path(dir_okay=False, path_type=Path), default=None,
               help="Write a zip backup of the data files here first.")
@@ -291,10 +291,13 @@ def ui(port: int, address: str, dev: bool, open_browser: bool) -> None:
 @click.option("--open/--no-open", "open_browser", default=True, show_default=True, help="Open a browser tab.")
 @click.option("--no-ui", is_flag=True, help="Only prepare the demo data.")
 def demo(port: int, open_browser: bool, no_ui: bool) -> None:
-    """Build the demo data directory from a synthetic XTB export, mock bonds and bank balances, then open the UI."""
+    """Build the demo data directory from a synthetic XTB export, mock bonds, bank balances and assets (flat, mortgage,
+    car, gold, PPK, plot), then open the UI."""
+    from finance_analytics.mock.assets import write_mock_assets
     from finance_analytics.mock.bonds import write_mock_bonds
     from finance_analytics.mock.cash import write_mock_cash
     from finance_analytics.mock.xtb_export import write_mock_export
+    from finance_analytics.sources.assets import assets_file, values_file
     from finance_analytics.sources.bonds import bonds_file
     from finance_analytics.sources.cash import cash_file
     from finance_analytics.sources.sync import import_xtb
@@ -312,6 +315,7 @@ def demo(port: int, open_browser: bool, no_ui: bool) -> None:
     _prepare(settings)
     write_mock_bonds(bonds_file(settings.manual_dir))  # synthetic purchases, only ever in the demo directory
     write_mock_cash(settings.accounts_file, cash_file(settings.manual_dir))  # two mock bank accounts
+    write_mock_assets(assets_file(settings.config_dir), values_file(settings.manual_dir))  # mock "Majątek" items
     import_xtb(export, settings)
     _report_sync(run_sync(settings, force=True))
     click.echo(f"Demo data directory: {settings.data_dir} (synthetic data only)")

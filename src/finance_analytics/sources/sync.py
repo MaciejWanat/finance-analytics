@@ -23,6 +23,7 @@ import yaml
 
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
+from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources import bonds as bond_files
 from finance_analytics.sources import cash as cash_files
 from finance_analytics.sources import instruments as instrument_files
@@ -43,7 +44,7 @@ from finance_analytics.sources.xtb.parser import (
 )
 
 PROJECTION_TABLES = (
-    "cash_snapshots", "bond_lots", "bond_rates", "bond_series", "bond_reference_rate",
+    "wealth_amounts", "wealth_items", "cash_snapshots", "bond_lots", "bond_rates", "bond_series", "bond_reference_rate",
     "import_issues", "cash_ledger", "positions", "instruments", "accounts", "source_files",
 )
 YAHOO_SUFFIX = {".US": "", ".UK": ".L", ".DE": ".DE", ".PL": ".WA"}  # XTB suffix -> Yahoo suffix
@@ -265,6 +266,8 @@ def _source_state(settings: Settings) -> dict[str, tuple[str, int]]:
     if cash_path.exists():
         state[cash_path.relative_to(settings.data_dir).as_posix()] = (_sha256(cash_path),
                                                                       cash_files.CASH_PARSER_VERSION)
+    for path in _wealth_sources(settings):
+        state[path.relative_to(settings.data_dir).as_posix()] = (_sha256(path), asset_files.ASSETS_PARSER_VERSION)
     for name in bond_files.RESOURCE_FILES:  # shipped with the app: a new version re-syncs
         state[f"{RESOURCE_PREFIX}{name}"] = (hashlib.sha256(bond_files.resource_bytes(name)).hexdigest(),
                                              bond_files.BONDS_PARSER_VERSION)
@@ -277,6 +280,12 @@ RESOURCE_PREFIX = "resources/"
 def _bond_sources(settings: Settings) -> list[Path]:
     """The user's bond files that exist: purchases and series overrides."""
     candidates = [bond_files.bonds_file(settings.manual_dir), bond_files.series_overrides_file(settings.config_dir)]
+    return [path for path in candidates if path.exists()]
+
+
+def _wealth_sources(settings: Settings) -> list[Path]:
+    """The files of "Majątek" that exist: the items and their amounts (D-144)."""
+    candidates = [asset_files.assets_file(settings.config_dir), asset_files.values_file(settings.manual_dir)]
     return [path for path in candidates if path.exists()]
 
 
@@ -317,6 +326,7 @@ def sync(settings: Settings, *, force: bool = False) -> SyncResult:
             _write(conn, settings, accounts, parsed, result)
             _write_bonds(conn, settings, accounts, series, lots, result)
             _write_cash(conn, settings, accounts, result)
+            _write_wealth(conn, settings, result)
     return result
 
 
@@ -414,6 +424,48 @@ def _write_cash(conn, settings: Settings, accounts, result: SyncResult) -> None:
         "VALUES (?, ?, ?, ?, ?, ?)",
         [(s.account_id, s.day.isoformat(), float(s.balance), s.note or None, s.row, file_id)
          for s in parsed.snapshots],
+    )
+
+
+def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
+    """Assets and debts from assets.yaml and their dated amounts from asset_values.csv (D-144)."""
+    now = datetime.now(UTC).replace(microsecond=0).isoformat()
+    items_path = asset_files.assets_file(settings.config_dir)
+    values_path = asset_files.values_file(settings.manual_dir)
+    items = asset_files.load_items(items_path)
+    amounts = asset_files.read_amounts(values_path, items.ids, date.today())
+    file_ids = {}
+    for path in _wealth_sources(settings):
+        kind, rows = (("config", {"wealth_items": len(items.ids)}) if path == items_path
+                      else ("manual_assets", {"wealth_amounts": len(amounts.amounts)}))
+        file_ids[path] = conn.execute(
+            "INSERT INTO source_files (kind, path, sha256, parser_version, imported_at, rows_json) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (kind, path.relative_to(settings.data_dir).as_posix(), _sha256(path), asset_files.ASSETS_PARSER_VERSION,
+             now, json.dumps(rows)),
+        ).lastrowid
+    for path, errors in ((items_path, items.errors), (values_path, amounts.errors)):
+        for message in errors:
+            conn.execute(
+                "INSERT INTO import_issues (source_file_id, account_id, severity, message) "
+                "VALUES (?, NULL, 'error', ?)",
+                (file_ids.get(path), message),
+            )
+            result.errors.append(message)
+    # Assets first: a debt's linked_id refers to one.
+    rows = [(a.id, "asset", a.name, a.kind, a.currency, float(a.share / 100), a.since and a.since.isoformat(),
+             a.until and a.until.isoformat(), None, a.note or None) for a in items.assets]
+    rows += [(d.id, "debt", d.name, None, d.currency, float(d.share / 100), None, None, d.asset_id, d.note or None)
+             for d in items.debts]
+    conn.executemany(
+        "INSERT INTO wealth_items (id, side, name, kind, currency, share, since, until, linked_id, note) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
+    conn.executemany(
+        "INSERT INTO wealth_amounts (item_id, date, amount, note, row_no, source_file_id) VALUES (?, ?, ?, ?, ?, ?)",
+        [(a.item_id, a.day.isoformat(), float(a.amount), a.note or None, a.row, file_ids.get(values_path))
+         for a in amounts.amounts],
     )
 
 

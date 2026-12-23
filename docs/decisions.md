@@ -38,6 +38,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | R-019 | Near the end of the year, show what is worth selling to pay less capital-gains tax under Polish rules (PIT-38), and until when. | 2026-12-16 |
 | R-020 | The app runs well on a small computer (Raspberry Pi 3 Model B, 1 GB of memory): short loads and little CPU while a page stays open, with the same numbers, at the redraw pace the user sets and with every setting, the price stream every second included. | 2026-12-16 |
 | R-021 | Turn the gap to a model portfolio (D-116) into a plan the user can carry out: which instrument to buy or sell, on which account, for how much and about how many shares, for a transfer, buying only, or a deposit. Offline, from the data the app already has (R-015). | 2026-12-22 |
+| R-022 | Show everything the user owns on one page, minus debts: the portfolio, property first of all, land, cars and other assets. Every kind of property, land and car can be valued by hand or automatically from public prices, updated about once a month, and every automatic value says how far it can be trusted. Details in D-143 to D-147. | 2026-12-23 |
 
 ---
 
@@ -1493,6 +1494,9 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 | Q-011 | Can a position pointed at in XTB's mobile app be closed in part (D-112)? SII says only whole (2026); XTB's pages do not say. | Open: the user looks at the closing screen of a newer position in the app. If it can, every position becomes divisible in `tax_plan.units`. |
 | Q-012 | "The account holding most of an instrument" (D-123): by value or by number of shares, when it lies on several accounts with different currencies? | Open: decided on the first run on the demo data. |
 | Q-013 | Can XTB place an order on an instrument in a currency other than the account's from a PLN account without an extra step (D-123 notes the conversion cost)? | Open: the user looks at the order screen in xStation. |
+| Q-014 | Do Otomoto's terms allow a private user's app to read a public list of offers about once a month (D-146)? robots.txt allows the list pages and disallows `/api/` and `/ajax/`; the terms page on pomoc.otomoto.pl did not load for the check. | Open: the user reads the terms. Until then a car uses the Eurostat fallback. |
+| Q-015 | GUS BDL medians per county (`P3793` quarterly, `P3787` yearly): the variable ids for the secondary market and the area brackets, and how late a quarter appears. | Open: the API lists the subjects but refused the list of variables with its limit (100 requests in 15 minutes) every time on 2026-12-23. Check before building D-145. |
+| Q-016 | Farmland prices by voivodeship and soil class (D-146): where is the official GUS or ARiMR table, in what format and how often? | Open: known only from articles. If it cannot be fetched, the change over time comes from the county medians of the RCN, with a lower confidence. |
 
 ---
 
@@ -1573,6 +1577,32 @@ Public data sources:
     - FFP32 (2026-10-21): the target of the market part of his retirement portfolio is 50 % inflation-indexed retail bonds, 30 % developed markets, 5 % emerging markets and 15 % gold, as in "Emerytura Marcina". The emergency fund and the rented flats are outside it.
     - FFP07 (2021-04-12): 50 / 15 / 20 / 15, with developed 15 % and emerging 20 %.
     - "W co zainwestować 100 000 zł, a w co 10 000 zł?" (2026-12-14): global equities and EDO, mixed by the fall one can bear; no fixed profiles.
+
+- **Property, land and car prices, checked 2026-12-23 (R-022, D-145, D-146):**
+  - **RCN** (Rejestr Cen Nieruchomości, the public register of prices from notarial deeds, free since 2026-02-13): WFS 2.0 at `mapy.geoportal.gov.pl/wss/service/rcn`, no key, layers `ms:lokale`, `ms:budynki`, `ms:dzialki`, `ms:powiaty`. Filter on `TERYT` (county) and `DOK_DATA` (date of the deed), paging with `count` and `startIndex`. 5 000 flats are about 13 MB of GML in 2 s.
+    - A flat has price, usable area, rooms, floor, primary or secondary market, share, kind of sale and a point (EPSG:2180). There is **no standard of finish and no year of construction**.
+    - `LOK_ID_LOKALU` starts with the cadastral unit and area (`126104_9.0030`). `uldk.gugik.gov.pl` gives their names: readable ones in most cities checked, only codes in Warszawa, Kraków and Łódź, whose units are the districts (18, 4 and 5).
+    - It also holds the notary's name and often the address. Neither is needed.
+    - Traps: `LOK_CENA_BRUTTO` empty for about half of the flats in one city and all of them in another (then `NIER_CENA_BRUTTO`); dates up to the year 9200; the last one to three months incomplete; the market not marked before 2025 in one city; whole years missing in others; one city of eight (Gdańsk) returned nothing; the area of a plot in hectares in some counties and in m² in others; the usable area of a house filled for 0–6 %.
+  - **GUS BDL** (`bdl.stat.gov.pl/api/v1`): quarterly median per m² of market sales by county from 2010, subject `P3793` (Q-015).
+  - **Eurostat** (`ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/`), no key: `prc_hicp_minr`, `coicop18=CP07112`, used cars in Poland, monthly from 2014-12 to 2026-11 (−10 % since 2025-12); `prc_hpi_q`, `purchase=DW_EXST`, existing dwellings in Poland, quarterly from 2010 to 2026-Q2.
+  - **Not used:** developers' price lists on dane.gov.pl (about 15 800 datasets in json, xlsx and xml; only new flats, only asking prices); nbp.pl (refuses automated access, as in Q-009); property portals (no official API found); AutoScout24 and Autoplac (robots.txt disallows their search results or offers); CEPiK (make, model and year, but no prices). The government's Portal DOM had no confirmed start; look again later.
+  - **Measured errors.** For a sold property, the median of the others against its price: half of the errors are below "typical", one in five is above the last column. "Known value" was checked on properties sold twice in 2018–2026, the first price moved by the county's median of flats.
+
+    | What | Method | Typical | One in five above | Sample |
+    |---|---|---|---|---|
+    | Flat | median, whole city | 16 % | 32 % | one city, 300 of 4 700 sales in a year |
+    | Flat | median, same area and size ±25 % | 14 % | 28 % | same |
+    | Flat | known value | 20–23 % | 32–40 % | two cities, about 9 000 pairs; many renovated in between, the second price mostly above the forecast |
+    | Garage | median price | 22–26 % | 55–56 % | two cities, 42 and 111 sales |
+    | Commercial premises | median per m² | 19–25 % | 47–61 % | two cities, 58 and 65 sales |
+    | House | known value | 24 % | 48 % | one city, 154 pairs, buildings of every kind |
+    | Building plot | median per m² | 36–59 % | 72–208 % | four counties |
+    | Building plot | known value | 24–31 % | 54–64 % | two cities, plots of every kind |
+    | Farmland from 1 ha | median per ha | 26–34 % | 55–69 % | three farming counties |
+    | Farmland from 1 ha | median per ha | 64–86 % | 85 % and more | three counties near a large city or in the mountains |
+
+  - **Noise of a monthly median:** flats of 40–65 m² in one cadastral area moved by 7–15 % a month with one month of sales, by 2–5 % with three; the whole city with three months by about 1 %.
 
 ### D-119 `Stocks/ETF sale` and `Custody fee` cash operations
 - **Date:** 2026-12-19 · **Status:** Accepted (Q-006 progress)
@@ -1817,3 +1847,85 @@ Public data sources:
 - **Alternatives:** the app's tile in % of all cores too: directly comparable, but it would stay small however busy the app is (D-073). A list of the busiest programs: `top` does it better, and it would show other programs' names in a finance app. The number of threads moved under "Wątek cen na żywo", to keep four tiles: tried, but the user wanted the tile kept and all of them narrower.
 - **Consequences:** psutil now also reads the system's CPU counters, still only locally (R-015). In a container the figure is normally the host's, which is what the question is about. Waiting for the disk (iowait) is not counted as CPU.
 - **Testing:** the split, its levels and the unchanged level of the app in `tests/test_diagnostics.py`; the tiles and the line under them in `tests/test_ui_layer.py`; in the browser on the demo.
+
+### D-143 "Majątek": net worth on its own page
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); step 1 built (D-148), steps 2 to 4 not yet
+- **Context:** the user wants one page with everything they own, property above all. Agreed in an interview (`/grill-me`). A flat worth many times the portfolio would hide every investment result if it entered the existing pages.
+- **Decision:**
+  - **Net worth** = the value of the whole portfolio (XTB, bonds, bank cash) + property, land, cars, physical gold, PPK/PPE/OFE and "Inne" − debts. Every item and every debt has the user's share in %, 100 by default, and only that share counts.
+  - **Only on this page.** Portfel, Zwroty, the S&P 500 comparison, the model portfolios and the rest compute exactly as before. The page comes right after Portfel in "Analiza".
+  - **Layout:** tiles "Majątek netto" (with the part that is estimated), "Aktywa", "Długi", "Zmiana w okresie"; the chart over time ("Netto" as a line, "Skład" as stacked bars with debts below zero); the share bar; the table of items with value, range, confidence and source; the forms.
+  - **"Okres"** works as on Portfel and drives every tile and the chart. It offers 1M to "Maks." (no 1D and 1T, because most items change once a month) and opens on "Maks.".
+  - **"Zmiana w okresie" is split** into four parts that add up to it exactly: the result of the investments (as on Portfel, D-103); the change of valuations (property, land, cars, gold, currencies of bank accounts and debts); debt repaid; and the rest, money saved or spent. New borrowing counts in the rest, against what it paid for.
+- **Testing:** by hand: a flat for 800 000 zł bought with 300 000 zł from the bank and a loan of 500 000 zł changes nothing on that day, in the sum and in each part; a repayment of 2 500 zł with 1 000 zł of capital gives +1 000 zł "debt repaid" and −2 500 zł in the rest.
+- **Not in scope:** tax on a sale, a loan schedule, rent and running costs, returns (TWR, XIRR) on property.
+- **Order of building:** (1) the page with values by hand, debts and history; (2) flats with their measured error; (3) garages, premises, houses, land, gold and cars on the Eurostat index; (4) Otomoto, if Q-014 allows. Each step leaves the app runnable.
+
+### D-144 Items, values and debts of "Majątek" in files
+- **Date:** 2026-12-23 · **Status:** Accepted (R-011, R-022; follows D-002 and D-027); built for values by hand (D-148), the fields of automatic valuation not yet
+- **Decision:**
+  - **Items** in `data/config/assets.yaml`: id, name, kind, share, "mam od", "sprzedane", the method of valuation, and what the kind needs (county, district, area, weight, make, model, year). **Dated amounts** in `data/manual/asset_values.csv`: known values of assets and balances of debts, with a note. Both are projected by `fa sync`, in its fingerprint, and offered with the other manual files on "Importy". Bad rows become import issues, never a crash.
+  - **Kinds:** flat, house, garage, commercial premises, building plot, farmland, car, physical gold, PPK/PPE/OFE, other. PPK/PPE/OFE and other have values by hand only; so do forests and other land, entered as "Inne".
+  - **By hand:** a value holds until the next one, like a bank balance (D-027).
+  - **Debts:** a balance holds until the next one; PLN, EUR, USD, GBP or CHF at the NBP rate of the day. A debt can be linked to an item. There is no schedule: rates, overpayments and variable interest would be a project of their own.
+  - **History:** an item is on the chart from "mam od" to "sprzedane", its value carried back by the market. When a linked debt has no balance that early, the page says that the net worth of that time is overstated.
+  - **Reminders** when a value or a balance by hand has grown old.
+- **Consequences:** the files hold private data and stay in the git-ignored `data/` (D-014). `fa demo` gets synthetic items.
+
+### D-145 Flats valued from the public register of prices
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022), not built yet; Q-015 to settle first
+- **Context:** the user wanted the median of similar flats by city, district, size, new building and standard. No open source knows the standard or the year of construction, and the district improves the estimate only a little (16 % → 14 %, see *Integrations research*).
+- **Decision:**
+  - **Source:** sales from the RCN, medians computed locally. Where the RCN has too few, the county median of GUS; as a last resort the Eurostat index for Poland. The page names the source and its month.
+  - **Compared with** free-market sales of whole flats on the **secondary market**, always, for new buildings too: that is where the owner would sell.
+  - **Level:** the median per m² of flats within ±25 % of the size over the last 12 complete months, in the chosen "Dzielnica lub okolica" when it has at least 15 of them, otherwise in the whole city. County and size are required, the district is optional, the address is never asked for.
+  - **Change over time:** once a month, by the median of the whole city over 3 complete months. Quarterly GUS medians carry it further back, where the RCN has gaps.
+  - **Known value** (optional: the purchase price, a valuation, one's own opinion, with its date) replaces the level and moves with the same index. It is how the standard and the age of the building enter. With several, the newest one before the day counts.
+- **Alternatives:** the district's own median over 3 months: jumps of 2–5 % a month by the mix of flats sold. A percentage for the standard: no honest source. The primary market for new flats: a drop on the day of switching, about a quarter in one city checked.
+- **Privacy (R-009, R-015):** the app always downloads the whole county, so only its code leaves the machine. Of each sale it keeps price, size, date, market and cadastral area; no names of notaries, no addresses. Online mode refreshes about once a month, offline only on request (D-031). Network code stays in `market/`.
+- **Consequences:** a new market cache table; the first download of a large city is some tens of MB, later only recent months, read again because deeds arrive late. It has to be read in pieces for a small computer (R-020).
+
+### D-146 Automatic values of the other items
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022), not built yet; Otomoto waits for Q-014, farmland prices for Q-016
+- **Context:** the user asked for both ways, by hand and automatic, for everything. Medians are useless for some kinds: the register has no size of houses, and building plots miss by 36–59 %.
+- **Decision:**
+
+  | Kind | Starts from | Moves with |
+  |---|---|---|
+  | Garage | county median price, or a known value | flats in the county |
+  | Commercial premises | county median per m², or a known value | flats in the county |
+  | House, building plot | a known value, required | flats in the county |
+  | Farmland | a known value; without one, the county median per ha, only where its measured typical error is at most about 35 % | farmland prices of the voivodeship, by soil class when given |
+  | Car | the median of Otomoto offers for make, model and year | the same, once a month |
+  | Physical gold | weight of pure gold × the NBP price (D-104) | the same |
+
+  - **Car without Otomoto** (terms not confirmed, no answer, too few offers): a known value × the Eurostat index of used cars × (1 − 12 %) a year for age, the 12 % editable per car. Published estimates of 48–60 % lost in five years mean 12–17 % a year. Example: 80 000 zł, a year later with the index at −10 %: 63 360 zł.
+  - **Otomoto** means asking prices, usually above the selling price; the page says so. Only ordinary list pages that robots.txt allows, at most once a month per car. Choosing this method sends make, model and year; the form says it before the first request.
+- **Alternatives:** a ready link to the offers and a value typed in by hand: the way out if Q-014 ends with "no". Farmland moved like building land: another market.
+- **Consequences:** a change of Otomoto's pages breaks that source; the car then falls back and the page says so.
+
+### D-147 Every automatic value shows how far to trust it
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022), not built yet
+- **Context:** the user wants people to know which figure can be trusted and by how much.
+- **Decision:**
+  - Each automatic value comes with a **range** and a **confidence** in words, e.g. "640 000 zł, zwykle 545–735 tys., pewność: średnia" for a typical error of 15 %.
+  - **The app measures the error itself**, on the sales it has downloaded for the user's county: the median of the others against each price in a sample, and for known values the properties sold twice. It is refreshed with the data. Fixed figures from a few cities would not fit other places and would grow old.
+  - **Where it cannot be measured** the page says so and gives the lowest confidence: a car on the Eurostat fallback, a county with too few sales. A car from Otomoto shows the spread of the offers, which is not an error against selling prices.
+  - Next to the total stands the part of the net worth that is estimated.
+- **Open details for the build:** the limits between the levels of confidence, and the wording of the tooltip, which has to say that half of the errors are larger than the range.
+- **Testing:** synthetic sales with a known spread give the expected error; too few sales give "nie da się zmierzyć".
+
+### D-148 "Majątek" step 1: the rules of values by hand
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022; settles details of D-143 and D-144)
+- **Context:** step 1 of D-143 is built: `sources/assets.py`, `portfolio/net_worth.py`, migration 0017 and `views/net_worth.py`. The build met cases the interview had not.
+- **Decision:**
+  - **Before the first amount** the first one is carried back, for assets to "mam od" and for a linked debt to the first day of its asset. The page names those items, and for a debt says that the net worth of that time is overstated. A debt without a link starts with its first balance.
+  - **Sale:** an item is not held on the day "sprzedane", like a closed lot (D-019). An amount dated on that day is the price it was sold for and counts on the last day held, so a gap to the last value is a change of valuation, not money saved. Later amounts are ignored.
+  - **Repaid debt** is a balance of 0; the debt does not end with its asset. A flat sold for 800 000 zł, of which 300 000 zł repays the loan, gives +300 000 zł "debt repaid" and −300 000 zł in the rest.
+  - **Result of the investments** is measured as on Portfel, without bank accounts and from the first deposit (D-126). When the period starts on that very day, "Zmiana w okresie" counts from the deposit too, so it can differ from the chart by that day's result.
+  - **An item that cannot be counted** (no amount, no NBP rate, no day held) is left out with a warning, never counted as 0. A debt whose asset is missing in the file stays, without the link: dropping it would overstate the net worth.
+  - **`assets.yaml` with any error is never rewritten** by the app: a save would drop the entries it could not read.
+  - **Reminders:** a value older than 365 days, a balance older than 90.
+  - **NBP rates** are fetched from the first day an item is held; index prices are not, so an old flat does not download decades of them.
+- **Consequences:** paying into a PPK or buying more gold raises the item's value, so it shows as a change of valuation; the tooltip says so. Separate payments would need a cash flow per item, which step 1 does not have.
+- **Testing:** the cases of D-143 and each rule above by hand (`tests/test_net_worth.py`), and the four parts against the total over random periods.

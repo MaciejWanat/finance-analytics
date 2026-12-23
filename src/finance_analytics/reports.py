@@ -298,6 +298,46 @@ def cash_issues(db_path: Path) -> pd.DataFrame:
     )
 
 
+# ------------------------------------------------------------------------------ net worth (D-144)
+
+
+def wealth_items(db_path: Path) -> pd.DataFrame:
+    """Every asset and debt of "Majątek", assets first; share as a fraction, linked_id: a debt's asset."""
+    df = _query(
+        db_path,
+        "SELECT id, side, name, kind, currency, share, since, until, linked_id, note FROM wealth_items "
+        "ORDER BY side, name",
+    )
+    for column in ("since", "until"):
+        df[column] = pd.to_datetime(df[column])
+    return df
+
+
+def wealth_amounts(db_path: Path) -> pd.DataFrame:
+    """Every saved value of an asset and balance of a debt, for the whole item, oldest first."""
+    df = _query(
+        db_path,
+        """
+        SELECT a.row_no, a.item_id, w.name, w.side, w.currency, a.date, a.amount, a.note
+        FROM wealth_amounts a JOIN wealth_items w ON w.id = a.item_id
+        ORDER BY a.date, w.name
+        """,
+    )
+    df["date"] = pd.to_datetime(df["date"])
+    return df
+
+
+def wealth_issues(db_path: Path) -> pd.DataFrame:
+    """Problems found in assets.yaml and asset_values.csv."""
+    return _query(
+        db_path,
+        """
+        SELECT i.severity, i.message FROM import_issues i JOIN source_files f ON f.id = i.source_file_id
+        WHERE f.kind = 'manual_assets' OR (f.kind = 'config' AND f.path = 'config/assets.yaml') ORDER BY i.id
+        """,
+    )
+
+
 def tax_wrappers(db_path: Path) -> dict[str, str | None]:
     """Account id -> IKE, IKZE or None (D-100)."""
     df = _query(db_path, "SELECT id, tax_wrapper FROM accounts")

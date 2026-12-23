@@ -760,4 +760,96 @@ G: dict[str, str] = {
         "kolejność. Różnica w grupach to porównanie akcji, obligacji, złota i surowców oraz "
         "gotówki; różnica w klasach uwzględnia też podział wewnątrz grup."
     ),
+    # --- net worth (Majątek, D-143) ----------------------------------------------------------
+    "wealth_periods": (
+        "1M: ostatni miesiąc. 3M: trzy miesiące. YTD: od początku bieżącego roku. 1R: ostatni rok. 3L: trzy lata. "
+        "Maks.: cała historia. Okres dotyczy kafelków, zmiany i wykresu; składniki i pasek poniżej są na dziś."
+    ),
+    "wealth_net": (
+        "Wszystko, co masz (portfel i pozostałe składniki, w Twoich udziałach), minus to, co jesteś winien. "
+        "Wartość na koniec wybranego okresu; pod spodem zmiana w tym okresie."
+    ),
+    "wealth_assets": (
+        "Portfel (inwestycje i gotówka) oraz nieruchomości, ziemia, samochody i inne składniki, każdy w Twoim "
+        "udziale, bez odejmowania długów."
+    ),
+    "wealth_debts": (
+        "Ile jeszcze jesteś winien: salda kredytów i pożyczek w Twoim udziale. Wzrost długu jest pokazany na "
+        "czerwono, spłata na zielono."
+    ),
+    "wealth_change": (
+        "O ile zmienił się majątek netto od początku wybranego okresu. Obejmuje też pieniądze, które odłożyłeś "
+        "albo wydałeś, więc to nie jest zysk z inwestycji. Procent liczony od majątku netto z początku okresu."
+    ),
+    "wealth_investments": (
+        "Ile zarobiły (+) albo straciły (−) same inwestycje, tak jak na stronie Portfel: zmiana wartości bez "
+        "Twoich wpłat i wypłat, bez kont bankowych."
+    ),
+    "wealth_valuations": (
+        "O ile więcej (+) albo mniej (−) warte są rzeczy, które miałeś przez cały czas: mieszkania, ziemia, "
+        "samochody, złoto. Także różnice kursowe na kontach bankowych i długach w obcej walucie. Dopłaty do PPK "
+        "i dokupione złoto też są tutaj, bo podnoszą wartość składnika."
+    ),
+    "wealth_repaid": (
+        "O ile spadły salda Twoich długów, czyli spłacony kapitał. Pieniądze, które na to poszły, razem z odsetkami, "
+        "są z minusem w części „Pozostałe”."
+    ),
+    "wealth_rest": (
+        "Pieniądze odłożone (+) albo wydane (−): wpłaty na rachunki, zmiany sald w bankach, kupno i sprzedaż "
+        "rzeczy. Liczy się tu też nowy dług, obok tego, na co poszedł."
+    ),
+    "wealth_over_time": (
+        "Majątek netto dzień po dniu albo jego skład. Wartość każdego składnika obowiązuje do kolejnego wpisu, "
+        "więc między wpisami linia stoi."
+    ),
+    "wealth_view": (
+        "Netto: jedna linia, aktywa minus długi. Skład: słupki z częściami majątku na koniec każdego dnia, "
+        "tygodnia lub miesiąca; długi są pod zerem."
+    ),
+    "wealth_composition": (
+        "Z czego składają się dziś Twoje aktywa, czyli wszystko, co masz, przed odjęciem długów. Liczą się tylko "
+        "Twoje udziały."
+    ),
+    "wealth_kind": (
+        "Rodzaj składnika. Od niego zależy, do której części majątku należy."
+    ),
+    "wealth_name": (
+        "Twoja nazwa składnika albo długu, np. „Mieszkanie na Polnej”. Musi być inna niż pozostałe."
+    ),
+    "wealth_currency": (
+        "Waluta, w której wpisujesz wartość albo saldo. Na złote przelicza ją kurs NBP z danego dnia."
+    ),
+    "wealth_share": (
+        "Jaka część należy do Ciebie, np. 50% przy wspólnym mieszkaniu. Do majątku wlicza się tylko ta część."
+    ),
+    "wealth_since": (
+        "Od kiedy to masz. Puste: od dnia pierwszej wpisanej wartości. Przed pierwszą wartością aplikacja "
+        "przyjmuje ją także dla wcześniejszych dni."
+    ),
+    "wealth_until": (
+        "Dzień sprzedaży. Od tego dnia składnik nie liczy się do majątku, a w przeszłości zostaje. Cenę sprzedaży "
+        "możesz zapisać jako wartość z tą datą. Puste: nadal go masz."
+    ),
+    "wealth_linked": (
+        "Rzecz, na którą jest ten dług, np. mieszkanie przy kredycie hipotecznym. Dług liczy się wtedy od "
+        "pierwszego dnia tej rzeczy."
+    ),
+    "wealth_value": (
+        "Twoja część wartości przeliczona na złote po kursie NBP. Długi są ze znakiem minus."
+    ),
+    "wealth_amount": (
+        "Wartość całej rzeczy albo całe saldo długu, nie Twoja część: udział aplikacja policzy sama. W walucie "
+        "składnika."
+    ),
+    "wealth_date": (
+        "Dzień, którego dotyczy kwota. Obowiązuje do kolejnego wpisu."
+    ),
+    "wealth_status": (
+        "Kiedy warto wpisać nową kwotę: wartość rzeczy starsza niż rok albo saldo długu starsze niż 90 dni to "
+        "„nieaktualne”."
+    ),
+    "wealth_edit": (
+        "Wszystkie wpisane wartości i salda. Zmieniasz komórki, dodajesz wiersz na dole, usuwasz zaznaczony ikoną "
+        "kosza. „Zapisz zmiany” sprawdza całą tabelę i nadpisuje plik asset_values.csv. Kwoty z kropką (12345.67)."
+    ),
 }

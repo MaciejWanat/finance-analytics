@@ -16,6 +16,7 @@ from pathlib import Path
 
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
+from finance_analytics.sources.assets import assets_file, values_file
 from finance_analytics.sources.bonds import bonds_file, series_overrides_file
 from finance_analytics.sources.cash import cash_file
 from finance_analytics.sources.sync import SyncResult, sync
@@ -29,8 +30,8 @@ MARKET_TABLES = (
 @dataclass(frozen=True)
 class ResetChoice:
     exports: bool = True  # data/raw: archived broker exports
-    manual: bool = True  # data/manual: bonds.csv, cash_balances.csv
-    accounts: bool = True  # data/config/accounts.yaml and bond_series.yaml
+    manual: bool = True  # data/manual: bonds.csv, cash_balances.csv, asset_values.csv
+    accounts: bool = True  # data/config/accounts.yaml, bond_series.yaml and assets.yaml
     market: bool = False  # cached prices, FX rates, CPI (public; can be downloaded again)
 
 
@@ -51,9 +52,11 @@ def files_for(settings: Settings, choice: ResetChoice) -> list[Path]:
     if choice.exports and settings.raw_dir.exists():
         paths += sorted(p for p in settings.raw_dir.rglob("*") if p.is_file())
     if choice.manual:
-        paths += [p for p in (bonds_file(settings.manual_dir), cash_file(settings.manual_dir)) if p.exists()]
+        manual = (bonds_file(settings.manual_dir), cash_file(settings.manual_dir), values_file(settings.manual_dir))
+        paths += [p for p in manual if p.exists()]
     if choice.accounts:
-        paths += [p for p in (settings.accounts_file, series_overrides_file(settings.config_dir)) if p.exists()]
+        config = (settings.accounts_file, series_overrides_file(settings.config_dir), assets_file(settings.config_dir))
+        paths += [p for p in config if p.exists()]
     return [p for p in paths if _inside(p, settings.data_dir)]
 
 

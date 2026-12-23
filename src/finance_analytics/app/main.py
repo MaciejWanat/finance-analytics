@@ -32,6 +32,7 @@ st.set_page_config(
 pages = {
     "Analiza": [
         st.Page("views/portfolio.py", title="Portfel", icon=":material/monitoring:", default=True),
+        st.Page("views/net_worth.py", title="Majątek", icon=":material/real_estate_agent:"),
         st.Page("views/returns.py", title="Zwroty", icon=":material/trending_up:"),
         st.Page("views/compare.py", title="Porównanie", icon=":material/stacked_line_chart:"),
         st.Page("views/model_portfolios.py", title="Portfele modelowe", icon=":material/balance:"),

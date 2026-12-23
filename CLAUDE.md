@@ -46,7 +46,7 @@ fa init            # data/ dirs, DB migrations, enables the privacy pre-commit h
 fa ui              # Streamlit UI on http://localhost:8501 (applies migrations first, and syncs if any ran)
 fa ui --dev        # plus auto-rerun on save and developer pages (style preview on synthetic data)
 fa ui --no-open --address 0.0.0.0   # open to the home network, no password (D-107); localhost by default
-fa demo [--no-ui]  # data-demo/ from a synthetic export, mock bond purchases and mock bank balances, then the UI on it
+fa demo [--no-ui]  # data-demo/ from a synthetic export, mock bond purchases, bank balances and assets, then the UI on it
 fa mock-xtb [OUT_DIR]   # synthetic xStation export (default xtb_export in the demo directory)
 fa import xtb <folder|zip>  # archive an export (folder, xStation zip or .xlsx) into data/raw/xtb and sync
 fa import inbox         # import new exports from the inbox folder set on Ustawienia (D-028)
@@ -77,12 +77,13 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0016_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0017_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
     - `bonds.py` for `manual/bonds.csv`, `config/bond_series.yaml` and the shipped series files (D-026);
     - `cash.py` for `manual/cash_balances.csv` (bank balances, D-027);
+    - `assets.py` for `config/assets.yaml` and `manual/asset_values.csv` (items, values and debts of "Majątek", D-144);
     - `instruments.py`: asset class of an instrument (D-040, crypto D-118), its US twin (D-113) and its model class (D-116): rules plus
       `config/instruments.yaml` overrides;
     - `model_portfolios.py`: the model portfolios shipped in `resources/model_portfolios.yaml` and the user's own in
@@ -91,7 +92,7 @@ report, never from memory.
     - `inbox.py`: the XTB inbox folder (D-028);
     - `sync.py` for import, rebuild (fingerprint of every source file) and reconciliation.
   - `reports.py`: read-only queries for the UI.
-  - `mock/`: synthetic data generators (XTB export, demo bond purchases, demo bank balances).
+  - `mock/`: synthetic data generators (XTB export, demo bond purchases, demo bank balances, demo assets and debts).
   - `resources/`: public data shipped with the app (bond series parameters, official bond rates, NBP
     reference rate history), built from official sources (D-026), and the published model portfolios (D-116). The only
     CSVs allowed in the repo.
@@ -119,6 +120,7 @@ report, never from memory.
     - `attribution.py`: the PLN return split into prices × currencies × other (D-023).
     - `slicing.py`: a filtered part of the portfolio (asset classes, instruments) with its own flows (D-085).
     - `dividends.py`: dividends in PLN at NBP D-1 and the PIT-38 estimate (D-024).
+    - `net_worth.py`: "Majątek": the net worth of each day (investments, bank accounts, assets and debts, each at its share), and the four parts of its change (D-143).
     - `inflation.py`: price level from CPI, real returns, value in today's złoty (D-025).
     - `bonds.py`: treasury bonds: interest periods, rates, daily value, coupons, early redemption (D-026).
     - `scenarios.py`: "Co by było, gdyby…" section A: the same flows in other investments, per account (D-099, D-105).
@@ -131,7 +133,7 @@ report, never from memory.
 - `src/finance_analytics/app/`: thin Streamlit UI, in Polish. Shipped inside the package as data files (every file must
   match `[tool.setuptools.package-data]`, a test checks it); `fa ui` runs Streamlit from this folder so its
   `.streamlit/config.toml` (theme, privacy settings, D-011) applies. Its modules import each other as `ui.*`.
-  - `main.py`: navigation (Analiza: Portfel, Zwroty, Porównanie, Portfele modelowe, Co by było, gdyby…, Optymalizacja podatkowa, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
+  - `main.py`: navigation (Analiza: Portfel, Majątek, Zwroty, Porównanie, Portfele modelowe, Co by było, gdyby…, Optymalizacja podatkowa, Dywidendy, Obligacje, Gotówka; Dane: Importy, Dane rynkowe;
     Aplikacja: Ustawienia; Deweloper with `--dev`) and the sidebar fragment (inbox check, online refresh, mode badge).
   - `views/`: one page per file. `returns.py` keeps its figures too (D-135): a new input must join its `VIEW_KEY`.
   - `ui/`: the design layer. Pages build everything through it:
