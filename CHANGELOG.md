@@ -26,6 +26,8 @@ All notable changes to this project are listed here. The format follows
 - Ustawienia, "Zużycie zasobów": a tile with the CPU of the whole computer, split into this app and other programs, so
   on a shared machine (a Raspberry Pi) you can see which one is busy. The tile with the app's own CPU, "Procesor
   (1 rdzeń)", is now called "Procesor: aplikacja" (D-142).
+- `start.bat` and `start-demo.bat` for Windows: a double click starts the app on your own data (port 8501) or on the
+  synthetic demo data (port 8502). When it already runs, they only open the page.
 
 ### Fixed
 
