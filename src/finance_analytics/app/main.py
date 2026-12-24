@@ -55,7 +55,8 @@ if os.environ.get("FA_DEV") == "1":
         st.Page("views/style_preview.py", title="Podgląd stylu", icon=":material/palette:"),
     ]
 
-navigation = st.navigation(pages, position="sidebar")
+# Always expanded: with more than 12 pages Streamlit would hide the last ones behind an English "View N more".
+navigation = st.navigation(pages, position="sidebar", expanded=True)
 apply_global_styles()
 settings = get_settings()
 if message := st.session_state.pop("inbox_toast", None):

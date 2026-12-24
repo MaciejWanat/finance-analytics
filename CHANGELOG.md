@@ -28,6 +28,7 @@ All notable changes to this project are listed here. The format follows
   (1 rdzeń)", is now called "Procesor: aplikacja" (D-142).
 - `start.bat` and `start-demo.bat` for Windows: a double click starts the app on your own data (port 8501) or on the
   synthetic demo data (port 8502). When it already runs, they only open the page.
+- The menu always shows every page. "Importy", "Dane rynkowe" and "Ustawienia" are no longer hidden behind "View 3 more".
 
 ### Fixed
 
