@@ -16,12 +16,11 @@ from finance_analytics.portfolio.net_worth import (
     Change,
     WealthInputs,
     explain_change,
+    finishing_costs,
     load_wealth,
     value_net_worth,
     wealth_version,
 )
-from finance_analytics.portfolio.returns import opening_capital
-from finance_analytics.portfolio.slicing import without_accounts
 from finance_analytics.portfolio.valuation import value_portfolio
 from tests.test_valuation import make_inputs
 
@@ -74,17 +73,17 @@ def worth(inputs, end, v=NOTHING):
 
 def change(inputs, start, end, v=NOTHING, last=None) -> Change:
     """The change from `start` to `end` on a net worth up to `last` (default: `end`), checked to add up."""
-    result = explain_change(worth(inputs, last or end, v), v, BANKS, D(start), D(end))
+    result = explain_change(worth(inputs, last or end, v), D(start), D(end))
     assert parts(result).sum() == pytest.approx(result.total, abs=0.001)
     return result
 
 
 def parts(c: Change) -> np.ndarray:
-    return np.array([c.investments, c.valuations, c.repaid, c.rest])
+    return np.array([c.valuations, c.traded, c.repaid, c.borrowed])
 
 
 def row(c: Change) -> list[float]:
-    """total, investments, valuations, repaid, rest: to the grosz."""
+    """total, valuations, traded, repaid, borrowed: to the grosz."""
     return [round(x, 2) + 0.0 for x in (c.total, *parts(c))]
 
 
@@ -117,7 +116,7 @@ def test_an_amount_before_since_is_the_value_on_since():
     car = rows(worth(inputs, "2026-01-07"), "car")
     assert car.index[0] == D("2026-01-05")
     assert car["amount"].tolist() == [55_000, 55_000, 50_000] and not car["carried"].any()
-    assert row(change(inputs, "2026-01-05", "2026-01-07")) == [-5_000, 0, -5_000, 0, 0]
+    assert row(change(inputs, "2026-01-05", "2026-01-07")) == [-5_000, -5_000, 0, 0, 0]
 
 
 def test_the_price_of_the_sale_counts_on_the_last_day_held():
@@ -185,88 +184,57 @@ def test_parts_sum_to_the_net_worth_every_day():
     assert (nw.portfolio + 0).tolist() == [0] + [5_000] * 7
 
 
+def test_the_things_leave_the_portfolio_and_the_debts_out():
+    v = portfolio("2026-01-10", bank=[("bank-pln", "2026-01-04", 5_000), ("bank-pln", "2026-01-07", 9_000)])
+    inputs = wealth(
+        [asset("flat"), asset("car", "car", until="2026-01-08"), asset("half", "plot", share=0.5),
+         debt("loan", linked="flat")],
+        [("flat", "2026-01-03", 500_000), ("flat", "2026-01-06", 510_000), ("car", "2026-01-05", 30_000),
+         ("car", "2026-01-07", 28_000), ("half", "2026-01-03", 80_000), ("loan", "2026-01-06", 200_000)])
+    nw = worth(inputs, "2026-01-10", v)
+    assert nw.things.tolist() == [540_000, 540_000, 570_000, 580_000, 578_000, 550_000, 550_000, 550_000]
+    # The flat gains 10 000, the car bought for 30 000 loses 2 000 and is sold for 28 000.
+    assert row(change(inputs, "2026-01-04", "2026-01-10", v)) == [10_000, 8_000, 2_000, 0, 0]
+    # The car was there at the start: only its sale is left.
+    assert row(change(inputs, "2026-01-05", "2026-01-10", v)) == [-20_000, 8_000, -28_000, 0, 0]
+    assert row(change(inputs, "2026-01-08", "2026-01-10", v)) == [0, 0, 0, 0, 0]
+
+
 # ---------------------------------------------------------------------------------- the change
 
 
-def test_buying_a_flat_with_a_loan_changes_nothing_and_a_payment_repays_its_capital():
+def test_a_flat_bought_with_a_loan_and_a_payment_of_its_capital():
     v = portfolio("2026-02-06", bank=[("bank-pln", "2026-01-05", 400_000), ("bank-pln", "2026-01-06", 100_000),
                                       ("bank-pln", "2026-02-06", 97_500)])
     inputs = wealth([asset("flat"), debt("loan", linked="flat")],
                     [("flat", "2026-01-06", 800_000), ("loan", "2026-01-06", 500_000),
                      ("loan", "2026-02-06", 499_000)])
-    assert row(change(inputs, "2026-01-05", "2026-01-06", v, "2026-02-06")) == [0, 0, 0, 0, 0]
-    # 2 500 leaves the bank, 1 000 of it is capital: 1 500 of interest is the whole change
-    assert row(change(inputs, "2026-02-05", "2026-02-06", v)) == [-1_500, 0, 0, 1_000, -2_500]
-    assert row(change(inputs, "2026-01-05", "2026-02-06", v)) == [-1_500, 0, 0, 1_000, -2_500]
+    for with_or_without in (v, NOTHING):  # the money in the bank is not in it
+        def of(start, end, value=with_or_without):
+            return row(change(inputs, start, end, value, "2026-02-06"))
 
-
-SHARES = {  # 10 shares bought at 100 with the first deposit; closes 105, 110, 108; 500 more paid in on the 7th
-    "ledger": [("2026-01-05", "DEPOSIT", 1_000), ("2026-01-05", "BUY", -1_000), ("2026-01-07", "DEPOSIT", 500)],
-    "lots": [("2026-01-05", None, 10, 100)],
-    "prices": [("2026-01-05", 105), ("2026-01-06", 110), ("2026-01-07", 108)],
-}
-
-
-def test_the_investments_from_their_first_day_are_measured_from_the_first_deposit():
-    v = portfolio("2026-01-07", **SHARES)  # worth 1 050, 1 100 and 1 080 + 500
-    none = wealth()
-    # 1 580 - 1 000 - 500 = 80, the whole profit (D-126); the close of the 5th would give 30
-    assert row(change(none, "2026-01-05", "2026-01-07", v)) == [580, 80, 0, 0, 500]
-    assert row(change(none, "2020-01-01", "2026-01-07", v)) == [580, 80, 0, 0, 500]  # before anything: the first day
-    assert row(change(none, "2026-01-05", "2026-01-05", v, "2026-01-07")) == [50, 50, 0, 0, 0]
-    assert row(change(none, "2026-01-06", "2026-01-07", v)) == [480, -20, 0, 0, 500]  # 1 580 - 1 100 - 500
-
-
-def test_a_start_before_the_investments_began():
-    v = portfolio("2026-01-07", **SHARES)
-    flat = wealth([asset("flat")], [("flat", "2026-01-01", 300_000), ("flat", "2026-01-06", 303_000)])
-    # The same 80 as from their first day; both deposits are money put in
-    assert row(change(flat, "2026-01-01", "2026-01-07", v)) == [4_580, 80, 3_000, 0, 1_500]
-    assert row(change(flat, "2026-01-01", "2026-01-04", v, "2026-01-07")) == [0, 0, 0, 0, 0]
-    # From their first day on: measured from the deposit, the flat from its close
-    assert row(change(flat, "2026-01-05", "2026-01-07", v)) == [3_580, 80, 3_000, 0, 500]
-
-
-def test_investments_without_a_first_deposit_start_with_their_first_close():
-    # An export that starts after the deposit: the 1 050 found on the first day are not a result.
-    v = portfolio("2026-01-07", lots=SHARES["lots"], prices=SHARES["prices"])
-    flat = wealth([asset("flat")], [("flat", "2026-01-01", 300_000)])
-    assert row(change(flat, "2026-01-01", "2026-01-07", v)) == [1_080, 30, 0, 0, 1_050]
-    assert row(change(flat, "2026-01-05", "2026-01-07", v)) == [30, 30, 0, 0, 0]
-
-
-def test_the_result_of_the_investments_is_the_one_of_portfel():
-    v = portfolio("2026-01-07", bank=[("bank-pln", "2026-01-02", 9_000), ("bank-pln", "2026-01-05", 8_000)], **SHARES)
-    invested = without_accounts(v, BANKS)
-    total = invested.total.reindex(v.total.index, fill_value=0.0)  # as portfolio_view
-    flows = invested.flows.set_index("date")["amount_pln"]
-    for start in ("2026-01-02", "2026-01-04", "2026-01-06"):
-        paid = flows[flows.index > D(start)].sum()
-        expected = total.iloc[-1] - opening_capital(total, flows, D(start)) - paid
-        assert change(wealth(), start, "2026-01-07", v).investments == pytest.approx(expected)
-    # 1 000 moved from the bank to the broker on the 5th: not saved, not spent
-    assert row(change(wealth(), "2026-01-02", "2026-01-06", v, "2026-01-07")) == [100, 100, 0, 0, 0]
+        assert of("2026-01-05", "2026-01-06") == [300_000, 0, 800_000, 0, -500_000]  # from nothing
+        assert of("2026-01-06", "2026-02-05") == [0, 0, 0, 0, 0]  # from the close of the first day
+        assert of("2026-02-05", "2026-02-06") == [1_000, 0, 0, 1_000, 0]  # the interest is not in it either
+        assert of("2020-01-01", "2026-02-06") == [301_000, 0, 800_000, 1_000, -500_000]
 
 
 def test_a_car_bought_and_sold_within_the_period_costs_its_loss_of_value():
-    v = portfolio("2026-01-10", bank=[("bank-pln", "2026-01-05", 60_000), ("bank-pln", "2026-01-06", 10_000),
-                                      ("bank-pln", "2026-01-09", 55_000)])
     items = [asset("car", "car", since="2026-01-06", until="2026-01-09")]
     bought = [("car", "2026-01-06", 50_000), ("car", "2026-01-08", 46_000)]
-    # Sold for 45 000 with a last value of 46 000: without the price the missing 1 000 is in the rest
-    assert row(change(wealth(items, bought), "2026-01-05", "2026-01-10", v)) == [-5_000, 0, -4_000, 0, -1_000]
-    sold = wealth(items, [*bought, ("car", "2026-01-09", 45_000)])
-    assert row(change(sold, "2026-01-05", "2026-01-10", v)) == [-5_000, 0, -5_000, 0, 0]
-    assert row(change(sold, "2026-01-08", "2026-01-09", v, "2026-01-10")) == [0, 0, 0, 0, 0]  # the day of the sale
-    assert row(change(sold, "2026-01-05", "2026-01-07", v, "2026-01-10")) == [0, 0, 0, 0, 0]
+    assert row(change(wealth(items, bought), "2026-01-05", "2026-01-10")) == [0, -4_000, 4_000, 0, 0]
+    sold = wealth(items, [*bought, ("car", "2026-01-09", 45_000)])  # the price is its last value
+    assert row(change(sold, "2026-01-05", "2026-01-10")) == [0, -5_000, 5_000, 0, 0]
+    assert row(change(sold, "2026-01-08", "2026-01-09", last="2026-01-10")) == [-45_000, 0, -45_000, 0, 0]
+    assert row(change(sold, "2026-01-05", "2026-01-07", last="2026-01-10")) == [50_000, 0, 50_000, 0, 0]
 
 
 def test_a_flat_sold_on_the_day_its_loan_is_repaid():
     v = portfolio("2026-01-10", bank=[("bank-pln", "2026-01-05", 10_000), ("bank-pln", "2026-01-10", 510_000)])
     inputs = wealth([asset("flat", until="2026-01-10"), debt("loan", linked="flat")],
                     [("flat", "2026-01-05", 800_000), ("loan", "2026-01-05", 300_000), ("loan", "2026-01-10", 0)])
-    # 800 000 for the flat: 500 000 to the bank and 300 000 to the loan, out of the rest
-    assert row(change(inputs, "2026-01-09", "2026-01-10", v)) == [0, 0, 0, 300_000, -300_000]
+    # The other 500 000 of the price goes to the bank, which is not on this list
+    assert row(change(inputs, "2026-01-09", "2026-01-10", v)) == [-500_000, 0, -800_000, 300_000, 0]
     assert worth(inputs, "2026-01-10", v).net.iloc[-1] == 510_000
 
 
@@ -277,19 +245,18 @@ def test_shares_of_the_asset_and_of_its_debt_differ():
     nw = worth(inputs, "2026-01-07")
     assert nw.net.tolist() == [300_000, 302_000, 311_000]  # 400 000 - 100 000, … , 410 000 - 99 000
     # valuations 0.5 x 20 000; repaid 0.25 x 8 000; borrowed again 0.25 x 4 000
-    assert row(change(inputs, "2026-01-05", "2026-01-07")) == [11_000, 0, 10_000, 2_000, -1_000]
+    assert row(change(inputs, "2026-01-05", "2026-01-07")) == [11_000, 10_000, 0, 2_000, -1_000]
 
 
-def test_a_loan_and_a_bank_account_in_euro_with_the_rate_moving():
+def test_a_loan_in_euro_with_the_rate_moving():
     v = portfolio("2026-01-07", bank=[("bank-eur", "2026-01-05", 1_000), ("bank-eur", "2026-01-07", 1_500)], fx=EUR)
     inputs = wealth([debt("loan", currency="EUR", share=0.5)],
                     [("loan", "2026-01-05", 100_000), ("loan", "2026-01-06", 99_000), ("loan", "2026-01-07", 99_500)],
                     EUR)
     # The user's part: 50 000, 49 500 and 49 750 EUR at 4.0, 4.1 and 4.2.
-    # Rates: the debt -50 000 x 0.1 - 49 500 x 0.1 = -9 950; the bank 1 000 x 0.2 = +200
-    # Repaid 500 x 4.1 = 2 050; borrowed 250 x 4.2 = 1 050; paid into the bank 500 x 4.2 = 2 100
-    # Total: (6 300 - 208 950) - (4 000 - 200 000) = -6 650
-    assert row(change(inputs, "2026-01-05", "2026-01-07", v)) == [-6_650, 0, -9_750, 2_050, 1_050]
+    # Rates: -50 000 x 0.1 - 49 500 x 0.1 = -9 950; repaid 500 x 4.1 = 2 050; borrowed 250 x 4.2 = 1 050
+    # Total: 200 000 - 208 950 = -8 950; the account in euro is not in it
+    assert row(change(inputs, "2026-01-05", "2026-01-07", v)) == [-8_950, -9_950, 0, 2_050, -1_050]
 
 
 def test_a_balance_carried_back_moves_only_with_the_rate():
@@ -298,32 +265,84 @@ def test_a_balance_carried_back_moves_only_with_the_rate():
                     EUR)
     nw = worth(inputs, "2026-01-08")
     assert nw.net.tolist() == pytest.approx([400_000, 390_000, 380_000, 422_000])
-    assert row(change(inputs, "2026-01-05", "2026-01-07")) == [-20_000, 0, -20_000, 0, 0]
-    assert row(change(inputs, "2026-01-05", "2026-01-08")) == [22_000, 0, -20_000, 42_000, 0]
+    assert row(change(inputs, "2026-01-05", "2026-01-07")) == [-20_000, -20_000, 0, 0, 0]
+    assert row(change(inputs, "2026-01-05", "2026-01-08")) == [22_000, -20_000, 0, 42_000, 0]
+
+
+def noted(*rows) -> pd.DataFrame:
+    return pd.DataFrame(rows, columns=["item_id", "date", "amount", "note"]).astype(
+        {"date": "datetime64[ns]", "amount": float})
+
+
+def test_the_cost_of_finishing_a_flat_is_money_put_in_and_not_a_gain():
+    amounts = noted(("flat", "2026-01-05", 600_000, "stan deweloperski"),
+                    ("flat", "2026-01-08", 800_000, "z wykończeniem, z balkonem"),
+                    ("flat", "2026-01-10", 850_000, ""))
+    costs = finishing_costs(amounts)
+    assert costs[["item_id", "shell", "finished", "cost"]].values.tolist() == [["flat", 600_000, 800_000, 200_000]]
+    assert (costs["shell_on"][0], costs["finished_on"][0]) == (D("2026-01-05"), D("2026-01-08"))
+
+    def of(start, end, *, share=1.0, currency="PLN", since=None, moved=()):
+        inputs = wealth([asset("flat", share=share, currency=currency, since=since)],
+                        [(i, d, a) for i, d, a, _ in amounts.itertuples(index=False)] + list(moved),
+                        [("EUR", "2026-01-05", 4.0), ("EUR", "2026-01-08", 4.2)])
+        c = explain_change(worth(inputs, "2026-01-10"), D(start), D(end), costs)
+        assert parts(c).sum() + c.finishing == pytest.approx(c.total, abs=0.001)
+        return [round(x, 2) for x in (c.total, c.valuations, c.traded, c.finishing)]
+
+    # Bought for 600 000, 200 000 put in, and 50 000 is what the prices gave.
+    assert of("2026-01-01", "2026-01-10") == [850_000, 50_000, 600_000, 200_000]
+    assert of("2026-01-01", "2026-01-10", share=0.5) == [425_000, 25_000, 300_000, 100_000]
+    # The day of finishing is in a period that ends on it, not in one that starts with it.
+    assert of("2026-01-07", "2026-01-08") == [200_000, 0, 0, 200_000]
+    assert of("2026-01-08", "2026-01-10") == [50_000, 50_000, 0, 0]
+    assert of("2026-01-01", "2026-01-07") == [600_000, 0, 600_000, 0]
+    # The price moved to 620 000 before the works ended (an automatic value): still 200 000 put in.
+    assert of("2026-01-06", "2026-01-08", moved=[("flat", "2026-01-07", 620_000)]) == [200_000, 0, 0, 200_000]
+    # Held only since it was finished: bought at its whole value.
+    assert of("2026-01-01", "2026-01-10", since="2026-01-08") == [850_000, 50_000, 800_000, 0]
+    # In euro: at the rate of the day it was finished; the rest is the rate on what was there before.
+    assert of("2026-01-07", "2026-01-08", currency="EUR") == [960_000, 120_000, 0, 840_000]
+
+
+def test_finishing_needs_both_amounts_in_order():
+    def costs(*rows):
+        return finishing_costs(noted(*rows))["cost"].tolist()
+
+    price = ("a", "2026-01-05", 700_000, "stan deweloperski")
+    assert costs() == [] and costs(price) == []
+    assert costs(price, ("a", "2026-01-06", 900_000, None)) == []  # a new value, not said to be a finished one
+    assert costs(("a", "2026-01-06", 900_000, "z wykończeniem")) == []
+    assert costs(price, ("b", "2026-01-06", 900_000, "z wykończeniem")) == []  # another flat
+    assert costs(price, ("a", "2026-01-04", 900_000, "z wykończeniem")) == []  # finished before it was bought
+    assert costs(price, ("a", "2026-01-06", 600_000, "z wykończeniem")) == []  # below the price: not a cost
+    # The price corrected later and the first value once finished
+    assert costs(price, ("a", "2026-01-06", 710_000, " stan deweloperski "),
+                 ("a", "2026-01-07", 900_000, "z wykończeniem"),
+                 ("a", "2026-01-09", 950_000, "z wykończeniem")) == [190_000]
 
 
 def test_only_items_only_a_portfolio_and_nothing_at_all():
     flat = wealth([asset("flat"), debt("loan")], [("flat", "2026-01-05", 800_000), ("flat", "2026-01-07", 810_000),
                                                   ("loan", "2026-01-06", 100_000)])
-    assert row(change(flat, "2026-01-05", "2026-01-07")) == [-90_000, 0, 10_000, 0, -100_000]
+    assert row(change(flat, "2026-01-05", "2026-01-07")) == [-90_000, 10_000, 0, 0, -100_000]
     v = portfolio("2026-01-07", bank=[("bank-pln", "2026-01-05", 1_000.55), ("bank-pln", "2026-01-06", 700)])
     nw = worth(wealth(), "2026-01-07", v)
     assert nw.daily.empty and nw.net.tolist() == v.total.tolist() and not nw.warnings
     assert nw.by_group().to_dict("list") == {"portfolio": [1_000.55, 700, 700]}
-    assert row(change(wealth(), "2026-01-05", "2026-01-07", v)) == [-300.55, 0, 0, 0, -300.55]  # only a bank account
+    assert row(change(wealth(), "2026-01-05", "2026-01-07", v)) == [0, 0, 0, 0, 0]  # a portfolio alone changes nothing
     empty = worth(wealth(), "2026-01-07")
     assert empty.net.empty and empty.by_group().empty
-    assert explain_change(empty, NOTHING, BANKS, D("2026-01-05"), D("2026-01-07")) == Change(0, 0, 0, 0, 0)
+    assert explain_change(empty, D("2026-01-05"), D("2026-01-07")) == Change(0, 0, 0, 0, 0)
 
 
 def test_a_period_ending_on_a_weekend_uses_the_rate_of_friday():
     fx = [("EUR", "2026-01-08", 4.0), ("EUR", "2026-01-09", 4.1), ("EUR", "2026-01-12", 4.5)]  # Thu, Fri, Mon
     inputs = wealth([asset("gold", "gold", currency="EUR")], [("gold", "2026-01-08", 1_000)], fx)
-    v = portfolio("2026-01-11", bank=[("bank-eur", "2026-01-08", 100)], fx=fx)
-    for end in ("2026-01-09", "2026-01-11"):  # Friday and Sunday: 1 000 x 0.1 + 100 x 0.1
-        assert row(change(inputs, "2026-01-08", end, v, "2026-01-11")) == [110, 0, 110, 0, 0]
-    late = explain_change(worth(inputs, "2026-01-11", v), v, BANKS, D("2026-01-08"), D("2026-01-20"))
-    assert row(late) == [110, 0, 110, 0, 0]  # past the last day: up to the last day
+    for end in ("2026-01-09", "2026-01-11"):  # Friday and Sunday: 1 000 x 0.1
+        assert row(change(inputs, "2026-01-08", end, last="2026-01-11")) == [100, 100, 0, 0, 0]
+    late = explain_change(worth(inputs, "2026-01-11"), D("2026-01-08"), D("2026-01-20"))
+    assert row(late) == [100, 100, 0, 0, 0]  # past the last day: up to the last day
 
 
 def test_the_parts_add_up_over_random_periods():
@@ -356,17 +375,16 @@ def test_the_parts_add_up_over_random_periods():
             bank=[(a, d, rng.uniform(0, 50_000)) for a in BANKS for d in some(5)]) if rng.random() < 0.9 else NOTHING
         nw = worth(wealth(items, amounts, fx), end, v)
         assert nw.by_group().sum(axis=1).to_numpy() == pytest.approx(nw.net.to_numpy(), abs=0.001)
-        began = None if v.daily.empty else without_accounts(v, BANKS).total.index[0]
+        own = nw.things - nw.debts
         for _ in range(8):
             start, middle, stop = (D(d) for d in some(3))
-            whole = explain_change(nw, v, BANKS, start, stop)
+            whole = explain_change(nw, start, stop)
             assert parts(whole).sum() == pytest.approx(whole.total, abs=0.001)
-            if nw.net.empty or start < nw.net.index[0] or start == began:
-                continue
-            assert whole.total == pytest.approx(nw.net[stop] - nw.net[start], abs=0.001)
-            if middle != began:  # every part of two periods in a row adds up to that of both together
-                halves = [explain_change(nw, v, BANKS, start, middle), explain_change(nw, v, BANKS, middle, stop)]
-                assert parts(halves[0]) + parts(halves[1]) == pytest.approx(parts(whole), abs=0.001)
+            before, after = (own.get(day, 0.0) for day in (start, stop))  # nothing before the first day
+            assert whole.total == pytest.approx(after - before, abs=0.001)
+            # Every part of two periods in a row adds up to that of both together.
+            halves = [explain_change(nw, start, middle), explain_change(nw, middle, stop)]
+            assert parts(halves[0]) + parts(halves[1]) == pytest.approx(parts(whole), abs=0.001)
 
 
 # --------------------------------------------------------------------------------------- load

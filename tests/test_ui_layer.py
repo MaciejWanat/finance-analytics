@@ -449,6 +449,42 @@ def test_table_marks_put_a_coloured_dot_before_each_row():
     assert list(frame.columns)[:2] == [" ", "name"] and frame.iloc[:, 0].tolist() == ["●", "●"]
 
 
+def test_text_width_follows_the_longest_text_within_limits():
+    from ui.components import text_width
+
+    assert text_width(["Nazwa", "AB"]) == 80  # short: the minimum
+    assert text_width(["x" * 20]) == 156  # 6.8 px a character + 20 px of padding
+    assert text_width(["x" * 60]) == 428  # a name of the longest allowed length
+    assert text_width(["x" * 200]) == 480  # very long: the maximum
+    assert text_width([]) == 80  # no rows
+
+
+def test_table_fit_sets_the_width_and_keeps_the_help():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        import pandas as pd
+        import streamlit as st
+        from ui import components
+
+        seen = {}
+        original = st.dataframe
+        st.dataframe = lambda styler, **kw: seen.update(config=kw["column_config"]) or original(styler, **kw)
+        try:
+            components.table(pd.DataFrame({"name": ["A" * 40, "B"], "value": [1.0, 2.0]}),
+                             numbers={"value": 0}, labels={"name": "Nazwa", "value": "Wartość"},
+                             helps={"name": "Opis nazwy"}, fit=["name"])
+        finally:
+            st.dataframe = original
+        st.session_state["config"] = {col: dict(cfg) for col, cfg in seen["config"].items()}
+
+    at = AppTest.from_function(page, default_timeout=30).run()
+    assert not at.exception
+    config = at.session_state["config"]
+    assert set(config) == {"Nazwa"}
+    assert config["Nazwa"]["width"] == 292 and config["Nazwa"]["help"] == "Opis nazwy"
+
+
 def test_intraday_chart_takes_a_reference_line_with_a_legend():
     from datetime import datetime
 
@@ -667,8 +703,12 @@ def test_area_total_takes_its_own_hover():
     from ui.charts import area_total
 
     series = pd.Series([1.0, 2.0], index=pd.date_range("2026-01-01", periods=2))
-    fig = area_total(series, name="Majątek netto", mode="light", hover="%{y:,.0f} zł")
-    assert fig.data[0].hovertemplate.startswith("%{y:,.0f} zł")
+    fig = area_total(series, name="Rzeczy", mode="light", hover="%{y:,.0f} zł", reference=series / 2,
+                     reference_name="Po długach")
+    assert [line.hovertemplate for line in fig.data] == ["%{y:,.0f} zł<extra>Rzeczy</extra>",
+                                                         "%{y:,.0f} zł<extra>Po długach</extra>"]
+    # The title names a single line.
+    assert area_total(series, name="Rzeczy", mode="light").data[0].hovertemplate.endswith("<extra></extra>")
 
 
 def test_wealth_parts_keep_their_colours_and_debts_are_not_red():
@@ -709,10 +749,26 @@ def test_change_parts_show_signed_amounts_and_dashes_when_unknown():
     def page():
         from ui.components import Part, change_parts
 
-        change_parts([Part("Wynik", 100.4, "a"), Part("Reszta", -30.0, "b")], 70.4)
-        change_parts([Part("Wynik", None, "a")], None)
+        change_parts([Part("Wynik", 100.4, "a"), Part("Reszta", -30.0, "b")], 70.4, total_label="Razem")
+        change_parts([Part("Wynik", None, "a")], None, total_label="Razem", key="_unknown")
 
     at = AppTest.from_function(page).run()
     assert not at.exception, at.exception
     assert [c.value.rsplit("**", 2)[1] for c in at.caption] == [f"+70{NBSP}zł", "–"]
     assert len(at.columns) == 3
+    # The amounts stand at the bottom, so a label that wraps does not push its own below the others.
+    cards = [next(iter(column.children.values())).proto.flex_container for column in at.columns]
+    assert {card.Justify.Name(card.justify) for card in cards} == {"SPACE_BETWEEN"}
+
+
+def test_five_parts_go_in_two_rows():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from ui.components import Part, change_parts
+
+        change_parts([Part(name, 1.0, "a") for name in "abcde"], 5.0, total_label="Razem")
+
+    at = AppTest.from_function(page).run()
+    assert not at.exception, at.exception
+    assert [len(column.markdown) for column in at.columns] == [1, 1, 1, 1, 1, 0]

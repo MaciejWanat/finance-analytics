@@ -49,8 +49,8 @@ with st.container(border=True):
     st.markdown("#### :material/cloud_download: Aktualizacja")
     st.caption(
         "Do Yahoo i NBP trafiają wyłącznie tickery, kody walut i daty; z GUS pobierany jest publiczny plik "
-        "z inflacją. Dla składników „Majątku” wycenianych automatycznie do rejestru cen (GUGiK) trafiają kod "
-        "powiatu, rodzaj nieruchomości i daty (po nazwy okolic także kody obrębów), a do GUS kod powiatu lub "
+        "z inflacją. Dla składników „Majątku” wycenianych automatycznie z rejestru cen (GUGiK) pobierany jest plik "
+        "całego województwa, a po nazwy okolic wysyłane są kody obrębów; do GUS trafia kod powiatu lub "
         "województwa; z Eurostatu i NBP pobierane są publiczne indeksy i cena złota. "
         "Nic o Twoich rachunkach ani o samych przedmiotach. "
         "Pobierane są tylko brakujące dni; reszta jest już w lokalnej bazie. Ceny "

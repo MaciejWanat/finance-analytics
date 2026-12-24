@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from finance_analytics.market import property as property_market
 from finance_analytics.market.nbp import GOLD_FIRST_DAY, GOLD_KEY, GOLD_SOURCE
 from finance_analytics.sources.places import counties, sort_key
 
@@ -366,6 +367,16 @@ def property_areas(db_path: Path, county: str) -> pd.DataFrame:
     except (sqlite3.OperationalError, pd.errors.DatabaseError):
         return pd.DataFrame(columns=["code", "name", "flats"])
     return _by_polish_name(df, "code")
+
+
+def county_areas_ready(db_path: Path, county: str, *, today: date | None = None) -> bool:
+    """Whether `property_areas` already has all it can have for a county, so `market.update.update_county_areas` would
+    bring nothing new: its sales were read in the last 30 days, or the county has city districts instead."""
+    try:
+        with closing(open_readonly(db_path)) as conn:
+            return property_market.county_areas_ready(conn, county, today or date.today())
+    except sqlite3.OperationalError:
+        return False
 
 
 def property_coverage(db_path: Path) -> pd.DataFrame:

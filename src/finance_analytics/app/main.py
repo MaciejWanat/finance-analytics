@@ -7,7 +7,15 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import streamlit as st
-from ui.components import DIALOG_OPEN, StatusRow, apply_global_styles, live_status, run_end_marker, status_list
+from ui.components import (
+    DIALOG_OPEN,
+    PAGE_DIALOG,
+    StatusRow,
+    apply_global_styles,
+    live_status,
+    run_end_marker,
+    status_list,
+)
 from ui.data import FULL_RUN
 from ui.fmt import market_text, plural
 from ui.glossary import G
@@ -141,7 +149,8 @@ def network_status() -> None:
         st.session_state["inbox_toast"] = (
             f"Zaimportowano {plural(imported, 'nowy plik', 'nowe pliki', 'nowych plików')} z folderu skrzynki"
         )
-        st.rerun()
+        if not st.session_state.get(DIALOG_OPEN):  # else the run that closes the window shows the new data
+            st.rerun()
     if not preferences.online:
         st.caption(":material/cloud_off: **Offline**: nic nie pobiera się samo.")
         return
@@ -190,8 +199,12 @@ def market_clock() -> None:
 
 st.session_state[FULL_RUN] = True  # a fragment's timer rerun sees False
 # A full run means any open dialog is gone (a click outside it, a page change); only a live fragment's own run may
-# keep one open (components.kpi_row), so a stale flag never reopens it.
+# keep one open (components.kpi_row), so a stale flag never reopens it. A page's own window is kept apart: its page sets
+# the flag again when it draws it, and going to another page closes it for good.
 st.session_state[DIALOG_OPEN] = False
+if st.session_state.get("page_shown") != navigation.title:
+    st.session_state["page_shown"] = navigation.title
+    st.session_state.pop(PAGE_DIALOG, None)
 try:
     with st.sidebar:
         network_status()

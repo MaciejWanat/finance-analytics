@@ -763,7 +763,7 @@ G: dict[str, str] = {
     # --- net worth (Majątek, D-143) ----------------------------------------------------------
     "wealth_periods": (
         "1M: ostatni miesiąc. 3M: trzy miesiące. YTD: od początku bieżącego roku. 1R: ostatni rok. 3L: trzy lata. "
-        "Maks.: cała historia. Okres dotyczy kafelków, zmiany i wykresu; składniki i pasek poniżej są na dziś."
+        "Maks.: cała historia. Okres dotyczy kafelków, zmiany i wykresów; składniki i pasek poniżej są na dziś."
     ),
     "wealth_net": (
         "Wszystko, co masz (portfel i pozostałe składniki, w Twoich udziałach), minus to, co jesteś winien. "
@@ -778,25 +778,48 @@ G: dict[str, str] = {
         "czerwono, spłata na zielono."
     ),
     "wealth_change": (
-        "O ile zmienił się majątek netto od początku wybranego okresu. Obejmuje też pieniądze, które odłożyłeś "
-        "albo wydałeś, więc to nie jest zysk z inwestycji. Procent liczony od majątku netto z początku okresu."
+        "O ile zmienił się majątek netto od początku wybranego okresu. Liczy się tu wszystko, także portfel i gotówka, "
+        "oraz pieniądze, które odłożyłeś albo wydałeś, więc to nie jest zysk. Procent liczony od majątku netto z "
+        "początku okresu."
     ),
-    "wealth_investments": (
-        "Ile zarobiły (+) albo straciły (−) same inwestycje, tak jak na stronie Portfel: zmiana wartości bez "
-        "Twoich wpłat i wypłat, bez kont bankowych."
+    "wealth_why": (
+        "Z czego wzięła się zmiana wartości tego, co wpisujesz na tej stronie. Bez akcji, obligacji i kont bankowych: "
+        "wynik inwestycji jest na stronie Portfel. Dlatego suma jest inna niż w kafelku „Zmiana w okresie”, który "
+        "liczy wszystko."
     ),
     "wealth_valuations": (
-        "O ile więcej (+) albo mniej (−) warte są rzeczy, które miałeś przez cały czas: mieszkania, ziemia, "
-        "samochody, złoto. Także różnice kursowe na kontach bankowych i długach w obcej walucie. Dopłaty do PPK "
-        "i dokupione złoto też są tutaj, bo podnoszą wartość składnika."
+        "O ile więcej (+) albo mniej (−) są warte rzeczy, odkąd je masz: mieszkania, ziemia, samochody, złoto. Liczy "
+        "się tu też nowa wartość wpisana po remoncie, dopłaty do PPK i dokupione złoto, bo podnoszą wartość rzeczy, "
+        "oraz różnice kursowe na długach w obcej walucie."
+    ),
+    "wealth_traded": (
+        "Rzeczy, które przybyły w tym okresie, minus te, które sprzedałeś. Każda liczy się całą swoją wartością: "
+        "kupiona z pierwszego dnia, w którym ją masz, a sprzedana z ostatniego. To nie jest zysk ani strata."
+    ),
+    "wealth_finishing": (
+        "Wartość z wykończeniem minus cena od dewelopera. Tyle wydałeś, jeśli jako wartość z wykończeniem wpisałeś "
+        "cenę razem z kosztem prac. To Twoje pieniądze, a nie wzrost ceny, więc nie ma ich w „Zmiana wycen”. Liczy "
+        "się w dniu, od którego mieszkanie jest wykończone."
+    ),
+    "wealth_finish_box": (
+        "Zaznacz przy pierwszej kwocie po wykończeniu. Aplikacja pokaże wtedy, ile wydałeś na wykończenie: ta kwota "
+        "minus cena od dewelopera."
     ),
     "wealth_repaid": (
-        "O ile spadły salda Twoich długów, czyli spłacony kapitał. Pieniądze, które na to poszły, razem z odsetkami, "
-        "są z minusem w części „Pozostałe”."
+        "O ile spadły salda długów wpisanych na tej stronie, czyli spłacony kapitał, bez odsetek."
     ),
-    "wealth_rest": (
-        "Pieniądze odłożone (+) albo wydane (−): wpłaty na rachunki, zmiany sald w bankach, kupno i sprzedaż "
-        "rzeczy. Liczy się tu też nowy dług, obok tego, na co poszedł."
+    "wealth_borrowed": (
+        "Kredyty i pożyczki, które przybyły w tym okresie, oraz długi, które urosły. Z minusem, bo dług zmniejsza to, "
+        "co masz."
+    ),
+    "wealth_things": (
+        "Tylko to, co wpisujesz na tej stronie: mieszkania, ziemia, samochody, złoto i inne rzeczy, w Twoich "
+        "udziałach. Bez inwestycji, obligacji i kont bankowych. Rzecz kupiona podnosi linię o całą swoją wartość, a "
+        "sprzedana znika z niej."
+    ),
+    "wealth_things_view": (
+        "Razem: wartość wszystkich rzeczy dzień po dniu, a przerywana linia to ta sama wartość minus długi. Skład: "
+        "słupki z rodzajami rzeczy na koniec każdego dnia, tygodnia lub miesiąca; długi są pod zerem."
     ),
     "wealth_over_time": (
         "Majątek netto dzień po dniu albo jego skład. Wpisana wartość obowiązuje do kolejnego wpisu; wycena "
@@ -809,6 +832,14 @@ G: dict[str, str] = {
     "wealth_composition": (
         "Z czego składają się dziś Twoje aktywa, czyli wszystko, co masz, przed odjęciem długów. Liczą się tylko "
         "Twoje udziały."
+    ),
+    "wealth_add": (
+        "Mieszkanie, dom, działka, samochód, złoto, PPK albo cokolwiek innego, a także kredyt lub pożyczka. Najpierw "
+        "wybierasz, co to jest."
+    ),
+    "wealth_update": (
+        "Nowa wartość rzeczy albo nowe saldo kredytu, a także poprawki, dzień sprzedaży i usuwanie. Wybierasz, czego "
+        "dotyczy zmiana."
     ),
     "wealth_kind": (
         "Rodzaj składnika. Od niego zależy, do której części majątku należy."
@@ -886,22 +917,47 @@ G: dict[str, str] = {
     ),
     "wealth_place": (
         "Zawęża porównanie do podobnej okolicy, gdy jest tam co najmniej 15 sprzedaży z ostatniego roku; inaczej "
-        "liczy się cały powiat. Więcej okolic pojawia się po pobraniu cen."
+        "liczy się cały powiat. Okolice pobierają się po wybraniu powiatu, a w trybie offline po kliknięciu „Pobierz "
+        "okolice”."
     ),
     "wealth_known": (
         "Np. cena zakupu albo wycena rzeczoznawcy, za całość. Aplikacja przesuwa ją tak, jak zmieniały się ceny. "
-        "Tylko w ten sposób uwzględni stan i wiek Twojej rzeczy."
+        "Tylko w ten sposób uwzględni stan i wiek Twojej rzeczy. Mieszkanie kupione do wykończenia: wpisz cenę zakupu "
+        "z jej datą, a po wykończeniu wpisz w „Zaktualizuj” nową wartość całego mieszkania. Koszt wykończenia nie musi "
+        "podnieść ceny o tyle samo."
+    ),
+    "wealth_market": (
+        "Od kogo kupiłeś mieszkanie. Od dewelopera: podajesz cenę zakupu, a jeśli jest wykończone, także wartość po "
+        "wykończeniu. Z drugiej ręki: wystarczy jedna wartość."
+    ),
+    "wealth_developer": (
+        "Cena samego mieszkania w stanie deweloperskim, bez wykończenia. Jeśli garaż dodajesz osobno, nie wliczaj go "
+        "tutaj."
+    ),
+    "wealth_developer_day": (
+        "Kiedy ustalono tę cenę, np. dzień umowy z deweloperem. Od tego dnia aplikacja przesuwa ją razem z cenami. "
+        "Puste: dzień z pola „Mam od”."
+    ),
+    "wealth_state": (
+        "Mieszkanie bez wykończenia dodasz z samą ceną od dewelopera. Wartość po wykończeniu dopiszesz później."
+    ),
+    "wealth_finished": (
+        "Cena od dewelopera razem z kosztem wykończenia, a jeśli masz wycenę rzeczoznawcy, to kwota z niej. Od tej "
+        "kwoty aplikacja liczy dalej, a wcześniejsza cena zostaje w historii."
+    ),
+    "wealth_finished_day": (
+        "Dzień, od którego obowiązuje wartość po wykończeniu. Wtedy na wykresie pojawi się skok."
     ),
     "wealth_range": (
-        "Wartość minus i plus typowy błąd, dla Twojego udziału. W połowie sprawdzonych sprzedaży prawdziwa cena "
-        "mieściła się w takim przedziale, a w połowie wyszła poza niego. Kreska: błędu nie da się zmierzyć albo "
-        "(przy złocie) liczy się cena z rynku."
+        "Wartość minus i plus typowa pomyłka, dla Twojego udziału. Szanse są mniej więcej pół na pół: w połowie "
+        "sprawdzonych sprzedaży prawdziwa cena mieściła się w takim przedziale, a w połowie nie. Kreska: pomyłki nie "
+        "da się zmierzyć albo (przy złocie) liczy się cena z rynku."
     ),
     "wealth_confidence": (
         "Jak bardzo można ufać wycenie. Przy nieruchomościach i ziemi aplikacja sprawdza to na prawdziwych "
-        "sprzedażach: połowa z nich była dalej od wyliczenia niż pokazany przedział. Wysoka: typowy błąd do 10%. "
-        "Średnia: do 25%. Niska: większy albo nie da się go sprawdzić (tak jest przy aucie). Złoto ma wysoką, bo to "
-        "cena kruszcu z NBP."
+        "sprzedażach. Typowa pomyłka to ta ze środka: połowa była mniejsza, a połowa większa. Wysoka pewność: typowa "
+        "pomyłka do 10%. Średnia: do 25%. Niska: większa albo nie da się jej sprawdzić (tak jest przy aucie). Złoto ma "
+        "wysoką, bo to cena kruszcu z NBP."
     ),
     "wealth_source": (
         "Na czym opiera się kwota: na publicznych cenach (i do kiedy sięgają), na tym, co wpisałeś, albo na "
@@ -912,7 +968,7 @@ G: dict[str, str] = {
         "się różnić od tego, co dałoby się dostać."
     ),
     "wealth_edit": (
-        "Wszystkie wpisane wartości i salda. Zmieniasz komórki, dodajesz wiersz na dole, usuwasz zaznaczony ikoną "
-        "kosza. „Zapisz zmiany” sprawdza całą tabelę i nadpisuje plik asset_values.csv. Kwoty z kropką (12345.67)."
+        "Wszystkie kwoty wpisane dla tej rzeczy. Zmieniasz komórki, dodajesz wiersz na dole, usuwasz zaznaczony ikoną "
+        "kosza. „Zapisz zmiany” sprawdza tabelę i zapisuje ją w pliku asset_values.csv. Grosze po kropce (12345.67)."
     ),
 }

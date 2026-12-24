@@ -3,6 +3,8 @@ can instead be valued from public sale prices, each with a range and a confidenc
 
 A full run only (no timer). The valuation, the estimates and the net worth are cached per data version, items, prices
 and live quotes (`ui.data.load_net_worth`); the change of the period and the figures below are computed on every run.
+The tiles, the second chart and the shares count everything; the first chart and "Skąd ta zmiana" only what was typed in
+here (D-162, D-163).
 """
 
 from __future__ import annotations
@@ -30,23 +32,26 @@ from ui.fmt import fmt_date, fmt_money, fmt_money_compact, fmt_number, fmt_pct, 
 from ui.glossary import G
 from ui.saved_rows import sync_edited_files
 from ui.theme import WEALTH_GROUP_LABELS, wealth_colors
-from ui.wealth_forms import KIND_LABELS, OFFERS_MARK, SQUARE_METRES, area_names, forms, paths
+from ui.wealth_forms import KIND_LABELS, OFFERS_MARK, SQUARE_METRES, area_names, paths
+from ui.wealth_update import edit_buttons, edit_window
 
 from finance_analytics import reports
 from finance_analytics.config import get_settings
 from finance_analytics.market.update import update_property_prices
 from finance_analytics.portfolio.appraisal import Appraisal
-from finance_analytics.portfolio.net_worth import explain_change
+from finance_analytics.portfolio.net_worth import explain_change, finishing_costs
 from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources.places import counties, place_label
 from finance_analytics.sources.sync import wealth_changed
 
 PERIODS = ["1M", "3M", "YTD", "1R", "3L", "Maks."]
 VIEWS = ["Netto", "Skład"]
+THINGS_VIEWS = ["Razem", "Skład"]
 STALE_ASSET_DAYS = 365  # an asset's value older than this is worth entering anew
 STALE_DEBT_DAYS = 90  # the same for a debt's balance
 STALE_CAR_DAYS = 180  # an automatic car's: the index tells nothing about its make and model
 WHOLE_PLN = "%{y:,.0f} zł"
+THINGS_HEIGHT = 480
 DEBT_LABEL = "Dług"
 CONFIDENCE_LABELS = {"high": "wysoka", "medium": "średnia", "low": "niska"}
 STALE_PRICES_MONTHS = 6
@@ -91,8 +96,8 @@ def price_box() -> None:
         with st.container(border=True):
             st.markdown("#### :material/cloud_download: Ceny do wyceny")
             st.caption(f"Brakuje cen dla: {', '.join(missing)}. Pobierane są tylko publiczne ceny: z komputera "
-                       "wychodzi najwyżej to, o jaki powiat, rodzaj nieruchomości i okres chodzi. Pierwsze "
-                       "pobranie dużego miasta może potrwać kilka minut.")
+                       "wychodzi najwyżej to, o jaki powiat i rodzaj nieruchomości chodzi. To może potrwać "
+                       "minutę lub dwie.")
             st.button("Pobieram ceny…" if fetching else "Pobierz ceny", type="primary",
                       icon="spinner" if fetching else ":material/download:", disabled=fetching, key="wealth_fetch",
                       on_click=lambda: st.session_state.update(wealth_fetching=True))
@@ -115,14 +120,19 @@ def price_box() -> None:
 
 
 # ------------------------------------------------------------------------------------ explanations
+def rounded(*amounts: float) -> tuple[list[str], str]:
+    """Amounts of an estimate, no more exact than they are: ["545", "735"] and "tys."."""
+    if max(amounts) >= 1_000_000:
+        return [fmt_number(amount / 1e6, 2) for amount in amounts], "mln"
+    return [fmt_number(amount / 1e3) for amount in amounts], "tys."
+
+
 def value_range(estimate: Appraisal, share: float) -> str | None:
     """The user's part of low-high, rounded: "545-735 tys."."""
     if estimate.low is None:
         return None
-    low, high = max(estimate.low * share, 0), estimate.high * share
-    if high >= 1_000_000:
-        return f"{fmt_number(low / 1e6, 2)}-{fmt_number(high / 1e6, 2)} mln"
-    return f"{fmt_number(low / 1e3)}-{fmt_number(high / 1e3)} tys."
+    (low, high), unit = rounded(estimate.low * share, estimate.high * share)
+    return f"{low}-{high} {unit}"
 
 
 def whole_today(estimate: Appraisal) -> float:
@@ -213,14 +223,33 @@ def error_text(asset: asset_files.AssetConfig, estimate: Appraisal) -> str:
     genitive, locative = KIND_WORDS.get(asset.kind, ("rzeczy", "rzeczach"))
     twice = estimate.basis == "known"
     if estimate.error is None:
-        few = f"{genitive} sprzedanych dwa razy" if twice else "sprzedaży"
-        return f"Za mało {few}, żeby sprawdzić, jak bardzo można się pomylić, dlatego pewność jest niska."
+        few = f"{genitive} sprzedano tu dwa razy" if twice else "jest tu sprzedaży"
+        return f"Za mało {few}, więc nie da się zmierzyć, jak bardzo wycena się myli. Dlatego pewność jest niska."
     tried = f"{locative} sprzedanych dwa razy" if twice else "prawdziwych sprzedażach"
-    text = (f"Sprawdzone na {fmt_number(estimate.checked)} {tried}: w połowie przypadków błąd był większy niż "
-            f"{fmt_pct(estimate.error, 0, signed=False)}")
+    text = (f"Sprawdzone na {fmt_number(estimate.checked)} {tried}. W połowie przypadków prawdziwa cena różniła się "
+            f"od wyliczonej o mniej niż {fmt_pct(estimate.error, 0, signed=False)}: tutaj to "
+            f"{value_range(estimate, 1)} zł.")
     if estimate.error_wide is not None:
-        text += f", a w co piątym większy niż {fmt_pct(estimate.error_wide, 0, signed=False)}"
-    return text + "."
+        (low, high), unit = rounded(estimate.amount * max(1 - estimate.error_wide, 0),
+                                    estimate.amount * (1 + estimate.error_wide))
+        below = f"poniżej {low} albo " if estimate.error_wide < 1 else ""  # no price is below zero
+        text += (f" W jednym na pięć różniła się o więcej niż {fmt_pct(estimate.error_wide, 0, signed=False)}: tutaj "
+                 f"to {below}powyżej {high} {unit} zł.")
+    return text
+
+
+def accuracy_text(bases: set[str]) -> str:
+    """How the errors above were measured; `bases` of the values that have one."""
+    text = ("**Jak sprawdzana jest dokładność.** Aplikacja powtarza to samo wyliczenie dla rzeczy, które naprawdę "
+            "sprzedano, i porównuje wynik z ceną sprzedaży.")
+    if "known" in bases:
+        text += (" Przykład: mieszkanie kupiono za 400 tys. zł, a ceny w mieście wzrosły potem o 50%, więc wyliczenie "
+                 "daje 600 tys. zł. Sprzedano je za 660 tys. zł, czyli pomyłka to 10%.")
+    if "median" in bases:
+        text += (" Gdy nie ma Twojej wartości, cena każdej sprzedaży jest porównywana ze środkową ceną innych, "
+                 "podobnych.")
+    return text + (" Pomyłki w górę i w dół liczą się tak samo, więc nie mówią, czy Twoja kwota jest za wysoka, czy za "
+                   "niska. Rejestr cen nie wie o remontach, dlatego część pomyłek bierze się z nich.")
 
 
 def explanations() -> None:
@@ -232,6 +261,9 @@ def explanations() -> None:
         with st.expander(":material/calculate: Jak powstały wyceny"):
             for asset in shown:
                 st.markdown(f"**{asset.name}.** {explanation(asset, estimates[asset.id])}")
+            measured = {estimates[a.id].basis for a in shown if estimates[a.id].error is not None}
+            if measured:
+                st.markdown(accuracy_text(measured))
 
 
 def source_label(kind: str, estimate: Appraisal) -> str:
@@ -246,17 +278,22 @@ def source_label(kind: str, estimate: Appraisal) -> str:
     return f"{name} do {reach:%m.%Y}"
 
 
-# ------------------------------------------------------------------------------------------- page
-with message_slot():
-    if "wealth_message" in st.session_state:
-        message, errors = st.session_state.pop("wealth_message")
-        st.success(message, icon=":material/check_circle:")
-        if errors:
-            st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
-                       icon=":material/warning:")
+def edit_area() -> None:
+    """The result of the last save and the buttons. Below the figures: most visits only look (D-158)."""
+    with message_slot():
+        if "wealth_message" in st.session_state:
+            message, errors = st.session_state.pop("wealth_message")
+            st.success(message, icon=":material/check_circle:")
+            if errors:
+                st.warning(f"Po przebudowie bazy są problemy z plikami ({len(errors)}); szczegóły na dole strony.",
+                           icon=":material/warning:")
+    edit_buttons(settings, items)
 
+
+# ------------------------------------------------------------------------------------------- page
 sync_edited_files(settings, wealth_changed(settings))
 items = asset_files.load_items(items_path)
+edit_window(settings, items)  # before the figures, so that a window does not wait for them
 v, nw, estimates = load_net_worth(settings)
 unread = reports.wealth_without_prices(settings.db_path)
 extra_notes = [*nw.warnings, *(v.warnings if v.total.empty else [])]
@@ -269,8 +306,9 @@ with st.container():  # a fixed place: the box comes and goes without moving the
 if nw.net.empty:
     if items.ids:
         empty_state("Nie ma jeszcze czego pokazać", "Żaden składnik nie ma wartości, którą dałoby się policzyć. "
-                    "Dla wycenianych automatycznie pobierz ceny, a resztę zapisz poniżej (dom, działka i auto "
-                    "potrzebują znanej wartości); dla waluty obcej potrzebne są też kursy NBP ze strony Dane rynkowe.",
+                    "Dla wycenianych automatycznie pobierz ceny, a resztę wpisz przyciskiem „Zaktualizuj” "
+                    "(dom, działka i auto potrzebują znanej wartości); dla waluty obcej potrzebne są też "
+                    "kursy NBP ze strony Dane rynkowe.",
                     icon=":material/edit_note:")
     else:
         empty_state(
@@ -278,12 +316,12 @@ if nw.net.empty:
             "Zbierz w jednym miejscu to, co masz, i to, co jesteś winien. Nieruchomości, ziemię, złoto i auto "
             "aplikacja może wycenić z publicznych cen, resztę wpisujesz sam. Twoje dane zostają na tym komputerze.",
             icon=":material/real_estate_agent:",
-            steps=["Dodaj pierwszy składnik w formularzu poniżej: rodzaj, nazwa i wartość (dla mieszkania wystarczą "
-                   "powiat i metraż).",
-                   "Jeśli spłacasz kredyt, dodaj go jako dług i powiąż z tym, na co jest.",
+            steps=["Kliknij „Dodaj”, wybierz, co to jest, i wypełnij krótki formularz (dla mieszkania "
+                   "wystarczą nazwa, powiat, metraż i data, od kiedy je masz).",
+                   "Jeśli spłacasz kredyt, dodaj go tak samo i powiąż z tym, na co jest.",
                    "Portfel z XTB i obligacje doliczą się same po imporcie na stronie **Importy**."],
         )
-    forms(settings, items)
+    edit_area()
     issues(extra_notes, expanded=True)
     st.stop()
 
@@ -294,8 +332,6 @@ end = nw.net.index[-1]
 start = period_start(period, nw.net.index[0], end)
 days = (end - start).days
 mode = current_mode()
-bank_ids = set(reports.bank_accounts(settings.db_path)["id"])
-change = explain_change(nw, v, bank_ids, start, end) if end > start else None
 
 
 def signed(value: float) -> str:
@@ -320,19 +356,19 @@ def tile(label: str, series: pd.Series, value: str, delta: float | None, help_: 
 
 
 def over(series: pd.Series) -> float | None:
-    return float(series.iloc[-1] - series.asof(start)) if change else None
+    return float(series.iloc[-1] - series.asof(start)) if end > start else None
 
 
+change = over(nw.net)
 since_start = nw.net - nw.net.asof(start)
-change_tile = tile("Zmiana w okresie", since_start, signed(change.total) if change else "–", None,
+change_tile = tile("Zmiana w okresie", since_start, "–" if change is None else signed(change), None,
                    G["wealth_change"], water=True, note="Zmiana majątku netto od początku wybranego okresu.")
 base = float(nw.net.asof(start))
 # A percentage of a tiny or negative base would say nothing.
-if change and round(change.total) and base > 0 and abs(change.total / base) <= 10:
-    change_tile = replace(change_tile, delta=fmt_pct(change.total / base), delta_color="normal")
+if change and round(change) and base > 0 and abs(change / base) <= 10:
+    change_tile = replace(change_tile, delta=fmt_pct(change / base), delta_color="normal")
 kpi_row([
-    tile("Majątek netto", nw.net, fmt_money_compact(float(nw.net.iloc[-1])), change.total if change else None,
-         G["wealth_net"]),
+    tile("Majątek netto", nw.net, fmt_money_compact(float(nw.net.iloc[-1])), change, G["wealth_net"]),
     tile("Aktywa", nw.assets, fmt_money_compact(float(nw.assets.iloc[-1])), over(nw.assets), G["wealth_assets"]),
     tile("Długi", nw.debts, fmt_money_compact(float(nw.debts.iloc[-1])), over(nw.debts), G["wealth_debts"],
          debt=True),
@@ -345,41 +381,79 @@ if estimated:
                f"{fmt_pct(estimated / float(nw.assets.iloc[-1]), 0, signed=False)} aktywów.",
                help=G["wealth_estimated"])
 
-section("Skąd ta zmiana", help=G["wealth_change"])
-change_parts(
-    [
-        Part("Wynik inwestycji", change.investments if change else None, G["wealth_investments"]),
-        Part("Zmiana wycen", change.valuations if change else None, G["wealth_valuations"]),
-        Part("Spłacone długi", change.repaid if change else None, G["wealth_repaid"]),
-        Part("Pozostałe: odłożone lub wydane", change.rest if change else None, G["wealth_rest"]),
-    ],
-    change.total if change else None,
-)
-
 # -------------------------------------------------------------------------------------- over time
-section("Majątek w czasie", "Netto: aktywa minus długi, dzień po dniu. Skład: części majątku na koniec każdego dnia, "
-        "tygodnia lub miesiąca, długi pod zerem.", help=G["wealth_over_time"])
-view = st.segmented_control("Widok", VIEWS, default="Netto", key="wealth_view", required=True, help=G["wealth_view"])
 by_group = nw.by_group()
 parts = [group for group in WEALTH_GROUP_LABELS if group in by_group.columns]
-if end == start:
-    st.caption(":material/info: Wykres pojawi się, gdy historia będzie miała co najmniej dwa dni.")
-elif view == "Netto":
-    show(area_total(nw.net[nw.net.index >= start].round(0), name="Majątek netto", mode=mode, height=360,
-                    hover=WHOLE_PLN), key="wealth_net")
-else:
-    bars = by_group.loc[by_group.index >= start, parts]
-    if days > DAILY_POINTS_DAYS:
-        bars = bars.resample("W-FRI" if days <= 100 else "ME").last()
+
+
+def composition(groups: list[str], since: pd.Timestamp, *, height: int, key: str) -> None:
+    """The parts as stacked bars, debts below zero."""
+    bars, shown_days = by_group.loc[by_group.index >= since, groups], (end - since).days
+    if shown_days > DAILY_POINTS_DAYS:
+        bars = bars.resample("W-FRI" if shown_days <= 100 else "ME").last()
         bars.index = bars.index.where(bars.index <= end, end)  # the running week or month ends today
     bars = bars.round(0)
     bars = bars.loc[:, (bars != 0).any()]  # zeros stay: a gap in one part would restart the stack above it at zero
-    show(stacked_bars(bars.rename(columns=WEALTH_GROUP_LABELS), mode=mode, colors=wealth_colors(mode), height=360,
-                      hover=WHOLE_PLN, negatives_below=True), key="wealth_parts")
+    show(stacked_bars(bars.rename(columns=WEALTH_GROUP_LABELS), mode=mode, colors=wealth_colors(mode), height=height,
+                      hover=WHOLE_PLN, negatives_below=True), key=key)
 
-wealth = reports.wealth_items(settings.db_path)
-carried = nw.daily[nw.daily["carried"].astype(bool)]
-if not carried.empty:
+
+def things_over_time(first: pd.Timestamp) -> None:
+    """What was typed in on this page, without the portfolio (D-162). `first`: the first day of any of it."""
+    since = max(start, first)  # an empty stretch before the first thing would only squeeze the rest
+    things, after_debts = (s[s.index >= since].round(0) + 0.0 for s in (nw.things, nw.net - nw.portfolio))
+    owing = bool((things != after_debts).any())
+    now = f"Dziś **{fmt_money_compact(things.iloc[-1])}**"
+    if owing:
+        now += f", a po odjęciu długów **{fmt_money_compact(after_debts.iloc[-1])}**"
+    section("Majątek bez portfela w czasie",
+            f"Tylko rzeczy wpisane na tej stronie, bez inwestycji i gotówki. {now}.", help=G["wealth_things"])
+    chosen = st.segmented_control("Widok", THINGS_VIEWS, default="Razem", key="things_view", required=True,
+                                  help=G["wealth_things_view"])
+    if since >= end or not things.any():
+        st.caption(":material/info: Wykres pojawi się, gdy w wybranym okresie będą co najmniej dwa dni z wpisanymi "
+                   "tu rzeczami.")
+    elif chosen == "Razem":
+        show(area_total(things, name="Wartość rzeczy", mode=mode, height=THINGS_HEIGHT, hover=WHOLE_PLN,
+                        reference=after_debts if owing else None, reference_name="Po odjęciu długów"), key="things")
+    else:
+        composition([group for group in parts if group != "portfolio"], since, height=THINGS_HEIGHT,
+                    key="things_parts")
+
+
+def why_it_changed() -> None:
+    """The change of what was typed in on this page, after its debts and without the portfolio (D-163)."""
+    first = nw.daily["date"].min()
+    # A period that reaches the first thing measures from the day before it, so that thing counts as bought.
+    since = start if start > first else first - pd.Timedelta(days=1)
+    finishing = finishing_costs(amounts[amounts["side"] == "asset"])
+    change = explain_change(nw, since, end, finishing)
+    owing = bool((nw.daily["side"] == "debt").any())
+    section("Skąd ta zmiana", f"Tylko rzeczy {'i długi ' if owing else ''}wpisane na tej stronie, bez inwestycji i "
+            f"gotówki. Od {fmt_date(max(start, first))} do dziś.", help=G["wealth_why"])
+    shown = [Part("Kupione i sprzedane", change.traded, G["wealth_traded"])]
+    if len(finishing):
+        shown.append(Part("Wykończenie", change.finishing, G["wealth_finishing"]))
+    shown.append(Part("Zmiana wycen", change.valuations, G["wealth_valuations"]))
+    if owing:
+        shown += [Part("Spłacone długi", change.repaid, G["wealth_repaid"]),
+                  Part("Nowe długi", change.borrowed, G["wealth_borrowed"])]
+    change_parts(shown, change.total, total_label="Razem, czyli o tyle zmieniła się wartość tych rzeczy"
+                 + (" po odjęciu długów" if owing else ""))
+    about = wealth.set_index("id")
+    for flat in finishing.itertuples(index=False):  # whatever the period: it is asked about long after
+        name, currency, share = about.loc[flat.item_id, ["name", "currency", "share"]]
+        cost, finished, shell = (fmt_money(x, currency, decimals=0) for x in (flat.cost, flat.finished, flat.shell))
+        whole = " (za całość)" if share < 1 else ""
+        st.caption(f":material/format_paint: {name}, wykończenie{whole}: **{cost}**, czyli {finished} z wykończeniem "
+                   f"({fmt_date(flat.finished_on)}) minus {shell} ceny od dewelopera ({fmt_date(flat.shell_on)}).")
+
+
+def first_amounts_note() -> None:
+    """Which lines are flat at their start only because nothing earlier was typed in."""
+    carried = nw.daily[nw.daily["carried"].astype(bool)]
+    if carried.empty:
+        return
     names = ", ".join(carried.drop_duplicates("item_id")["name"])
     text = f"Przed pierwszym wpisem przyjęta jest pierwsza wpisana kwota: {names}."
     linked = wealth[(wealth["side"] == "debt") & wealth["linked_id"].notna()]
@@ -388,6 +462,31 @@ if not carried.empty:
         text += (f" Majątek netto z tamtego czasu jest zawyżony, bo saldo długu ({', '.join(early)}) było wtedy "
                  "pewnie wyższe.")
     st.caption(f":material/info: {text}")
+
+
+wealth = reports.wealth_items(settings.db_path)
+amounts = reports.wealth_amounts(settings.db_path)
+own = nw.daily.loc[nw.daily["side"] == "asset", "date"]
+both_charts = len(own) > 0 and not v.total.empty  # without a portfolio the chart of the whole shows the same
+if both_charts:
+    things_over_time(own.min())
+    first_amounts_note()
+if not nw.daily.empty:
+    why_it_changed()
+
+section("Majątek w czasie", ("Całość, razem z portfelem. " if both_charts else "")
+        + "Netto: aktywa minus długi, dzień po dniu. Skład: części majątku na koniec każdego dnia, tygodnia lub "
+        "miesiąca, długi pod zerem.", help=G["wealth_over_time"])
+view = st.segmented_control("Widok", VIEWS, default="Netto", key="wealth_view", required=True, help=G["wealth_view"])
+if end == start:
+    st.caption(":material/info: Wykres pojawi się, gdy historia będzie miała co najmniej dwa dni.")
+elif view == "Netto":
+    show(area_total(nw.net[nw.net.index >= start].round(0), name="Majątek netto", mode=mode, height=360,
+                    hover=WHOLE_PLN), key="wealth_net")
+else:
+    composition(parts, start, height=360, key="wealth_parts")
+if not both_charts:
+    first_amounts_note()
 
 # ------------------------------------------------------------------------------------------ parts
 section("Z czego się składa", "Aktywa na dziś. Długów nie ma w tym pasku: pokazują je kafelek „Długi” i tabela.",
@@ -402,7 +501,6 @@ else:
 # ------------------------------------------------------------------------------------------ items
 section("Składniki i długi", "Twoja część każdej rzeczy i każdego długu na dziś.")
 today = pd.Timestamp(date.today())
-amounts = reports.wealth_amounts(settings.db_path)
 last = amounts.groupby("item_id").tail(1).set_index("item_id")
 valued = set(nw.daily["item_id"])
 item_names = dict(zip(wealth["id"], wealth["name"], strict=True))
@@ -470,6 +568,7 @@ table(
     numbers={"value": 0},
     percents=["share"],
     percent_decimals={"share": 0 if whole_shares else 2},
+    fit=["name"],
     labels={"name": "Nazwa", "kind": "Rodzaj", "share": "Udział", "value": "Wartość (zł)", "range": "Zwykle między",
             "confidence": "Pewność", "source": "Skąd wartość", "status": "Status", "linked": "Na co"},
     helps={"kind": G["wealth_kind"], "share": G["wealth_share"], "value": G["wealth_value"],
@@ -485,11 +584,9 @@ if stale:
                f"{STALE_DEBT_DAYS} dni.", icon=":material/schedule:")
 if old_cars:
     st.caption(f":material/schedule: Warto sprawdzić, ile dziś kosztują takie auta: {', '.join(old_cars)}. Zrobisz to "
-               "niżej, w „Ceny ofert auta”.")
+               "przyciskiem „Zaktualizuj”.")
+edit_area()
 
 explanations()
 
-# ------------------------------------------------------------------------------------- add / edit
-section("Dodawanie i zmiany", "Wpisy trafiają do plików assets.yaml i asset_values.csv na tym komputerze.")
-forms(settings, items)
 issues(extra_notes)

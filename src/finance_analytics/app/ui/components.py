@@ -56,6 +56,10 @@ _CSS = """
 [class*="st-key-kpi_tile"] > [class*="st-key-kpi_spark_"],
 [class*="st-key-kpi_tile"] > :not([class*="st-key-kpi_spark_"]) + [class*="st-key-kpi_open_"] { margin-top: auto; }
 
+/* The parts of a change (`change_parts`): whole amounts like "+1 234 567 zł" do not shrink, so in a narrow window the
+   cards go two in a row instead of running into each other. */
+[class*="st-key-change_parts"] [data-testid="stColumn"] { min-width: 12rem; }
+
 /* A page's control row next to "Okres" (Portfel: Filtr, Po inflacji): a popover button as tall as the period
    buttons (2 rem), so the row lines up on one centre. */
 .st-key-page_controls [data-testid="stPopover"] button { min-height: 2rem; height: 2rem; padding-block: 0; }
@@ -245,19 +249,23 @@ class Part:
     help: str  # ui/glossary.py
 
 
-def change_parts(parts: Sequence[Part], total: float | None) -> None:
+def change_parts(parts: Sequence[Part], total: float | None, *, total_label: str, key: str = "") -> None:
     """Where a change came from: one column per part with its signed whole złoty, then the sum they add up to.
 
-    The amounts are rounded together (`whole_parts`), so the columns add up to the sum shown under them."""
+    The amounts stand at the bottom of the cards, in one line also when a label wraps. They are rounded together
+    (`whole_parts`), so the columns add up to the sum shown under them. `key`: needed for a second one on a page."""
     known = total is not None and all(p.amount is not None for p in parts)
     amounts = whole_parts([p.amount for p in parts], total) if known else [None] * len(parts)
-    for column, part, amount in zip(st.columns(len(parts)), parts, amounts, strict=True):
-        with column.container(border=True, height="stretch", gap="small"):
+    rows = st.container(key=f"change_parts{key}")
+    width = len(parts) if len(parts) <= 4 else 3  # five in a row would be too narrow for the amounts
+    columns = [column for _ in range(0, len(parts), width) for column in rows.columns(width)]
+    for column, part, amount in zip(columns[: len(parts)], parts, amounts, strict=True):
+        with column.container(border=True, height="stretch", gap="small", vertical_alignment="distribute"):
             st.markdown(part.label, help=part.help)
             tone = "good" if amount and amount > 0 else "bad" if amount and amount < 0 else "neutral"
             st.html(answer_html(fmt_money(amount, decimals=0, signed=True), tone, current_mode()))
     shown = fmt_money(round(total) if known else None, decimals=0, signed=True)
-    st.caption(f"Te cztery części razem dają zmianę majątku netto w okresie: **{shown}**.")
+    st.caption(f"{total_label}: **{shown}**.")
 
 
 def run_end_marker() -> None:
@@ -405,6 +413,9 @@ def answer_cards(cards: Sequence[Answer], columns: int = 3) -> None:
 RUN_END_KEY = "fa_run_end"  # the marker drawn last in every full run (main.py); the pill CSS keys on it
 DIALOG_OPEN = "dialog_open"  # main.py does not rerun the whole app while a dialog is open (it would close it)
 DIALOG_KPI = "dialog_kpi"  # the label of the tile whose dialog is open
+# What a page's own window shows while it is open (`ui.wealth_add`). It outlives a full run, so main.py forgets it when
+# the user goes to another page.
+PAGE_DIALOG = "page_dialog"
 MARK_COLUMN = " "  # the unnamed first column of `table(marks=...)`
 MARK = "●"
 
@@ -414,6 +425,8 @@ def _close_detail() -> None:
 
 
 def _open_detail(kpi: Kpi, today: pd.Series | None = None) -> None:
+    if PAGE_DIALOG in st.session_state:
+        return  # Streamlit allows one dialog in a run, and the page's own is open
     st.session_state[DIALOG_OPEN] = True
     st.session_state[DIALOG_KPI] = kpi.label
 
@@ -443,6 +456,13 @@ def filter_rows(df: pd.DataFrame, query: str) -> pd.DataFrame:
     return df[hits.any(axis=1)]
 
 
+def text_width(texts: Sequence[str]) -> int:
+    """Pixel width of a column that shows the longest of the texts (header included): about 6.8 px a character
+    plus padding, between 80 and 480 px. No texts give the minimum."""
+    longest = max((len(str(text)) for text in texts), default=0)
+    return min(480, max(80, math.ceil(6.8 * longest + 20)))
+
+
 def table(
     df: pd.DataFrame,
     *,
@@ -459,10 +479,13 @@ def table(
     height: Literal["auto", "content"] = "auto",
     marks: Sequence[str] | None = None,
     plus: Sequence[str] = (),
+    fit: Sequence[str] = (),
 ) -> None:
     """A dataframe with Polish number formatting that still sorts numerically.
 
     height: "auto" shows at most ten rows and scrolls; "content" shows every row (D-082).
+
+    fit: text columns as wide as their longest text or header (see text_width), so a long name is not cut.
 
     search: a unique key; adds a "Szukaj" field above the table that keeps only the rows
     whose text columns contain the typed text (case-insensitive), e.g. "am" -> AMD.
@@ -542,7 +565,11 @@ def table(
         styler = styler.apply(lambda column: [f"color: {color}" for color in marks], subset=[MARK_COLUMN])
     # Header tooltips: a help-only Column keeps the Styler's formatted values.
     tooltip = {labels.get(col, col): text for col, text in (helps or {}).items()}
-    config: dict[str, object] = {col: st.column_config.Column(help=text) for col, text in tooltip.items()}
+    widths = {labels.get(col, col): text_width([labels.get(col, col), *(str(v) for v in df[labels.get(col, col)])])
+              for col in fit if labels.get(col, col) in df}
+    config: dict[str, object] = {col: st.column_config.Column(help=text, width=widths.get(col))
+                                 for col, text in tooltip.items()}
+    config |= {col: st.column_config.Column(width=width) for col, width in widths.items() if col not in config}
     for col in trends:  # sparkline columns are the one place column_config shapes the display
         config[col] = st.column_config.LineChartColumn(col, width="small", help=tooltip.get(col))
     st.dataframe(styler, hide_index=True, width="stretch", height=height, column_config=config)

@@ -77,7 +77,7 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0020_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0021_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
@@ -104,8 +104,9 @@ report, never from memory.
     - `network.py`: the online/offline gate. Every network entry point calls `require_online` first;
     - `update.py`: works out what the portfolio needs (tickers, currencies of accounts, bank balances and prices) and runs the incremental update;
     - `yahoo.py` for prices, splits and dividends; `nbp.py` for FX rates and the gold price (D-104); `gus.py` for the CPI (D-025);
-    - `property.py`: prices for "Majątek": sales of property from the register (RCN), GUS medians and farmland prices, Eurostat indexes of
+    - `property.py`: prices for "Majątek": what to download and when, GUS medians and farmland prices, Eurostat indexes of
       dwellings and used cars (D-145, D-146, D-149, D-150);
+    - `register.py`: sales of property from the state register (RCN): the needed columns of one Parquet file per voivodeship (D-160);
     - `offers.py`: asking prices of a car on Otomoto, one page, only when the user clicks; never call it automatically (D-155);
     - `cache.py` for the covered ranges (`fetch_log`);
     - `closes.py`: days whose daily close Yahoo left out or has not confirmed; the last quote of the day stands in (D-130);
@@ -127,7 +128,7 @@ report, never from memory.
     - `attribution.py`: the PLN return split into prices × currencies × other (D-023).
     - `slicing.py`: a filtered part of the portfolio (asset classes, instruments) with its own flows (D-085).
     - `dividends.py`: dividends in PLN at NBP D-1 and the PIT-38 estimate (D-024).
-    - `net_worth.py`: "Majątek": the net worth of each day (investments, bank accounts, assets and debts, each at its share), and the four parts of its change (D-143).
+    - `net_worth.py`: "Majątek": the net worth of each day (investments, bank accounts, assets and debts, each at its share), and where the change of the things and debts typed in came from, without the portfolio (D-143, D-163).
     - `appraisal.py`: what property, land, gold and cars are worth by public prices, one table of rules per kind, and the measured
       error of that (D-145 to D-147, D-149, D-150).
     - `inflation.py`: price level from CPI, real returns, value in today's złoty (D-025).
@@ -152,7 +153,10 @@ report, never from memory.
     - `data.py`: shared guard states (`require_database`, `require_valued_data`), periods and the cached valuation;
     - `portfolio_view.py`: the figures of Portfel, computed apart from drawing them and kept until something in their key
       changes (D-111): a new input must join `_view_key`;
-    - `wealth_forms.py`: the forms of "Majątek": adding, changing and removing items and debts (D-146);
+    - `wealth_add.py`: the window "Dodaj" of "Majątek": the types, then a form for each (D-156), for a flat also its market (D-159);
+    - `wealth_update.py`: the window "Zaktualizuj": a new value, the amounts so far, the data and the removal of one item
+      or debt (D-158); `wealth_forms.py`: the fields, car offers and saving both windows share (D-146, D-157);
+    - `money.py`: `money_input`, the amount field that groups thousands (D-156);
     - `saved_rows.py`: the editable table of a CSV file kept by hand (Gotówka, Majątek), built from the file, never
       from the database (D-152);
     - `manual_data.py`: CSV download, template and validated upload for the manual files (on "Importy").

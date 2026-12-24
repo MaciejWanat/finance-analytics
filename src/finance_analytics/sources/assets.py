@@ -33,6 +33,9 @@ from finance_analytics.sources.manual_csv import NOT_UTF8, append_row, dialect, 
 from finance_analytics.sources.places import PLACE_CODE, counties
 
 ASSETS_PARSER_VERSION = 4
+# How the notes of a flat's two amounts begin when it was bought from a developer (D-159): what finishing it cost is
+# the difference between them (D-164).
+SHELL_NOTE, FINISHED_NOTE = "stan deweloperski", "z wykończeniem"
 AMOUNT_COLUMNS = ["item_id", "date", "amount", "note"]
 ZERO_HINT = ("kwota 0 zł nie liczy się przy wycenie automatycznej; jeśli już tego nie masz, wpisz dzień w polu "
              "„Sprzedane”")

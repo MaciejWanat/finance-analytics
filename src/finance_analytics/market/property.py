@@ -1,63 +1,62 @@
 """Public prices for the automatic values of "Majątek" (D-145, D-146), kept in a market cache.
 
-Only the county's code, the codes of cadastral areas and dates ever leave the computer:
-- RCN, the register of prices from notarial deeds (GUGiK, WFS): sales of flats, garages, commercial premises, houses
-  and undeveloped parcels of a county, a quarter of a year per request. The answer also holds addresses and notaries:
-  only price, size, date, cadastral area, the use of a parcel and a hash of the property's id are read, and nothing else
-  is stored, logged or put in an error message;
+Only the codes of a voivodeship, a county and its cadastral areas ever leave the computer:
+- RCN, the register of prices from notarial deeds (GUGiK): sales of flats, garages, commercial premises, houses and
+  undeveloped parcels, one file for a voivodeship (`market.register`);
 - GUS Local Data Bank: quarterly median price of a m2 of a flat by county, yearly price of a hectare of arable land by
   voivodeship;
 - Eurostat: the indexes of existing dwellings (`prc_hpi_q`) and of used cars (`prc_hicp_minr`) in Poland.
 GUGiK's ULDK names the cadastral areas. The price of gold is NBP's (`market.nbp`).
 
-`fetch_log` says what is there: source 'rcn', key '<county>:<kind>', the days read (from 2018 on). The published series
-have the day they were read as `date_to`: 'gus_bdl', key '<county>' and 'farmland:<voivodeship>'; 'eurostat', key
-'dwellings' and 'used_cars'. A `date_to` 30 days old is due.
+`fetch_log` says what is there: source 'rcn', key '<county>:<kind>', the days read (always from 2018 on). The published
+series have the day they were read as `date_to`: 'gus_bdl', key '<county>' and 'farmland:<voivodeship>'; 'eurostat', key
+'dwellings' and 'used_cars'. A `date_to` 30 days old is due. Source 'uldk', key '<county>': when the names of the areas
+of a county the form asked about (`update_county_areas`) were last asked for.
 """
 
 from __future__ import annotations
 
-import io
 import logging
-import math
 import sqlite3
 import time
-import xml.etree.ElementTree as ET
-from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from hashlib import blake2b
-from statistics import median
+from operator import attrgetter
 from typing import NamedTuple
 
 from finance_analytics.market import cache
 from finance_analytics.market.http import http_get
-from finance_analytics.sources.places import COUNTY_CODE, PLACE_CODE, communes, counties
+from finance_analytics.market.register import (
+    FIRST_DAY,
+    QUERIES,
+    Moved,
+    PropertyError,
+    RateLimitError,
+    Sale,
+    classify_land,
+    fetch_sales,
+    request,
+    unreadable,
+)
+from finance_analytics.sources.places import communes, counties
 
-RCN_URL = "https://mapy.geoportal.gov.pl/wss/service/rcn"
 GUS_URL = "https://bdl.stat.gov.pl/api/v1/data/by-unit/{unit}"
 EUROSTAT_URL = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/"
 ULDK_URL = "https://uldk.gugik.gov.pl/"
-HEADERS = {"User-Agent": "finance-analytics"}  # generic, no personal data
 
-SALES_SOURCE, GUS_SOURCE, EUROSTAT_SOURCE = "rcn", "gus_bdl", "eurostat"
-SOURCES = (SALES_SOURCE, GUS_SOURCE, EUROSTAT_SOURCE)
+SALES_SOURCE, GUS_SOURCE, EUROSTAT_SOURCE, AREAS_SOURCE = "rcn", "gus_bdl", "eurostat", "uldk"
+SOURCES = (SALES_SOURCE, GUS_SOURCE, EUROSTAT_SOURCE, AREAS_SOURCE)
 DWELLINGS_KEY, CARS_KEY = "dwellings", "used_cars"
 COUNTRY_SERIES, CARS_SERIES = "eurostat:dwellings", "eurostat:used_cars"
 
-FIRST_DAY = date(2018, 1, 1)  # the register before it has too few sales to be worth the download
 REFRESH_AFTER = timedelta(days=30)
-REREAD = timedelta(days=365)  # deeds reach the register months late
-PAGE_SIZE = 10_000
-MAX_PAGES = 100
-# The register gives a parcel's size in hectares in most counties and in m2 in some: a median above this means m2.
-LAND_M2_ABOVE = 20.0
-LAND_SAMPLE = 10  # parcels needed to tell the unit
+FILE_STEPS = 10  # of the progress bar, for each file of the register
 AREA_SALES_FOR_NAME = 15
 NAMES_PER_RUN = 200
-MIN_STORED = 10  # an empty answer about a range with at least so many sales is a fault of the source, not news
+MIN_STORED = 10  # fewer than half of at least so many sales is a fault of the source, not news
 EMPTY_ANSWER = "{source}: pusta odpowiedź, zostają poprzednie ceny"
+TOO_FEW = "dużo mniej sprzedaży niż poprzednio, zostają poprzednie ceny"
 NAME_PAUSE = 0.1
 
 # GUS variable ids of the median price per m2 of the secondary market: (first id of a quarter, its last month and day)
@@ -71,92 +70,14 @@ LAND_PRICE_VARIABLES = {
     var: (soil, (12, 31)) for var, soil in ((4899, "all"), (4902, "good"), (4905, "medium"), (4908, "poor"))
 }
 
-_FES = "http://www.opengis.net/fes/2.0"
-
-
-@dataclass(frozen=True)
-class _Query:
-    """One kind of question to the register; all of them ask for free-market sales of a whole property."""
-
-    layer: str
-    conditions: tuple[tuple[str, str | tuple[str, ...]], ...]  # a tuple of values: any of them
-    object_field: str
-    area_field: str | None
-    price_fields: tuple[str, ...]  # of the property itself; else the price of a transaction with one row
-    single_only: bool = False  # keep only transactions with one row: the price of others is for several things
-
-
-def _premises(function: str | tuple[str, ...]) -> _Query:
-    """Second-hand units in buildings: flats, garages, commercial premises."""
-    return _Query(
-        "lokale", (("LOK_FUNKCJA", function), ("TRAN_RODZAJ_RYNKU", "rynekWtorny")),
-        "LOK_ID_LOKALU", "LOK_POW_UZYT", ("LOK_CENA_BRUTTO", "NIER_CENA_BRUTTO"),
-    )
-
-
-QUERIES = {
-    "flat": _premises("mieszkalna"),
-    "garage": _premises("garaz"),
-    "premises": _premises(("handlowoUslugowa", "biurowa")),
-    "house": _Query(
-        "budynki", (("NIER_RODZAJ", "nieruchomoscGruntowaZabudowana"), ("BUD_RODZAJ", "mieszkalny")),
-        "BUD_ID_BUDYNKU", None, (), single_only=True,
-    ),
-    # Plots and farmland come from one answer and are told apart by their size and use.
-    "land": _Query(
-        "dzialki", (("NIER_RODZAJ", "nieruchomoscGruntowaNiezabudowana"),),
-        "DZI_ID_DZIALKI", "DZI_POW_EWID", ("DZI_CENA_BRUTTO", "NIER_CENA_BRUTTO"), single_only=True,
-    ),
-}
 LAND_KINDS = ("plot", "farmland")
 REGISTER_KINDS = ("flat", "garage", "premises", "house", *LAND_KINDS)
 MOVED_BY_FLATS = ("garage", "premises", "house", "plot")  # their index is the one of the county's flats
-
-
-@dataclass(frozen=True)
-class _Limits:
-    """What a believable sale of a kind looks like."""
-
-    price: tuple[float, float] = (0.0, math.inf)
-    area: tuple[float, float] | None = None  # m2; None: the size is not needed
-    unit: tuple[float, float] | None = None  # zl per `per` m2
-    per: float = 1.0
-
-
-LIMITS = {
-    "flat": _Limits(area=(10, 400), unit=(500, 100_000)),
-    "garage": _Limits(price=(1_000, 500_000)),
-    "premises": _Limits(area=(5, 5_000), unit=(300, 100_000)),
-    "house": _Limits(price=(30_000, 20_000_000)),
-    "plot": _Limits(area=(200, 10_000), unit=(1, 20_000)),
-    "farmland": _Limits(area=(10_000, math.inf), unit=(1_000, 1_000_000), per=10_000),
-}
-
-_FIELDS = {"DOK_DATA", "TRAN_CENA_BRUTTO", "TRAN_LOKALNY_ID_IIP", "DZI_SPOSOB_UZYT", "DZI_PRZEZN_WMPZP"} | {
-    name for q in QUERIES.values() for name in (q.object_field, q.area_field, *q.price_fields) if name
-}
 log = logging.getLogger(__name__)
 
 
-class PropertyError(RuntimeError):
-    """A download that failed; its message is Polish and holds nothing of the answer."""
-
-
-class RateLimitError(PropertyError):
-    pass
-
-
-class Sale(NamedTuple):
-    date: date
-    price: float
-    area: float | None  # m2; a parcel ('land') still in the unit of the register
-    place: str
-    object: int
-    kind: str = "flat"
-    arable: bool = False  # a parcel used as arable land that no plan turns into building land
-
-
-SalesFetch = Callable[[str, date, date, str], list[Sale]]  # county, first day, last day, a key of QUERIES
+# voivodeship, layer, the (county, key of QUERIES) to find, last day, progress
+SalesFetch = Callable[[str, str, list[tuple[str, str]], date, Moved], dict[tuple[str, str], list[Sale]]]
 MediansFetch = Callable[[str], list[tuple[str, date, float]]]  # GUS unit -> (bracket, last day of quarter, zl/m2)
 LandPricesFetch = Callable[[str], list[tuple[str, date, float]]]  # GUS unit -> (soil, last day of year, zl/ha)
 CountryFetch = Callable[[], list[tuple[date, float]]]  # an index of Eurostat: (last day of the period, value)
@@ -166,176 +87,10 @@ NameFetch = Callable[[str], str | None]
 # ---------------------------------------------------------------------- downloads
 
 
-def _request(get, url: str, params, *, timeout: int = 90):
-    try:
-        response = get(url, params=params, headers=HEADERS, timeout=timeout)
-    except OSError as exc:  # every error of `requests` is one; its text may quote the whole request
-        raise PropertyError("brak połączenia z serwerem") from exc
-    if response.status_code == 429:
-        raise RateLimitError("wyczerpany limit zapytań serwera, spróbuj później")
-    if response.status_code != 200:
-        raise PropertyError(f"serwer odpowiedział błędem HTTP {response.status_code}")
-    return response
-
-
-def _unreadable() -> PropertyError:
-    return PropertyError("niezrozumiała odpowiedź serwera")
-
-
-def _filter(county: str, start: date, end: date, query: _Query) -> str:
-    """Free-market sales of whole properties of a county, deeds dated in [start, end]."""
-    def condition(operator: str, name: str, value: str) -> str:
-        return (f"<fes:{operator}><fes:ValueReference>{name}</fes:ValueReference>"
-                f"<fes:Literal>{value}</fes:Literal></fes:{operator}>")
-
-    conditions = [
-        condition("PropertyIsEqualTo", "TERYT", county),
-        condition("PropertyIsGreaterThanOrEqualTo", "DOK_DATA", start.isoformat()),
-        condition("PropertyIsLessThan", "DOK_DATA", (end + timedelta(days=1)).isoformat()),
-        condition("PropertyIsEqualTo", "TRAN_RODZAJ_TRANS", "wolnyRynek"),
-        condition("PropertyIsEqualTo", "NIER_UDZIAL", "1/1"),
-    ]
-    for name, value in query.conditions:
-        if isinstance(value, str):
-            conditions.append(condition("PropertyIsEqualTo", name, value))
-        else:
-            either = "".join(condition("PropertyIsEqualTo", name, v) for v in value)
-            conditions.append(f"<fes:Or>{either}</fes:Or>")
-    return f'<fes:Filter xmlns:fes="{_FES}"><fes:And>{"".join(conditions)}</fes:And></fes:Filter>'
-
-
-def _parse_page(content: bytes) -> tuple[list[dict[str, str]], bool]:
-    """The needed fields of every row of one page, and whether the server says there is a next page."""
-    rows, root, more = [], None, False
-    try:
-        for event, element in ET.iterparse(io.BytesIO(content), events=("start", "end")):
-            tag = element.tag.rpartition("}")[2]
-            if root is None:
-                if tag != "FeatureCollection":  # an exception report, a maintenance page
-                    raise _unreadable()
-                root, more = element, element.get("next") is not None
-            elif event == "end" and tag == "member":
-                row = {}
-                for child in element.iter():
-                    name = child.tag.rpartition("}")[2]
-                    if name in _FIELDS:
-                        row[name] = "".join(child.itertext()).strip()  # DOK_DATA holds a gml:timePosition
-                rows.append(row)
-                root.clear()
-    except ET.ParseError as exc:
-        raise _unreadable() from exc
-    if root is None:
-        raise _unreadable()
-    return rows, more
-
-
-def _number(text: str | None) -> float | None:
-    try:
-        value = float((text or "").replace(",", "."))
-    except ValueError:
-        return None
-    return value if value > 0 else None
-
-
-def _object_hash(flat_id: str) -> int:
-    if not flat_id:
-        return 0
-    return int.from_bytes(blake2b(flat_id.encode(), digest_size=8).digest(), "big", signed=True)
-
-
-def _place(property_id: str) -> str:
-    """'146512_8.1114.110_BUD.11_LOK' -> '146512_8.1114'."""
-    head = ".".join(property_id.split(".")[:2])
-    if PLACE_CODE.fullmatch(head):
-        return head
-    commune = head.partition(".")[0]
-    return commune if PLACE_CODE.fullmatch(commune) else ""
-
-
-def _fits(price: float, area: float | None, limits: _Limits) -> bool:
-    if not limits.price[0] <= price <= limits.price[1]:
-        return False
-    if limits.area is None:
-        return True
-    if area is None or not limits.area[0] <= area <= limits.area[1]:
-        return False
-    return limits.unit is None or limits.unit[0] <= price / area * limits.per <= limits.unit[1]
-
-
-def sales_from_rows(rows: list[dict[str, str]], start: date, end: date, kind: str = "flat") -> list[Sale]:
-    """Rows of the register worth keeping: a date in the range, a price of this property, believable figures.
-    Parcels (`kind` "land") are sorted out later, by `classify_land`, once the unit of their size is known."""
-    query = QUERIES[kind]
-    in_transaction = Counter(row.get("TRAN_LOKALNY_ID_IIP") for row in rows)
-    sales, seen = [], set()
-    for row in rows:
-        try:
-            day = date.fromisoformat(row.get("DOK_DATA", "")[:10])
-        except ValueError:
-            continue
-        transaction = row.get("TRAN_LOKALNY_ID_IIP")
-        single = bool(transaction) and in_transaction[transaction] == 1
-        price = next((found for name in query.price_fields if (found := _number(row.get(name)))), None)
-        if price is None and single:
-            price = _number(row.get("TRAN_CENA_BRUTTO"))
-        if price is None or not start <= day <= end or (query.single_only and not single):
-            continue
-        area = _number(row.get(query.area_field)) if query.area_field else None
-        if kind == "land":
-            if area is None:
-                continue
-        elif not _fits(price, area, LIMITS[kind]):
-            continue
-        property_id = row.get(query.object_field, "")
-        hashed = _object_hash(property_id)
-        if hashed:
-            if (hashed, day, price) in seen:
-                continue
-            seen.add((hashed, day, price))
-        arable = (row.get("DZI_SPOSOB_UZYT") == "gruntyRolne"
-                  and "budow" not in row.get("DZI_PRZEZN_WMPZP", "").lower())
-        sales.append(Sale(day, price, area, _place(property_id), hashed, kind, kind == "land" and arable))
-    return sales
-
-
-def classify_land(sales: list[Sale]) -> list[Sale] | None:
-    """Plots and farmland among parcels, sizes in m2. The unit is one for all of `sales`, so it cannot differ between
-    the quarters of one download; None when there are too few parcels to tell it."""
-    if len(sales) < LAND_SAMPLE:
-        return None
-    to_m2 = 1.0 if median(s.area for s in sales) > LAND_M2_ABOVE else 10_000.0
-    found = []
-    for sale in sales:
-        area = round(sale.area * to_m2, 2)
-        kind = "farmland" if sale.arable and area >= LIMITS["farmland"].area[0] else "plot"
-        if _fits(sale.price, area, LIMITS[kind]):
-            found.append(sale._replace(area=area, kind=kind))
-    return found
-
-
-def fetch_sales(county: str, start: date, end: date, kind: str = "flat", *, get=http_get) -> list[Sale]:
-    """Sales of one county in [start, end] that answer the query `kind`, page by page."""
-    if not COUNTY_CODE.fullmatch(county):
-        raise PropertyError("nieprawidłowy kod powiatu")
-    query = QUERIES[kind]
-    params = {
-        "service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": f"ms:{query.layer}",
-        "filter": _filter(county, start, end, query), "count": PAGE_SIZE,
-    }
-    rows: list[dict[str, str]] = []
-    for _ in range(MAX_PAGES):
-        response = _request(get, RCN_URL, {**params, "startIndex": len(rows)})
-        page, more = _parse_page(response.content)
-        rows += page
-        if not page or (len(page) < PAGE_SIZE and not more):
-            return sales_from_rows(rows, start, end, kind)
-    raise PropertyError("za dużo stron odpowiedzi")
-
-
 def _gus_values(unit: str, variables: dict, get) -> list[tuple[str, date, float]]:
     """All years GUS has for one unit, as (what the variable means, last day of its period, value); 0 means none."""
     params = [("var-id", str(v)) for v in variables] + [("format", "json"), ("page-size", "100")]
-    response = _request(get, GUS_URL.format(unit=unit), params)
+    response = request(get, GUS_URL.format(unit=unit), params)
     try:
         found = []
         for variable in response.json()["results"]:
@@ -344,7 +99,7 @@ def _gus_values(unit: str, variables: dict, get) -> list[tuple[str, date, float]
                 if value.get("val"):
                     found.append((what, date(int(value["year"]), month, day), float(value["val"])))
     except (ValueError, KeyError, TypeError) as exc:
-        raise _unreadable() from exc
+        raise unreadable() from exc
     return found
 
 
@@ -364,11 +119,11 @@ def _quarter_end(year: int, quarter: int) -> date:
 
 def _eurostat(dataset: str, filters: dict[str, str], period_end: Callable[[str], date], get) -> list:
     """One series of Eurostat for Poland: (last day of the period, value), oldest first."""
-    response = _request(get, EUROSTAT_URL + dataset, {"format": "JSON", "geo": "PL", **filters}, timeout=60)
+    response = request(get, EUROSTAT_URL + dataset, {"format": "JSON", "geo": "PL", **filters}, timeout=60)
     try:
         data = response.json()
         if any(size != 1 for name, size in zip(data["id"], data["size"], strict=True) if name != "time"):
-            raise _unreadable()
+            raise unreadable()
         values = data["value"]
         found = [
             (period_end(period), float(values[str(index)]))
@@ -376,9 +131,9 @@ def _eurostat(dataset: str, filters: dict[str, str], period_end: Callable[[str],
             if values.get(str(index)) is not None
         ]
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise _unreadable() from exc
+        raise unreadable() from exc
     if not found:
-        raise _unreadable()
+        raise unreadable()
     return sorted(found)
 
 
@@ -402,7 +157,7 @@ def fetch_used_cars(*, get=http_get) -> list[tuple[date, float]]:
 
 def fetch_name(area: str, *, get=http_get) -> str | None:
     """The name of a cadastral area ("0" on the first line of the answer: found)."""
-    response = _request(get, ULDK_URL, {"request": "GetRegionById", "id": area, "result": "region"}, timeout=20)
+    response = request(get, ULDK_URL, {"request": "GetRegionById", "id": area, "result": "region"}, timeout=20)
     lines = response.text.splitlines()
     if len(lines) < 2 or lines[0].strip() != "0":
         return None
@@ -458,26 +213,23 @@ def needed_property(conn: sqlite3.Connection) -> list[Needed]:
     return [Needed(county, kind, until) for (county, kind), until in sorted(found.items())]
 
 
-def _quarters(start: date, end: date) -> list[tuple[date, date]]:
-    """[start, end] cut at the ends of quarters, oldest first."""
-    parts = []
-    while start <= end:
-        last = min(end, _quarter_end(start.year, (start.month - 1) // 3 + 1))
-        parts.append((start, last))
-        start = last + timedelta(days=1)
-    return parts
-
-
-@dataclass
-class _Plan:
-    """The requests of one query of the register for one county."""
+class _Wanted(NamedTuple):
+    """The sales of one county that answer one query of the register."""
 
     county: str
     query: str  # a key of QUERIES
     kinds: tuple[str, ...]  # the kinds its rows are saved as
     name: str
-    reread: list[tuple[date, date]] = field(default_factory=list)  # read, then saved in one transaction
-    older: list[tuple[date, date]] = field(default_factory=list)  # history not there yet, newest first
+
+
+@dataclass
+class _File:
+    """One file of the register, and everything to find in it."""
+
+    voivodeship: str
+    layer: str
+    wanted: list[_Wanted] = field(default_factory=list)
+    due: bool = False
 
 
 @dataclass
@@ -507,35 +259,9 @@ def _due(covered: tuple[date, date] | None, until: date | None, today: date, for
     return covered[1] < until
 
 
-def _reread_from(covered: tuple[date, date]) -> date:
-    """The quarter in which the last year read before begins."""
-    first, last = covered
-    start = max(FIRST_DAY, first, last - REREAD)
-    return max(first, date(start.year, (start.month - 1) // 3 * 3 + 1, 1))
-
-
-def _sales_plan(conn: sqlite3.Connection, county: str, query: str, kinds: dict[str, date | None], today: date,
-                force: bool) -> _Plan:
+def _wanted(county: str, query: str, kinds: Iterable[str]) -> _Wanted:
     known = counties().get(county)
-    plan = _Plan(county, query, tuple(kinds), known.name if known else county)
-    covered = {kind: cache.coverage(conn, SALES_SOURCE, f"{county}:{kind}") for kind in kinds}
-    due = [kind for kind, until in kinds.items() if _due(covered[kind], until, today, force)]
-    if query == "land":
-        # All or nothing: the unit of the sizes is decided on everything read in a run.
-        if any(c is None for c in covered.values()):
-            plan.reread = _quarters(FIRST_DAY, today)
-        elif due:
-            plan.reread = _quarters(min(_reread_from(covered[kind]) for kind in due), today)
-        return plan
-    (read,) = covered.values()
-    if read is None:
-        plan.older = _quarters(FIRST_DAY, today)[::-1]
-        return plan
-    if read[0] > FIRST_DAY:
-        plan.older = _quarters(FIRST_DAY, read[0] - timedelta(days=1))[::-1]
-    if due:
-        plan.reread = _quarters(_reread_from(read), today)
-    return plan
+    return _Wanted(county, query, tuple(kinds), known.name if known else county)
 
 
 def _voivodeship_name(code: str) -> str:
@@ -589,23 +315,33 @@ def _series_needed(conn: sqlite3.Connection, clients: PropertyClients,
 
 
 def _plan(conn: sqlite3.Connection, clients: PropertyClients, today: date,
-          force: bool) -> tuple[list[_Plan], list[_Series]]:
-    """What to download: sales of the register and published series."""
+          force: bool) -> tuple[list[_File], list[_Series]]:
+    """The files of the register that items need, due or not, and the published series to download. A file read for one
+    county or kind is read for all that need it, so that the same megabytes are not asked for again next week."""
     queries: dict[tuple[str, str], dict[str, date | None]] = {}
     flats: dict[str, date | None] = {}
     for county, kind, until in needed_property(conn):
         queries.setdefault((county, "land" if kind in LAND_KINDS else kind), {})[kind] = until
         if kind == "flat":
             flats[county] = until
-    plans = [_sales_plan(conn, county, query, kinds, today, force) for (county, query), kinds in queries.items()]
+    files: dict[tuple[str, str], _File] = {}
+    for (county, query), kinds in queries.items():
+        where = (county[:2], QUERIES[query].layer)
+        file = files.setdefault(where, _File(*where))
+        file.wanted.append(_wanted(county, query, kinds))
+        file.due |= any(_due(cache.coverage(conn, SALES_SOURCE, f"{county}:{kind}"), until, today, force)
+                        for kind, until in kinds.items())
     series = [
         s for s, until in _series_needed(conn, clients, flats)
         if _due(cache.coverage(conn, s.source, s.key), until, today, force)
     ]
-    return plans, series
+    return list(files.values()), series
 
 
 # ---------------------------------------------------------------------------- update
+
+
+Progress = Callable[[str, int, int], None]  # (name of the county, steps done, total steps)
 
 
 @dataclass
@@ -617,7 +353,31 @@ class PropertyReport:
     gold: int = 0  # days of the NBP gold price saved, when asked for by the button of "Majątek"
 
 
-Step = Callable[[str], None]  # called with the county's name before each download
+class _Steps:
+    """The progress bar: `FILE_STEPS` for a file of the register, one for everything else."""
+
+    def __init__(self, progress: Progress | None, total: int) -> None:
+        self._progress, self._total, self._done = progress, total, 0
+
+    def show(self, item: str) -> None:
+        if self._progress:
+            self._progress(item, self._done, self._total)
+
+    def one(self, item: str) -> None:
+        self.show(item)
+        self._done += 1
+
+    def file(self, item: str) -> Moved:
+        """Show the start of a file; what this returns shows how much of it is there."""
+        first = self._done
+        self.show(item)
+        self._done += FILE_STEPS
+
+        def moved(part: float) -> None:
+            if self._progress and part < 1:
+                self._progress(item, first + int(part * FILE_STEPS), self._total)
+
+        return moved
 
 
 def update_property(
@@ -626,7 +386,7 @@ def update_property(
     *,
     clients: PropertyClients | None = None,
     force: bool = False,
-    progress: Callable[[str, int, int], None] | None = None,  # (county's name, steps done, total steps)
+    progress: Progress | None = None,
 ) -> PropertyReport:
     """Bring the cache of public prices up to date; network trouble is recorded and reported, never raised.
 
@@ -634,21 +394,13 @@ def update_property(
     """
     clients = clients or PropertyClients()
     report = PropertyReport()
-    plans, series = _plan(conn, clients, today, force)
-    total = sum(len(p.reread) + len(p.older) for p in plans) + len(series)
-    done = 0
-
-    def step(item: str) -> None:
-        nonlocal done
-        if progress:
-            progress(item, done, total)
-        done += 1
-
-    for plan in plans:
-        _update_sales(conn, plan, clients, report, step)
+    files, series = _plan(conn, clients, today, force)
+    steps = _Steps(progress, FILE_STEPS * sum(file.due for file in files) + len(series))
+    for file in filter(attrgetter("due"), files):
+        _update_sales(conn, file, today, clients, report, steps)
     gus_limit: str | None = None
     for one in series:
-        step(one.item)
+        steps.one(one.item)
         try:
             if one.source == GUS_SOURCE and gus_limit:
                 raise RateLimitError(gus_limit)
@@ -657,7 +409,45 @@ def update_property(
             if one.source == GUS_SOURCE and isinstance(exc, RateLimitError):
                 gus_limit = str(exc)
             _failed(conn, one.source, one.key, one.label, exc, report)
-    _update_names(conn, [p for p in plans if p.query == "flat"], clients, report, force)
+    _update_names(conn, [w for file in files for w in file.wanted if w.query == "flat"], clients, report, force)
+    return report
+
+
+def county_areas_ready(conn: sqlite3.Connection, county: str, today: date) -> bool:
+    """Whether the form already has every cadastral area it can offer in a county, so asking would bring nothing new."""
+    if county not in counties() or _districts(county):
+        return True
+    covered = cache.coverage(conn, SALES_SOURCE, f"{county}:flat")
+    if _stale(covered, today, False):
+        return False
+    named = cache.coverage(conn, AREAS_SOURCE, county)  # ULDK does not know every area: those stay without a name
+    return (named is not None and named[1] >= covered[1]) or not _unnamed_areas(conn, county)
+
+
+def update_county_areas(
+    conn: sqlite3.Connection,
+    county: str,
+    today: date,
+    *,
+    clients: PropertyClients | None = None,
+    progress: Progress | None = None,
+) -> PropertyReport:
+    """The flat sales of a county no item is in yet, and the names of its busy areas, for the form."""
+    report = PropertyReport()
+    if county_areas_ready(conn, county, today):
+        return report
+    clients = clients or PropertyClients()
+    flats = _wanted(county, "flat", ["flat"])
+    file = _File(county[:2], QUERIES["flat"].layer, [flats])
+    if _stale(cache.coverage(conn, SALES_SOURCE, f"{county}:flat"), today, False):
+        _update_sales(conn, file, today, clients, report, _Steps(progress, FILE_STEPS))
+    if report.errors:
+        return report
+    if error := _update_names(conn, [flats], clients, report, force=True):
+        _failed(conn, AREAS_SOURCE, county, f"Nazwy okolic: {flats.name}", error, report)
+    else:
+        with conn:
+            cache.record(conn, AREAS_SOURCE, county, today, today)
     return report
 
 
@@ -672,62 +462,58 @@ _REGISTER_LABELS = {"flat": "", "garage": " (garaże)", "premises": " (lokale u�
                     "land": " (działki i grunty)"}
 
 
-def _update_sales(conn: sqlite3.Connection, plan: _Plan, clients: PropertyClients, report: PropertyReport,
-                  step: Step) -> None:
-    """The range read again (all or nothing), then the missing history, each quarter saved as it arrives."""
-    def read(start: date, end: date) -> list[Sale]:
-        step(plan.name)
-        return clients.sales(plan.county, start, end, plan.query)
-
+def _update_sales(conn: sqlite3.Connection, file: _File, today: date, clients: PropertyClients,
+                  report: PropertyReport, steps: _Steps) -> None:
+    """Everything wanted from one file; each county and kind replaced in one transaction."""
     try:
-        if plan.reread:
-            sales = [sale for start, end in plan.reread for sale in read(start, end)]
-            if not sales and _stored_sales(conn, plan) >= MIN_STORED:
-                raise PropertyError(EMPTY_ANSWER.format(source="rejestr cen"))
-            if plan.query == "land":
-                sales = classify_land(sales)
-            _save_sales(conn, plan, plan.reread[0][0], plan.reread[-1][1], sales, report)
-        for start, end in plan.older:
-            _save_sales(conn, plan, start, end, read(start, end), report)
+        found = clients.sales(file.voivodeship, file.layer, [(w.county, w.query) for w in file.wanted], today,
+                              steps.file(", ".join(dict.fromkeys(w.name for w in file.wanted))))
     except PropertyError as exc:
-        label = f"Rejestr cen{_REGISTER_LABELS[plan.query]}: {plan.name}"
-        for kind in plan.kinds:
-            _failed(conn, SALES_SOURCE, f"{plan.county}:{kind}", label, exc, report)
+        for wanted in file.wanted:
+            _sales_failed(conn, wanted, exc, report)
+        return
+    for wanted in file.wanted:
+        sales = found[wanted.county, wanted.query]
+        stored = _stored_sales(conn, wanted)
+        # The whole history is replaced, so a file that lost most of a county must not take it along. What an older
+        # source left is no measure for the first file (migration 0021): it would be refused for ever.
+        measured = any(cache.coverage(conn, SALES_SOURCE, f"{wanted.county}:{kind}") for kind in wanted.kinds)
+        if stored >= MIN_STORED and (not sales or measured and len(sales) < stored / 2):
+            reason = TOO_FEW if sales else EMPTY_ANSWER.format(source="rejestr cen")
+            _sales_failed(conn, wanted, PropertyError(reason), report)
+            continue
+        _save_sales(conn, wanted, today, classify_land(sales) if wanted.query == "land" else sales, report)
 
 
-def _stored_sales(conn: sqlite3.Connection, plan: _Plan) -> int:
-    """How many sales the range read again already has."""
-    marks = ",".join("?" * len(plan.kinds))
-    return conn.execute(
-        f"SELECT COUNT(*) FROM property_sales WHERE county = ? AND kind IN ({marks}) AND date BETWEEN ? AND ?",
-        (plan.county, *plan.kinds, plan.reread[0][0].isoformat(), plan.reread[-1][1].isoformat()),
-    ).fetchone()[0]
+def _sales_failed(conn: sqlite3.Connection, wanted: _Wanted, error: PropertyError, report: PropertyReport) -> None:
+    label = f"Rejestr cen{_REGISTER_LABELS[wanted.query]}: {wanted.name}"
+    for kind in wanted.kinds:
+        _failed(conn, SALES_SOURCE, f"{wanted.county}:{kind}", label, error, report)
 
 
-def _save_sales(conn: sqlite3.Connection, plan: _Plan, start: date, end: date, sales: list[Sale] | None,
+def _stored_sales(conn: sqlite3.Connection, wanted: _Wanted) -> int:
+    marks = ",".join("?" * len(wanted.kinds))
+    return conn.execute(f"SELECT COUNT(*) FROM property_sales WHERE county = ? AND kind IN ({marks})",
+                        (wanted.county, *wanted.kinds)).fetchone()[0]
+
+
+def _save_sales(conn: sqlite3.Connection, wanted: _Wanted, today: date, sales: list[Sale] | None,
                 report: PropertyReport) -> None:
-    """Replace the sales of the days read; None (unusable) keeps what is stored, but the days count as read."""
+    """Replace the sales of a county; None (unusable) keeps what is stored, but it counts as read."""
     saved = 0
     with conn:
-        for kind in plan.kinds:
+        for kind in wanted.kinds:
+            cache.record(conn, SALES_SOURCE, f"{wanted.county}:{kind}", FIRST_DAY, today)
             if sales is None:
-                cache.record(conn, SALES_SOURCE, f"{plan.county}:{kind}", start, end)
                 continue
-            rows = [
-                (plan.county, kind, s.date.isoformat(), s.price, s.area, s.place, s.object)
-                for s in sales if s.kind == kind
-            ]
-            conn.execute(
-                "DELETE FROM property_sales WHERE county = ? AND kind = ? AND date BETWEEN ? AND ?",
-                (plan.county, kind, start.isoformat(), end.isoformat()),
-            )
-            conn.executemany(
+            conn.execute("DELETE FROM property_sales WHERE county = ? AND kind = ?", (wanted.county, kind))
+            saved += conn.executemany(
                 "INSERT INTO property_sales (county, kind, date, price, area, place, object) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)", rows,
-            )
-            cache.record(conn, SALES_SOURCE, f"{plan.county}:{kind}", start, end)
-            saved += len(rows)
-    report.fetched[plan.name] = report.fetched.get(plan.name, 0) + saved
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ((wanted.county, kind, s.date.isoformat(), s.price, s.area, s.place, s.object)
+                 for s in sales if s.kind == kind),
+            ).rowcount
+    report.fetched[wanted.name] = report.fetched.get(wanted.name, 0) + max(saved, 0)
 
 
 def _update_series(conn: sqlite3.Connection, series: _Series, today: date, report: PropertyReport) -> None:
@@ -762,19 +548,23 @@ def _has_names(conn: sqlite3.Connection, county: str) -> bool:
     return found is not None
 
 
-def _update_names(conn: sqlite3.Connection, plans: list[_Plan], clients: PropertyClients, report: PropertyReport,
-                  force: bool) -> None:
+def _districts(county: str) -> bool:
+    """Whether the communes are city districts: the form offers them, and the areas have only numbers."""
+    return any(code.endswith(("_8", "_9")) for code in communes(county))
+
+
+def _update_names(conn: sqlite3.Connection, flats: list[_Wanted], clients: PropertyClients, report: PropertyReport,
+                  force: bool) -> PropertyError | None:
     """Names for the areas the form can offer. Where the communes are city districts the areas have only numbers.
 
     Asked for after new sales, on the user's request, or when a county has none yet. A failure ends the run of names
-    and is no error: the form then offers the communes alone.
+    and is returned, but is no error of an update: the form then offers the communes alone.
     """
-    areas: list[str] = []
-    for plan in plans:
-        if any(code.endswith(("_8", "_9")) for code in communes(plan.county)):
-            continue
-        if force or plan.name in report.fetched or not _has_names(conn, plan.county):
-            areas += _unnamed_areas(conn, plan.county)
+    areas = [
+        area for w in flats
+        if not _districts(w.county) and (force or w.name in report.fetched or not _has_names(conn, w.county))
+        for area in _unnamed_areas(conn, w.county)
+    ]
     for i, area in enumerate(dict.fromkeys(areas)):
         if i == NAMES_PER_RUN:
             break
@@ -784,8 +574,9 @@ def _update_names(conn: sqlite3.Connection, plans: list[_Plan], clients: Propert
             name = clients.name(area)
         except PropertyError as exc:
             log.info("Names of cadastral areas stopped: %s", exc)
-            break
+            return exc
         if name:
             with conn:
                 conn.execute("INSERT OR REPLACE INTO property_places (code, name) VALUES (?, ?)", (area, name))
             report.names += 1
+    return None

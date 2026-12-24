@@ -48,7 +48,7 @@ def saved_rows_editor(
     path: Path, rows: Sequence[Row], problems: Sequence[str], labels: dict[str, str], *, state: str,
     what: tuple[str, str], columns: dict[str, object], file_columns: Sequence[str],
     check: Callable[[list[tuple]], tuple[list[Row], list[str]]], write: Callable[[Path, list[Row]], None],
-    saved: Callable[[str], None],
+    saved: Callable[[str], None], only: str | None = None,
 ) -> None:
     """Every row of `path` as an editable table with "Zapisz zmiany" and "Cofnij zmiany".
 
@@ -57,6 +57,7 @@ def saved_rows_editor(
     prefixes the session state; `what` names the rows ("salda", "saldami"); `columns` configures item, day and value.
     `check` validates the edited table, `write` replaces the file and `saved` gets the message to show afterwards.
     `file_columns` are the only ones `write` keeps, so a file with more of them locks the table too (D-154).
+    `only`: the one id all rows belong to; its column is then left out and new rows get it (D-158).
     """
     extra = [] if problems else extra_columns(path, file_columns)
     locked = bool(problems or extra)
@@ -73,7 +74,8 @@ def saved_rows_editor(
     edited = st.data_editor(
         original, key=f"{state}_editor_{edit_round}_{content}", num_rows="dynamic", hide_index=True, width="stretch",
         disabled=locked,
-        column_config={**columns, "notes": st.column_config.TextColumn("Notatka", max_chars=120)},
+        column_config={**columns, **({"item": None} if only else {}),
+                       "notes": st.column_config.TextColumn("Notatka", max_chars=120)},
     )
     changed = not edited.reset_index(drop=True).equals(original)
     before = st.session_state.get(seen_key)  # what the last run showed: the round, the file, unsaved edits
@@ -87,7 +89,7 @@ def saved_rows_editor(
                    icon=":material/warning:")
     elif extra:
         st.warning(f"Plik z {what[1]} ma dane, których ta tabela nie pokazuje: {', '.join(extra)}. Zapis z tabeli by "
-                   "je skasował, więc edycja jest tu wyłączona. Nowy wpis dodasz formularzem powyżej, a resztę "
+                   "je skasował, więc edycja jest tu wyłączona. Nowy wpis dodasz formularzem, a resztę "
                    "zmienisz w pliku CSV.", icon=":material/warning:")
     can_save = changed and not locked
     with st.container(horizontal=True):  # buttons sized to their labels, side by side
@@ -95,7 +97,7 @@ def saved_rows_editor(
         undo = st.button("Cofnij zmiany", icon=":material/undo:", disabled=not changed)
     if save and can_save:  # the file may have changed between drawing the button and the click
         clean, errors = check([
-            (ids.get(row.item), row.day if pd.notna(row.day) else None, row.value,
+            (only or ids.get(row.item), row.day if pd.notna(row.day) else None, row.value,
              row.notes if isinstance(row.notes, str) else "") for row in edited.itertuples(index=False)])
         for message in errors:
             st.error(message, icon=":material/error:")

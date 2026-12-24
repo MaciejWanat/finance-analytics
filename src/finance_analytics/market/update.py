@@ -12,6 +12,7 @@ from datetime import date
 from finance_analytics.config import Settings
 from finance_analytics.db import connect, migrate
 from finance_analytics.market import cache
+from finance_analytics.market import property as property_market
 from finance_analytics.market.gus import CpiFetch, CpiReport, fetch_cpi, update_cpi
 from finance_analytics.market.nbp import (
     GOLD_FIRST_DAY,
@@ -38,6 +39,11 @@ Progress = Callable[[str, str, int, int], None]
 
 # One update at a time in the app: a click on "Dane rynkowe" waits for the daily one, then finds little left to fetch.
 _one_at_a_time = threading.Lock()
+
+
+def update_running() -> bool:
+    """Whether an update holds the turn now, so that a form need not wait minutes for it."""
+    return _one_at_a_time.locked()
 
 
 @dataclass
@@ -201,8 +207,8 @@ def update_market(
         migrate(conn)
         with market_update(settings.db_path):
             report, total = _update(conn, today, price_client, fx_fetch, cpi_fetch, gold_fetch, progress)
-        # Last and apart: a large county takes minutes, and the new share prices must not wait for it (D-151). Held on
-        # its own, because every saved quarter would otherwise count as new data for all pages.
+        # Last and apart: its files take a minute or two, and the new share prices must not wait for them (D-151). Held
+        # on its own, because every saved county would otherwise count as new data for all pages.
         with market_update(settings.db_path):
             report.property_prices = update_property(
                 conn, today, clients=property_clients, force=manual,
@@ -246,6 +252,30 @@ def update_property_prices(
                 if gold.error:
                     report.errors["NBP złoto"] = gold.error
             return report
+
+
+def update_county_areas(
+    settings: Settings,
+    county: str,
+    *,
+    today: date | None = None,
+    clients: PropertyClients | None = None,
+    manual: bool = False,
+    progress: Progress | None = None,
+) -> PropertyReport:
+    """What the form of a flat needs to offer the areas of a county before the item is saved: its flat sales and the
+    names of its busy areas; nothing when `reports.county_areas_ready`. The item then has its prices at once. `manual`
+    as in `update_market` (D-031)."""
+    if not manual:
+        require_online(settings)
+    today = today or date.today()
+    with _one_at_a_time, closing(connect(settings.db_path)) as conn:
+        migrate(conn)
+        with market_update(settings.db_path):
+            return property_market.update_county_areas(
+                conn, county, today, clients=clients,
+                progress=progress and (lambda item, done, total: progress("property", item, done, total)),
+            )
 
 
 def _update(conn: sqlite3.Connection, today: date, price_client: PriceClient | None, fx_fetch: Fetch,

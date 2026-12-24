@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -29,9 +29,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from finance_analytics.portfolio.returns import opening_capital
-from finance_analytics.portfolio.slicing import without_accounts
-from finance_analytics.portfolio.valuation import NO_RATES, Valuation
+from finance_analytics.portfolio.valuation import NO_RATES
+from finance_analytics.sources.assets import FINISHED_NOTE, SHELL_NOTE
 
 if TYPE_CHECKING:
     from finance_analytics.portfolio.appraisal import Appraisal
@@ -71,6 +70,11 @@ class NetWorth:
     net: pd.Series  # assets - debts
     warnings: list[str] = field(default_factory=list)  # Polish
 
+    @property
+    def things(self) -> pd.Series:
+        """The assets without the portfolio: what was typed in on "Majątek"."""
+        return self.assets - self.portfolio
+
     def by_group(self) -> pd.DataFrame:
         """Value per part, day x group in GROUP_ORDER, only the parts that ever had a value; debts negative, so a row
         sums to the net worth."""
@@ -86,13 +90,15 @@ class NetWorth:
 
 @dataclass(frozen=True)
 class Change:
-    """Where the change of the net worth in a period came from; the four parts add up to `total` exactly (D-143)."""
+    """Where the change of the things typed in, after their debts, came from; the parts add up to `total` exactly
+    (D-163, D-164). The portfolio is not in it."""
 
     total: float
-    investments: float  # the result of the investments, as on Portfel (D-103, D-126)
-    valuations: float  # property, land, cars, gold… worth more or less; currencies of bank accounts and debts
-    repaid: float  # debt repaid
-    rest: float  # money saved (+) or spent (-); new borrowing counts here, against what it paid for
+    valuations: float  # property, land, cars, gold… worth more or less while held; the rates of debts
+    traded: float  # things that appeared (+) or were sold (-), at their whole value
+    repaid: float  # debt repaid (+)
+    borrowed: float  # new debts and balances that grew (-)
+    finishing: float = 0.0  # money put into finishing flats (`finishing_costs`), so not in `valuations`
 
 
 # ------------------------------------------------------------------------------------------- load
@@ -247,53 +253,52 @@ def _daily(items: pd.DataFrame, held: list, calendar: pd.DatetimeIndex) -> pd.Da
 # ----------------------------------------------------------------------------------------- change
 
 
-def _balance(v: Valuation, accounts: list[str], day: pd.Timestamp) -> float:
-    """What the accounts are worth at the close of `day`; 0 before their first day."""
-    rows = v.daily[v.daily["date"] == min(day, v.total.index[-1])]
-    return float(rows.loc[rows["account_id"].isin(accounts), "value_pln"].sum())
+def finishing_costs(amounts: pd.DataFrame) -> pd.DataFrame:
+    """What finishing each flat bought from a developer cost: the value once finished less the developer's price, told
+    by the notes of the two amounts. For the whole flat, in its currency; nothing for a flat with only one of them.
+
+    `amounts`: item_id, date, amount, note. The result: item_id, shell_on, shell, finished_on, finished, cost."""
+    rows = []
+    for item_id, own in amounts.sort_values("date", kind="stable").groupby("item_id", sort=False):
+        note = own["note"].fillna("").str.strip()
+        shell = own[note.str.startswith(SHELL_NOTE)].tail(1)
+        if shell.empty:
+            continue
+        finished = own[note.str.startswith(FINISHED_NOTE) & (own["date"] > shell["date"].iloc[0])].head(1)
+        if len(finished) and finished["amount"].iloc[0] > shell["amount"].iloc[0]:
+            before, after = shell.iloc[0], finished.iloc[0]
+            rows.append((item_id, before["date"], before["amount"], after["date"], after["amount"],
+                         after["amount"] - before["amount"]))
+    return pd.DataFrame(rows, columns=["item_id", "shell_on", "shell", "finished_on", "finished", "cost"])
 
 
-def _paid_in(flows: pd.Series, start: pd.Timestamp, end: pd.Timestamp) -> float:
-    return float(flows[(flows.index > start) & (flows.index <= end)].sum())
+def _finished_in(daily: pd.DataFrame, finishing: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> float:
+    """The user's share in PLN of the costs whose day is in the period. A flat already finished on the first day it is
+    held was bought at its whole value, so its cost is no change."""
+    total = 0.0
+    for flat in finishing[(finishing["finished_on"] > start) & (finishing["finished_on"] <= end)].itertuples():
+        held = daily[daily["item_id"] == flat.item_id].set_index("date")
+        if flat.finished_on in held.index and held.index[0] < flat.finished_on:
+            day = held.loc[flat.finished_on]
+            total += flat.cost * day["value_pln"] / day["amount"] if day["amount"] else 0.0
+    return float(total)
 
 
-def explain_change(nw: NetWorth, v: Valuation, bank_ids: Collection[str], start: pd.Timestamp, end: pd.Timestamp
+def explain_change(nw: NetWorth, start: pd.Timestamp, end: pd.Timestamp, finishing: pd.DataFrame | None = None
                    ) -> Change:
-    """From the close of `start` to the close of `end`. `bank_ids`: accounts of kind `bank` (D-102).
-
-    `v`: the valuation whose total is in `nw`. A start before anything was owned is the first day, as in
-    `period_start`. A period that reaches the first day of the investments has their result since the first deposit
-    (`opening_capital`, D-126); when it starts on that very day, `total` is measured from that deposit too."""
+    """Of `nw.things` less the debts, from the close of `start` to the close of `end`. A start before the first of them
+    measures from nothing, so the first ones count as bought and borrowed. `finishing`: `finishing_costs`."""
     if nw.net.empty:
         return Change(0.0, 0.0, 0.0, 0.0, 0.0)
-    start = max(pd.Timestamp(start).normalize(), nw.net.index[0])
-    end = max(min(pd.Timestamp(end).normalize(), nw.net.index[-1]), start)
-    total = float(nw.net[end] - nw.net[start])
-    investments = valuations = repaid = rest = 0.0
-
-    if not v.daily.empty:
-        banks = list(bank_ids)
-        invested = without_accounts(v, banks)
-        if not invested.daily.empty and end >= invested.total.index[0]:
-            values, flows = invested.total, invested.flows.set_index("date")["amount_pln"]
-            began = values.index[0]
-            base = max(start, began)
-            opening = opening_capital(values, flows, base)
-            if start < began:
-                rest += opening  # the first money put in
-            elif start == began:
-                total += float(values.iloc[0]) - opening
-            added = _paid_in(flows, base, end)
-            investments = float(values.asof(end)) - opening - added
-            rest += added
-        moved = _paid_in(v.flows[v.flows["account_id"].isin(banks)].set_index("date")["amount_pln"], start, end)
-        valuations += _balance(v, banks, end) - _balance(v, banks, start) - moved  # what the rates did
-        rest += moved
+    end = min(pd.Timestamp(end).normalize(), nw.net.index[-1])
+    start = min(pd.Timestamp(start).normalize(), end)
+    own = nw.things - nw.debts
+    total = float(own[end] - (own[start] if start >= own.index[0] else 0.0)) if end >= own.index[0] else 0.0
 
     daily = nw.daily  # item by item, day by day
     inside = ((daily["date"] >= start) & (daily["date"] <= end)).to_numpy()
     if not inside.any():
-        return Change(total, investments, valuations, repaid, rest)
+        return Change(total, 0.0, 0.0, 0.0, 0.0)
     day, amount, fx, value = (daily[column].to_numpy()[inside] for column in ("date", "amount", "fx", "value_pln"))
     item = pd.factorize(daily["item_id"])[0][inside]
     debt = (daily["side"] == "debt").to_numpy()[inside]
@@ -301,13 +306,13 @@ def explain_change(nw: NetWorth, v: Valuation, bank_ids: Collection[str], start:
     first, last = np.append(True, ~same), np.append(~same, True)  # of each item in the period
     appeared, gone = first & (day > start.to_datetime64()), last & (day < end.to_datetime64())
     # An asset is held without gaps, so its first and last day in the period say everything.
-    valuations += float(value[last & ~debt].sum() - value[first & ~debt].sum())
-    rest += float(value[appeared & ~debt].sum() - value[gone & ~debt].sum())
+    valuations = float(value[last & ~debt].sum() - value[first & ~debt].sum())
+    traded = float(value[appeared & ~debt].sum() - value[gone & ~debt].sum())
     # A debt: what changed the balance at the day's rate, and what the rate did to the balance before.
-    own = value / fx  # the user's part of the balance, in its currency
+    share = value / fx  # the user's part of the balance, in its currency
     step = same & debt[1:]
-    paid = np.where(step & (amount[1:] != amount[:-1]), own[:-1] - own[1:], 0.0) * fx[1:]
-    repaid += float(paid[paid > 0].sum())
-    rest += float(paid[paid < 0].sum() - value[appeared & debt].sum())
-    valuations -= float((own[:-1] * (fx[1:] - fx[:-1]))[step].sum())
-    return Change(total, investments, valuations, repaid, rest)
+    paid = np.where(step & (amount[1:] != amount[:-1]), share[:-1] - share[1:], 0.0) * fx[1:]
+    valuations -= float((share[:-1] * (fx[1:] - fx[:-1]))[step].sum())
+    borrowed = float(paid[paid < 0].sum() - value[appeared & debt].sum())
+    put_in = 0.0 if finishing is None else _finished_in(daily, finishing, start, end)
+    return Change(total, valuations - put_in, traded, float(paid[paid > 0].sum()), borrowed, put_in)

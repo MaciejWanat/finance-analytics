@@ -141,6 +141,7 @@ def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, r
     wash runs down to the bottom of the plot. Zero stays the floor when the padding would reach it (a history from
     the first deposit), the rule of the enlarged KPI chart (D-076, `live_chart.fitY`)."""
     series, reference = _weekdays(series), _weekdays(reference)
+    two_lines = reference is not None and len(reference) > 0  # then the hover names both
     color = TOKENS[mode].series[0]
     fig = _base(mode, height)
     _axis_for(fig, series.index)
@@ -153,14 +154,14 @@ def area_total(series: pd.Series, *, name: str, mode: Mode, height: int = 360, r
             line={"color": color, "width": 2},
             fill="tozeroy",
             fillcolor=_rgba(color, 0.10),
-            **_with_pct(series, pct, hover),
+            **_with_pct(series, pct, hover, name if two_lines else ""),
         )
     )
-    if reference is not None and len(reference):
+    if two_lines:
         fig.add_trace(go.Scatter(
             x=_x(reference.index), y=reference.values, name=reference_name, mode="lines",
             line={"color": TOKENS[mode].series[1], "width": 2, "dash": "dot"},
-            **_with_pct(reference, reference_pct, HOVER_PLN, reference_name),
+            **_with_pct(reference, reference_pct, hover, reference_name),
         ))
         fig.update_layout(showlegend=True, legend={"orientation": "h", "y": 1.08, "x": 0})
     else:

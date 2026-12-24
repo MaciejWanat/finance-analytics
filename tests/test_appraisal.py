@@ -45,7 +45,7 @@ from finance_analytics.portfolio.net_worth import (
     value_net_worth,
     with_appraisals,
 )
-from tests.test_net_worth import BANKS, NOTHING, portfolio
+from tests.test_net_worth import NOTHING, portfolio
 
 D = pd.Timestamp
 TODAY = date(2026, 12, 23)
@@ -830,13 +830,13 @@ def test_the_four_parts_still_add_up():
                                       ("bank-pln", "2026-10-01", 550_000)])
     nw = value_net_worth(with_appraisals(inputs, appraisals), v.total, TODAY)
     for start, end in (("2026-07-01", "2026-12-23"), ("2026-08-10", "2026-09-10"), ("2026-07-10", "2026-10-01")):
-        c = explain_change(nw, v, BANKS, D(start), D(end))
-        assert c.investments + c.valuations + c.repaid + c.rest == pytest.approx(c.total, abs=0.001)
+        c = explain_change(nw, D(start), D(end))
+        assert c.valuations + c.traded + c.repaid + c.borrowed == pytest.approx(c.total, abs=0.001)
     # The first flat from 400 000 to the 500 000 it was sold for; half of the second from August to October
-    whole = explain_change(nw, v, BANKS, D("2026-07-01"), D("2026-12-23"))
+    whole = explain_change(nw, D("2026-07-01"), D("2026-12-23"))
     second = appraisals["median"].amount / 2
     assert whole.valuations == pytest.approx(100_000 + second * (1 - 11 / 13), abs=0.01)
-    assert whole.rest == pytest.approx(second * 11 / 13, abs=0.01)  # the second one appeared, nobody paid for it here
+    assert whole.traded == pytest.approx(400_000 - 500_000 + second * 11 / 13, abs=0.01)
 
 
 # ----------------------------------------------------------------------------------------- loader

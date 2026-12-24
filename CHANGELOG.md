@@ -10,8 +10,9 @@ All notable changes to this project are listed here. The format follows
 
 - "Majątek" (a new page after Portfel): everything you own minus your debts on one page: the portfolio, a flat, land,
   cars, physical gold, PPK and other items, minus mortgages and loans. A value or balance entered by hand holds until
-  the next, and an old one gets a reminder. The net worth over time, and its change split into the result of the
-  investments, the change of valuations, debt repaid and the rest (R-022, D-143, D-144).
+  the next, and an old one gets a reminder. The net worth over time, and where the change of the things you typed in
+  came from: valuations, things bought and sold, debt repaid and new debts, without investments and cash (R-022, D-143,
+  D-144, D-163).
 - "Majątek" can value most things automatically. Flats, garages and commercial premises from notarial deeds in the public
   register of prices, by county and size (flats by district too), or from a value you know (such as the purchase price)
   moved with the prices of the county. Houses and building plots from a value you know, farmland from one or from the
@@ -21,6 +22,26 @@ All notable changes to this project are listed here. The format follows
 - "Majątek" can tell what sellers ask for a car like yours: "Sprawdź ceny ofert" reads one page of the newest offers on
   Otomoto and shows the median and the middle half. You correct the amount if needed and save it. It happens only when you
   click, and sends the make, model and year, nothing else (D-155).
+- "Majątek": the button "Dodaj" under the table of items opens a window where you first choose what to add (a flat, a car,
+  gold, a loan and so on) and then fill in a form made for it (D-156).
+- "Majątek": when you add a flat, you say whether you bought it from a developer or second-hand. From a developer you
+  give its price and, if it is finished, the value with the finish; an unfinished flat needs the price alone (D-159).
+- "Majątek": for a flat from a developer the page tells how much went into finishing it, the value with the finish less
+  the developer's price, apart from the change of valuations. For a flat finished later, mark the new value in
+  "Zaktualizuj" (D-164).
+- "Majątek": the button "Zaktualizuj" opens a window with everything about one item or debt: a new value or balance, the
+  amounts entered so far, its data and removing it. The long forms at the bottom of the page are gone (D-158).
+- "Majątek": sale prices come from the state's files of the whole register instead of its map service, which left out most
+  sales in many cities (Poznań: 51 of 32 677 flats since 2018). More places have their own price index and a measured
+  error, and a county takes one download instead of dozens. The next update replaces the prices already there (D-160).
+- "Majątek": "Jak powstały wyceny" says in złoty how far off a value can be, for half of the checked sales and for one in
+  five, and explains with an example how that is measured (D-161).
+- "Majątek": a large chart of how the value of the things you typed in changed over time, without the portfolio, before
+  and after debts or split into kinds (D-162).
+- "Majątek": the list "Dzielnica lub okolica" fills in right after you choose the county of a flat, before anything is
+  saved. Offline it waits for a click on "Pobierz okolice" (D-157).
+- "Majątek": amounts are shown with grouped thousands while you fill in a form, such as `1 234 567,89`, and the column
+  "Nazwa" is as wide as the longest name (D-156).
 - "Co by było, gdyby…": the chart of "Gdybym zrobił inaczej" can show each line's return in per cent ("Zwrot %", TWR
   since the start of the period), next to the result and the value in złoty (D-141).
 - Ustawienia, "Zużycie zasobów": a tile with the CPU of the whole computer, split into this app and other programs, so

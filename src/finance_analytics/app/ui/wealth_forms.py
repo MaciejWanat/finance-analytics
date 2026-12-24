@@ -1,12 +1,13 @@
-"""The forms of "Majątek": adding, changing and removing items and debts and their amounts (D-143, D-144, D-146).
+"""What the two windows of "Majątek" share: the fields of items, debts and amounts, the prices of car offers and saving
+(D-143, D-144, D-146). `ui.wealth_add` adds something new (D-156), `ui.wealth_update` changes what is there (D-158).
 
-Each writes the user's files, then syncs and reruns the page. Which fields an item has depends on its kind and on how
+A save writes the user's files, then syncs and reruns the page. Which fields an item has depends on its kind and on how
 it is valued (`sources.assets.AUTO_FIELDS`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import sqlite3
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -16,13 +17,16 @@ import streamlit as st
 from finance_analytics import reports
 from finance_analytics.config import Settings
 from finance_analytics.market import offers as car_market
+from finance_analytics.market.network import OfflineError, is_online
+from finance_analytics.market.update import update_county_areas, update_running
 from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources.places import commune_of, communes, counties, place_label
 from finance_analytics.sources.sync import sync
-from ui.components import section
-from ui.fmt import fmt_date, fmt_money, fmt_number, plural
+from ui.components import DIALOG_OPEN, PAGE_DIALOG
+from ui.fmt import fmt_money, fmt_number, plural
 from ui.glossary import G
-from ui.saved_rows import saved_rows_editor, unique_labels
+from ui.money import money_error, money_input, set_money
+from ui.saved_rows import unique_labels
 
 EARLIEST = date(1900, 1, 1)  # date fields would otherwise reach only ten years back
 KIND_LABELS = {
@@ -33,10 +37,12 @@ KIND_LABELS = {
 SOIL_LABELS = {None: "nie wiem", "good": "dobra", "medium": "średnia", "poor": "słaba"}
 AUTO_BY_DEFAULT = ("flat", "garage", "premises", "farmland", "gold")  # the rest start from a value typed by hand
 SQUARE_METRES = 10_000  # in a hectare
+ROUND = "wealth_round"  # part of the keys of the fields in both windows; the next number empties them
 OFFERS_NOTE = ("Kliknięcie wyśle do Otomoto markę, model i rok, a aplikacja przeczyta jedną stronę z najnowszymi "
                "ofertami. Nic nie pobiera się samo.")
 ASKING_NOTE = ("To ceny, o jakie proszą sprzedający, zwykle wyższe od tych, za które auto się sprzedaje. Nie "
                "uwzględniają przebiegu ani stanu Twojego auta, więc popraw kwotę, jeśli trzeba.")
+FINISHED_BOX = "To wartość po wykończeniu"  # of a flat bought unfinished from a developer (D-164)
 OFFERS_MARK = "Otomoto:"  # starts the note of an amount taken from offers
 # What the form says leaves the computer when an item is valued automatically.
 SENT = {
@@ -47,6 +53,7 @@ SENT = {
            "jedną stronę z najnowszymi ofertami. Bez tego kliknięcia dane auta zostają u Ciebie: aplikacja pobiera "
            "tylko wskaźnik cen aut używanych dla całej Polski.",
 }
+AREAS_SENT = "Z komputera wychodzą tylko kod województwa i kody okolic."
 
 
 def paths(settings: Settings) -> tuple[Path, Path]:
@@ -54,20 +61,39 @@ def paths(settings: Settings) -> tuple[Path, Path]:
     return asset_files.assets_file(settings.config_dir), asset_files.values_file(settings.manual_dir)
 
 
+def open_window(step: str) -> None:
+    """What the page's window shows: the types or one of them (`ui.wealth_add`), or `ui.wealth_update`."""
+    st.session_state[PAGE_DIALOG] = step
+
+
+def next_round() -> None:
+    st.session_state[ROUND] = st.session_state.get(ROUND, 0) + 1
+
+
+def close_window() -> None:
+    next_round()
+    st.session_state.pop(PAGE_DIALOG, None)
+    st.session_state[DIALOG_OPEN] = False
+
+
 def run_sync(settings: Settings, message: str) -> None:
+    """After a save: read the files in, close the window and draw the page again."""
     result = sync(settings)
-    st.session_state["wealth_round"] = st.session_state.get("wealth_round", 0) + 1  # the forms start empty again
+    close_window()
     st.session_state["wealth_message"] = (message, result.errors)
     st.rerun()
+
+
+def write_problem(settings: Settings) -> str | None:
+    """Why nothing can be saved now. Asked again at every save: a form redraws without the rest of the page, and an
+    item would be saved and its amount not."""
+    problem = asset_files.values_problem(paths(settings)[1])
+    return problem and f"{problem} Do tego czasu dodawanie i zmiany są wyłączone."
 
 
 def show_error(problem: object) -> None:
     text = str(problem)
     st.error(text[:1].upper() + text[1:], icon=":material/error:")
-
-
-def money(value: float) -> Decimal:
-    return Decimal(str(round(value, 2)))
 
 
 def number(value: float | None) -> Decimal | None:
@@ -82,12 +108,12 @@ def labels_of(items: asset_files.ItemsResult) -> dict[str, str]:
 # ------------------------------------------------------------------------------------------ offers
 # The prices sellers ask on Otomoto, read only on a click (D-155). `place` names the spot on the page: its button, its
 # answer and the work in progress live in the session state under it.
-def offers_button(draw: Callable[..., bool], place: str) -> bool:
+def offers_button(place: str) -> bool:
     """The button; True in the run that has to ask (then call `ask_offers`). Two runs, as on "Dane rynkowe"."""
     asking = f"offers_asking_{place}"
     busy = st.session_state.get(asking, False)
-    draw("Sprawdzam ceny…" if busy else "Sprawdź ceny ofert", icon="spinner" if busy else ":material/search:",
-         disabled=busy, key=f"offers_check_{place}", on_click=lambda: st.session_state.update({asking: True}))
+    st.button("Sprawdzam ceny…" if busy else "Sprawdź ceny ofert", icon="spinner" if busy else ":material/search:",
+              disabled=busy, key=f"offers_check_{place}", on_click=lambda: st.session_state.update({asking: True}))
     return busy
 
 
@@ -169,9 +195,10 @@ def date_limits(stored: date | None = None) -> dict[str, date]:
     return {"min_value": min(days), "max_value": max(days)}
 
 
-def share_input(column, key: str, value: float = 100.0) -> float:
-    return column.number_input("Twój udział (%)", min_value=min(0.01, value), max_value=100.0, value=value, step=5.0,
-                               format="%.2f", key=key, help=G["wealth_share"])
+def share_input(column, key: str, value: Decimal = Decimal(100)) -> Decimal:
+    share = float(value)
+    return number(column.number_input("Twój udział (%)", min_value=min(0.01, share), max_value=100.0, value=share,
+                                      step=5.0, format="%.2f", key=key, help=G["wealth_share"]))
 
 
 def method_label(kind: str, method: str) -> str:
@@ -200,10 +227,57 @@ def area_names(settings: Settings, county: str) -> dict[str, str]:
     return dict(zip(areas["code"], areas["name"], strict=True))
 
 
-def place_input(column, settings: Settings, county: str | None, key: str, value: str | None = None) -> str | None:
+def fetch_areas(slot, settings: Settings, county: str, key: str, saved_county: str | None) -> None:
+    """Download what the list of areas of this county lacks, when the user is choosing one (D-157).
+
+    Online at once, but once per county and session; offline, or after a failure, on a click. Without them the item
+    can still be saved, for the whole county. `saved_county` is the item's own: a page that opens on it asks nothing by
+    itself, and its list may be a month old.
+    """
+    if reports.county_areas_ready(settings.db_path, county):
+        return
+    own = county == saved_county
+    if own and area_names(settings, county):
+        return
+    tried: dict[str, str] = st.session_state.setdefault("wealth_areas_tried", {})  # county -> what went wrong
+    clicked = st.session_state.pop(f"areas_asked_{key}", False)
+    online = is_online(settings)
+    note = slot.empty()
+    if (clicked or online and not own and county not in tried) and not update_running():
+        failure = "Nie udało się pobrać okolic."
+        with note.container(), st.spinner(f"Pobieram ceny i okolice, to potrwa do minuty. {AREAS_SENT}"):
+            # No progress on the page: drawing would stop the download when the user types meanwhile. For the same
+            # reason the answer goes into the dictionary at hand and not through the session state.
+            try:
+                report = update_county_areas(settings, county, manual=clicked)
+                failure = "; ".join(f"{label}: {text}" for label, text in report.errors.items()) or failure
+            except (OfflineError, sqlite3.Error) as exc:
+                failure = str(exc)
+            finally:
+                tried[county] = failure
+        if reports.county_areas_ready(settings.db_path, county):
+            note.empty()
+            return
+    with note.container():
+        if update_running():
+            st.caption(":material/sync: Trwa pobieranie cen. Okolice pobierzesz, gdy się skończy.")
+        elif county in tried:
+            st.warning(f"{tried[county].rstrip('.')}. Możesz zapisać bez okolicy albo spróbować ponownie.",
+                       icon=":material/warning:")
+        else:
+            why = "Lista okolic nie jest jeszcze pobrana." if online else "Offline nic nie pobiera się samo."
+            st.caption(f"{why} {AREAS_SENT}")
+        st.button("Spróbuj ponownie" if county in tried else "Pobierz okolice", icon=":material/download:",
+                  key=f"areas_fetch_{key}", on_click=lambda: st.session_state.update({f"areas_asked_{key}": True}))
+
+
+def place_input(column, settings: Settings, county: str | None, key: str, value: str | None = None,
+                saved_county: str | None = None) -> str | None:
     """The whole county, a commune or district, or an area of one; `value` stays offered even without its sales."""
     options: dict[str | None, str] = {None: "całe miasto lub powiat"}
+    select, below = column.container(), column.container()
     if county:
+        fetch_areas(below, settings, county, f"{key}_{county}", saved_county)
         names = area_names(settings, county)
         for commune, name in communes(county).items():
             options[commune] = name
@@ -212,9 +286,9 @@ def place_input(column, settings: Settings, county: str | None, key: str, value:
         if value and value.startswith(county) and value not in options:
             options[value] = place_label(value, names)
     codes = list(options)
-    return column.selectbox("Dzielnica lub okolica (opcjonalnie)", codes,
+    return select.selectbox("Dzielnica lub okolica (opcjonalnie)", codes,
                             index=codes.index(value) if value in codes else 0, format_func=options.get,
-                            key=f"{key}_{county}", help=G["wealth_place"])
+                            placeholder=options[None], key=f"{key}_{county}", help=G["wealth_place"])
 
 
 def area_input(column, kind: str, key: str, area: Decimal | None = None) -> Decimal | None:
@@ -244,7 +318,7 @@ def valuation_inputs(settings: Settings, kind: str, county: str | None, prefix: 
     if kind == "flat":
         left, right = st.columns([2, 3])
         values["area"] = area_input(left, kind, key("area"), item and item.area)
-        values["place"] = place_input(right, settings, county, key("place"), item and item.place)
+        values["place"] = place_input(right, settings, county, key("place"), item and item.place, item and item.county)
     elif kind == "premises":
         values["area"] = area_input(st, kind, key("area"), item and item.area)
     elif kind == "farmland":
@@ -287,24 +361,26 @@ def missing_field(kind: str, values: dict[str, object]) -> str | None:
     return next((text for field, text in wanted.items() if field in values and values[field] is None), None)
 
 
-def known_inputs(kind: str, prefix: str, suffix: str) -> tuple[float | None, date | None]:
+def known_inputs(kind: str, prefix: str, suffix: str) -> tuple[Decimal | None, date | None]:
     """The value the owner knows, and its day; a house, a plot and a car cannot do without."""
     required = kind in asset_files.KNOWN_REQUIRED
     label = "Znana wartość (całość)" if required else "Znasz wartość? (opcjonalnie, całość)"
     place = f"{prefix}_{suffix}"
     if st.session_state.pop(f"offers_new_{place}", False):  # before the fields are drawn, or they cannot be set
         answer = st.session_state[f"offers_{place}"][1]
-        st.session_state[f"{prefix}_known_{suffix}"] = rounded(answer.median)
+        set_money(f"{prefix}_known_{suffix}", rounded(answer.median))
         st.session_state[f"{prefix}_known_day_{suffix}"] = answer.day
     left, right = st.columns(2)
-    known = left.number_input(label, min_value=0.0, value=None, step=1000.0, format="%.2f",
-                              placeholder="np. cena zakupu", key=f"{prefix}_known_{suffix}", help=G["wealth_known"])
+    known = money_input(label, key=f"{prefix}_known_{suffix}", placeholder="np. cena zakupu", help=G["wealth_known"],
+                        container=left)
     day = right.date_input("Z jakiego dnia jest ta wartość", value=None, min_value=EARLIEST, max_value=date.today(),
                            format="DD.MM.YYYY", key=f"{prefix}_known_day_{suffix}", help=G["wealth_known"])
     return known, day
 
 
-def known_problem(kind: str, known: float | None, day: date | None) -> str | None:
+def known_problem(kind: str, prefix: str, suffix: str, known: Decimal | None, day: date | None) -> str | None:
+    if error := money_error(f"{prefix}_known_{suffix}"):
+        return error
     if kind in asset_files.KNOWN_REQUIRED and (known is None or day is None or known <= 0):
         return "wpisz wartość, którą znasz (np. cenę zakupu), i jej datę"
     if (known is None) != (day is None) or (known is not None and known <= 0):
@@ -312,382 +388,9 @@ def known_problem(kind: str, known: float | None, day: date | None) -> str | Non
     return None
 
 
-# ------------------------------------------------------------------------------------------ adding
-def asset_form(settings: Settings, round_: int) -> None:
-    with st.container(border=True):
-        st.markdown("#### :material/add_home: Dodaj składnik")
-        st.caption("Coś, co masz: nieruchomość, ziemia, samochód, złoto, PPK albo cokolwiek innego. Większość "
-                   "aplikacja może wycenić z publicznych cen.")
-        # Outside the form, so that the fields below follow them at once.
-        first, second = st.columns([2, 3])
-        kind = first.selectbox("Rodzaj", list(KIND_LABELS), format_func=KIND_LABELS.get, key=f"asset_kind_{round_}",
-                               help=G["wealth_kind"])
-        method, county = "manual", None
-        if kind in asset_files.AUTO_KINDS:
-            with second:
-                method = method_input(kind, f"asset_method_{kind}_{round_}",
-                                      "auto" if kind in AUTO_BY_DEFAULT else "manual")
-        if method == "auto":
-            if "county" in asset_files.AUTO_FIELDS[kind]:
-                county = county_input(f"asset_county_{round_}")
-            auto_asset_form(settings, kind, county, round_)
-        else:
-            manual_asset_form(settings, kind, round_)
-
-
-def name_input(column, round_: int) -> str:
-    return column.text_input("Nazwa", placeholder="krótka nazwa, po której to poznasz", max_chars=60,
-                             key=f"asset_name_{round_}", help=G["wealth_name"])
-
-
-def auto_asset_form(settings: Settings, kind: str, county: str | None, round_: int) -> None:
-    """An item valued from public prices: what tells its value, and what the owner knows about it."""
-    items_path, values_path = paths(settings)
-    with st.form(f"wealth_auto_{kind}_{round_}", border=False):
-        left, right = st.columns([3, 1])
-        name = name_input(left, round_)
-        share = share_input(right, f"asset_share_{round_}")
-        values = valuation_inputs(settings, kind, county, "asset", f"{kind}_{round_}")
-        since = st.date_input("Mam od", value=None, min_value=EARLIEST, max_value=date.today(), format="DD.MM.YYYY",
-                              key=f"asset_since_{round_}", help=G["wealth_since"])
-        known, day, found, asking = None, None, None, False
-        if kind != "gold":
-            known, day = known_inputs(kind, "asset", str(round_))
-        if kind == "car":
-            found = known_from_offers(f"asset_{round_}", values)
-        st.caption(SENT.get(kind, SENT["county"]))
-        with st.container(horizontal=True):
-            # The first button of a form is also the one Enter clicks, so it must not be the one that asks.
-            submitted = st.form_submit_button("Dodaj składnik", type="primary", icon=":material/add:")
-            if kind == "car":
-                asking = offers_button(st.form_submit_button, f"asset_{round_}")
-    if asking:
-        ask_offers(f"asset_{round_}", values["make"], values["model"], values["year"])
-    if not submitted:
-        return
-    problem = missing_field(kind, values)
-    if not problem and since is None:
-        problem = "wpisz, od kiedy to masz („Mam od”)"
-    if not problem and kind != "gold":
-        problem = known_problem(kind, known, day)
-    if problem:
-        show_error(problem)
-        return
-    try:
-        item = asset_files.add_asset(items_path, name, kind, share=Decimal(str(share)), since=since, method="auto",
-                                     **values)
-    except ValueError as exc:
-        show_error(exc)
-        return
-    if known is not None:
-        asset_files.append_amount(values_path, item.id, day, money(known), known_note(found, day))
-    run_sync(settings, f"Dodano składnik „{item.name}”.")
-
-
-def manual_asset_form(settings: Settings, kind: str, round_: int) -> None:
-    items_path, values_path = paths(settings)
-    with st.form(f"wealth_asset_{round_}", border=False):
-        name = name_input(st, round_)
-        left, middle, right = st.columns(3)
-        currency = left.selectbox("Waluta", asset_files.CURRENCIES, key=f"asset_currency_{round_}",
-                                  help=G["wealth_currency"])
-        share = share_input(middle, f"asset_share_{round_}")
-        since = right.date_input("Mam od (opcjonalnie)", value=None, min_value=EARLIEST, max_value=date.today(),
-                                 format="DD.MM.YYYY", key=f"asset_since_{round_}", help=G["wealth_since"])
-        left, right = st.columns(2)
-        value = left.number_input("Wartość dzisiaj (całość)", min_value=0.0, value=None, step=1000.0,
-                                  format="%.2f", placeholder="np. 650000", key=f"asset_value_{round_}",
-                                  help=G["wealth_amount"])
-        day = right.date_input("Data wartości", value=date.today(), min_value=EARLIEST, max_value=date.today(),
-                               format="DD.MM.YYYY", key=f"asset_day_{round_}", help=G["wealth_date"])
-        st.caption("Wpisz wartość całej rzeczy, nie swojej części: udział aplikacja policzy sama. Bez daty „mam od” "
-                   "rzecz pojawi się na wykresie dopiero od dnia wpisanej wartości.")
-        submitted = st.form_submit_button("Dodaj składnik", type="primary", icon=":material/add:")
-    if submitted:
-        if value is None or day is None:
-            show_error("wpisz wartość i jej datę")
-            return
-        try:
-            item = asset_files.add_asset(items_path, name, kind, currency=currency, share=Decimal(str(share)),
-                                         since=since)
-        except ValueError as exc:
-            show_error(exc)
-            return
-        asset_files.append_amount(values_path, item.id, day, money(value))
-        run_sync(settings, f"Dodano składnik „{item.name}”.")
-
-
-def debt_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -> None:
-    items_path, values_path = paths(settings)
-    names = labels_of(items)
-    with st.container(border=True):
-        st.markdown("#### :material/credit_card: Dodaj dług")
-        st.caption("Kredyt albo pożyczka, którą spłacasz.")
-        with st.form(f"wealth_debt_{round_}", border=False):
-            left, right = st.columns([3, 2])
-            name = left.text_input("Nazwa długu", placeholder="np. Kredyt hipoteczny", max_chars=60,
-                                   key=f"debt_name_{round_}", help=G["wealth_name"])
-            linked = right.selectbox("Na co jest ten dług", [None, *[a.id for a in items.assets]],
-                                     format_func=lambda i: names.get(i, "bez powiązania"), key=f"debt_linked_{round_}",
-                                     help=G["wealth_linked"])
-            left, right = st.columns(2)
-            currency = left.selectbox("Waluta", asset_files.CURRENCIES, key=f"debt_currency_{round_}",
-                                      help=G["wealth_currency"])
-            share = share_input(right, f"debt_share_{round_}")
-            left, right = st.columns(2)
-            balance = left.number_input("Saldo do spłaty (całość)", min_value=0.0, value=None, step=1000.0,
-                                        format="%.2f", placeholder="np. 420000", key=f"debt_balance_{round_}",
-                                        help=G["wealth_amount"])
-            day = right.date_input("Data salda", value=date.today(), min_value=EARLIEST, max_value=date.today(),
-                                   format="DD.MM.YYYY", key=f"debt_day_{round_}", help=G["wealth_date"])
-            submitted = st.form_submit_button("Dodaj dług", type="primary", icon=":material/add:")
-        if submitted:
-            if balance is None or day is None:
-                show_error("wpisz saldo i jego datę")
-                return
-            try:
-                item = asset_files.add_debt(items_path, name, currency=currency, share=Decimal(str(share)),
-                                            asset_id=linked)
-            except ValueError as exc:
-                show_error(exc)
-                return
-            asset_files.append_amount(values_path, item.id, day, money(balance))
-            run_sync(settings, f"Dodano dług „{item.name}”.")
-
-
-def amount_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -> None:
-    names = labels_of(items)
-    with st.container(border=True):
-        st.markdown("#### :material/edit_note: Zapisz nową wartość")
-        st.caption("Nowa wartość rzeczy albo nowe saldo długu. Obowiązuje do kolejnego wpisu, a przy wycenie "
-                   "automatycznej zmienia się od tego dnia razem z cenami. Przy złocie liczonym z ceny NBP wpisane "
-                   "kwoty nie są brane pod uwagę.")
-        with st.form(f"wealth_amount_{round_}", border=False):
-            left, middle, right = st.columns([3, 2, 2])
-            item_id = left.selectbox("Składnik albo dług", list(names), format_func=names.get,
-                                     key=f"amount_item_{round_}")
-            day = middle.date_input("Data", value=date.today(), min_value=EARLIEST, max_value=date.today(),
-                                    format="DD.MM.YYYY", key=f"amount_day_{round_}", help=G["wealth_date"])
-            amount = right.number_input("Kwota (całość)", min_value=0.0, value=None, step=1000.0, format="%.2f",
-                                        key=f"amount_value_{round_}", help=G["wealth_amount"])
-            note = st.text_input("Notatka (opcjonalnie)", max_chars=120, key=f"amount_note_{round_}")
-            st.caption("Wpisz wartość całej rzeczy, nie swojej części: udział aplikacja policzy sama.")
-            submitted = st.form_submit_button("Zapisz wartość", type="primary", icon=":material/add:")
-        if submitted:
-            if amount is None or day is None:
-                show_error("wpisz datę i kwotę")
-                return
-            save_amount(settings, items, item_id, day, amount, note.strip())
-
-
-def save_amount(settings: Settings, items: asset_files.ItemsResult, item_id: str, day: date, amount: float,
-                note: str) -> None:
-    values_path = paths(settings)[1]
-    problem = asset_files.check_amount(item_id, day, money(amount), items.ids, date.today())
-    if asset_files.ignored_zero(next((a for a in items.assets if a.id == item_id), None), money(amount)):
-        problem = asset_files.ZERO_HINT
-    taken = {(a.item_id, a.day) for a in asset_files.read_amounts(values_path, items.ids).amounts}
-    if not problem and (item_id, day) in taken:
-        problem = f"kwota na dzień {fmt_date(day)} już jest zapisana; zmień ją w tabeli poniżej"
-    if problem:
-        show_error(problem)
-        return
-    asset_files.append_amount(values_path, item_id, day, money(amount), note)
-    run_sync(settings, f"Zapisano wartość „{labels_of(items)[item_id]}” na dzień {fmt_date(day)}.")
-
-
-def offers_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -> None:
-    """A new value of a car the user still has, from what sellers ask today for one like it."""
-    today = date.today()
-    cars = {item.id: car for item in items.assets if item.kind == "car" and (item.until is None or item.until > today)
-            and (car := car_market.car_key(item.make, item.model, item.year))}
-    if not cars:
-        return
-    names = labels_of(items)
-    with st.container(border=True):
-        st.markdown("#### :material/directions_car: Ceny ofert auta")
-        st.caption(f"Ile chcą dziś sprzedający za takie auto: ta sama marka, model i rok. {OFFERS_NOTE}")
-        item_id = st.selectbox("Samochód", list(cars), format_func=names.get, key="offers_item")
-        car, place = cars[item_id], f"{item_id}_{round_}"
-        with st.container(horizontal=True):
-            asking = offers_button(st.button, place)
-            offers_link(car)
-        if asking:
-            ask_offers(place, *car)
-        found = offers_answer(place, car)
-        if not found:
-            return
-        with st.form(f"wealth_offers_{place}", border=False):
-            amount = st.number_input(f"Wartość na {fmt_date(found.day)} (całość)", min_value=0.0,
-                                     value=rounded(found.median), step=500.0, format="%.2f",
-                                     key=f"offers_amount_{place}", help=G["wealth_offers"])
-            submitted = st.form_submit_button("Zapisz wartość auta", type="primary", icon=":material/add:")
-        if submitted:
-            if amount is None:
-                show_error("wpisz kwotę")
-            else:
-                save_amount(settings, items, item_id, found.day, amount, offers_note(found))
-
-
-def amounts_editor(settings: Settings, items: asset_files.ItemsResult) -> None:
-    """Every entered amount as an editable table, as the balances on "Gotówka" (D-053)."""
-    section("Zapisane wartości", "Kliknij komórkę, żeby ją zmienić. Wiersz dodasz na dole tabeli, a usuniesz, "
-            "zaznaczając go i klikając ikonę kosza. Na koniec kliknij „Zapisz zmiany”.", help=G["wealth_edit"])
-    values_path = paths(settings)[1]
-    names = labels_of(items)
-    found = asset_files.read_amounts(values_path, items.ids, date.today())
-    saved_rows_editor(
-        values_path, [(a.item_id, a.day, a.amount, a.note) for a in found.amounts], found.errors, names,
-        state="wealth", what=("wartości", "wartościami"),
-        columns={
-            "item": st.column_config.SelectboxColumn("Składnik albo dług", options=list(names.values()),
-                                                     required=True),
-            "day": st.column_config.DateColumn("Data", format="DD.MM.YYYY", min_value=EARLIEST,
-                                               max_value=date.today(), required=True, help=G["wealth_date"]),
-            "value": st.column_config.NumberColumn("Kwota (całość, w walucie)", format="%.2f", min_value=0.0,
-                                                   required=True, help=G["wealth_amount"]),
-        },
-        file_columns=asset_files.AMOUNT_COLUMNS,
-        check=lambda rows: asset_files.check_table(rows, items.ids, date.today()),
-        write=asset_files.write_amounts, saved=lambda message: run_sync(settings, message),
-    )
-
-
-def valuation_changes(item: asset_files.AssetConfig, method: str, values: dict[str, object]) -> dict[str, object]:
-    """The fields of the way of valuing that differ from the file; those of the other way, or of no use, are cleared."""
-    used = values if method == "auto" else {}
-    new = {"method": method} | {field: used.get(field) for field in asset_files.VALUATION_FIELDS}
-    # A loss left at the default stays out of a file that did not have it.
-    if item.method == "auto" and item.yearly_loss is None and new["yearly_loss"] == asset_files.DEFAULT_YEARLY_LOSS:
-        new["yearly_loss"] = None
-    return {field: value for field, value in new.items() if value != getattr(item, field)}
-
-
-# ------------------------------------------------------------------------------------------ changing
-def change_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -> None:
-    """Change an item or remove it with its amounts."""
-    items_path, values_path = paths(settings)
-    names = labels_of(items)
-    every = {item.id: item for item in (*items.assets, *items.debts)}
-    with st.container(border=True):
-        st.markdown("#### :material/tune: Zmień lub usuń składnik")
-        item_id = st.selectbox("Który", list(every), format_func=names.get, key="wealth_change_item")
-        item = every[item_id]
-        is_asset = isinstance(item, asset_files.AssetConfig)
-        key = f"{item_id}_{round_}"
-        saved = [a for a in asset_files.read_amounts(values_path, items.ids).amounts if a.item_id == item_id]
-        can_auto = is_asset and item.kind in asset_files.AUTO_KINDS
-        method, county, auto_item = "manual", None, None
-        if can_auto:
-            method = method_input(item.kind, f"change_method_{key}", item.method)
-            auto_item = item if item.method == "auto" else None
-        if method == "auto" and "county" in asset_files.AUTO_FIELDS[item.kind]:
-            county = county_input(f"change_county_{key}", auto_item and auto_item.county)
-        # A house, a plot or a car switched to automatic without any value: ask for one here.
-        ask_known = method == "auto" and item.kind in asset_files.KNOWN_REQUIRED and not any(a.amount for a in saved)
-        with st.form(f"wealth_change_{key}", border=False):
-            left, right = st.columns([3, 1])
-            name = left.text_input("Nazwa", value=item.name, max_chars=60, key=f"change_name_{key}",
-                                   help=G["wealth_name"])
-            share = share_input(right, f"change_share_{key}", float(item.share))
-            values, known, day, found, asking = {}, None, None, None, False
-            if method == "auto":
-                values = valuation_inputs(settings, item.kind, county, "change", key, auto_item)
-                if ask_known:
-                    known, day = known_inputs(item.kind, "change", key)
-                    if item.kind == "car":
-                        found = known_from_offers(f"change_{key}", values)
-                        st.caption(SENT["car"])
-            elif auto_item:
-                st.caption("Po przejściu na wpisywanie liczą się tylko wpisane wartości. Nową dodasz w „Zapisz nową "
-                           "wartość”.")
-            if is_asset:
-                left, right = st.columns(2)
-                since = left.date_input("Mam od", value=item.since, **date_limits(item.since),
-                                        format="DD.MM.YYYY", key=f"change_since_{key}", help=G["wealth_since"])
-                until = right.date_input("Sprzedane (dzień)", value=item.until, **date_limits(item.until),
-                                         format="DD.MM.YYYY", key=f"change_until_{key}",
-                                         help=G["wealth_until"])
-                # A date field that starts with a date cannot be emptied, hence the boxes.
-                clear_since = (method != "auto" and item.since is not None
-                               and left.checkbox("Usuń datę „mam od”", key=f"change_no_since_{key}"))
-                clear_until = item.until is not None and right.checkbox("Nadal to mam", key=f"change_no_until_{key}")
-            else:
-                options = [None, *[a.id for a in items.assets]]
-                linked = st.selectbox("Na co jest ten dług", options,
-                                      index=options.index(item.asset_id) if item.asset_id in options else 0,
-                                      format_func=lambda i: names.get(i, "bez powiązania"),
-                                      key=f"change_linked_{key}", help=G["wealth_linked"])
-            with st.container(horizontal=True):
-                submitted = st.form_submit_button("Zapisz składnik", icon=":material/save:")  # Enter clicks the first
-                if ask_known and item.kind == "car":
-                    asking = offers_button(st.form_submit_button, f"change_{key}")
-        if asking:
-            ask_offers(f"change_{key}", values["make"], values["model"], values["year"])
-        if submitted:
-            changes: dict[str, object] = {}
-            if name.strip() != item.name:
-                changes["name"] = name
-            if Decimal(str(share)) != item.share:
-                changes["share"] = Decimal(str(share))
-            if is_asset:
-                new_since, new_until = None if clear_since else since, None if clear_until else until
-                if new_since != item.since:
-                    changes["since"] = new_since
-                if new_until != item.until:
-                    changes["until"] = new_until
-                if can_auto:
-                    changes |= valuation_changes(item, method, values)
-            elif linked != item.asset_id:
-                changes["asset_id"] = linked
-            problem = None
-            if method == "auto":
-                problem = missing_field(item.kind, values) or (known_problem(item.kind, known, day)
-                                                               if ask_known else None)
-            if problem:
-                show_error(problem)
-            elif not changes and known is None:
-                st.info("Nic się nie zmieniło.", icon=":material/info:")
-            else:
-                try:
-                    if changes:
-                        asset_files.update_item(items_path, item_id, **changes)
-                except ValueError as exc:
-                    show_error(exc)
-                else:
-                    if known is not None:
-                        asset_files.append_amount(values_path, item_id, day, money(known), known_note(found, day))
-                    run_sync(settings, f"Zapisano „{name.strip()}”.")
-
-        count = len(saved)
-        linked_debts = [d.name for d in items.debts if d.asset_id == item_id]
-        extra = f" Powiązane długi ({', '.join(linked_debts)}) zostaną, bez powiązania." if linked_debts else ""
-        confirmed = st.checkbox(
-            f"Tak, usuń „{names[item_id]}” razem z {plural(count, 'kwotą', 'kwotami', 'kwotami')}.{extra}",
-            key=f"wealth_remove_{key}",
-        )
-        st.caption("Usunięcia nie da się cofnąć. Sprzedaną rzecz lepiej oznaczyć datą sprzedaży: zostaje w historii.")
-        if st.button("Usuń składnik", icon=":material/delete:", disabled=not confirmed):
-            try:
-                asset_files.remove_item(items_path, values_path, item_id)
-            except ValueError as exc:
-                show_error(exc)
-            else:
-                run_sync(settings, f"Usunięto „{names[item_id]}”.")
-
-
-def forms(settings: Settings, items: asset_files.ItemsResult) -> None:
-    round_ = st.session_state.get("wealth_round", 0)
-    if problem := asset_files.values_problem(paths(settings)[1]):
-        # An item would be saved and its amount not.
-        show_error(f"{problem} Do tego czasu dodawanie i zmiany są wyłączone.")
-        return
-    asset_form(settings, round_)
-    debt_form(settings, items, round_)
-    if items.ids:
-        amount_form(settings, items, round_)
-        offers_form(settings, items, round_)
-    st.caption(":material/table_view: Wartości możesz też pobrać i wgrać jako plik CSV na stronie **Importy**.")
-    if items.ids:
-        amounts_editor(settings, items)
-        change_form(settings, items, round_)
+def finish_problem(price: Decimal, price_day: date, value: Decimal, value_day: date) -> str | None:
+    """What cannot be right about the value of a finished flat next to the price it was bought for."""
+    if value < price:
+        return ("wartość z wykończeniem jest niższa od ceny od dewelopera; wpisz wartość całego mieszkania, a nie sam "
+                "koszt wykończenia")
+    return "data wykończenia musi być późniejsza niż data ceny od dewelopera" if value_day <= price_day else None

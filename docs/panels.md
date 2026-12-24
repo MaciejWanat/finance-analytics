@@ -154,26 +154,31 @@ Profiled times are about 1.5–2× the real ones.
 
 ## Majątek (`views/net_worth.py`)
 
-- **Refresh:** full run on load, on every control of the page (also "Rodzaj", "Jak wyceniać" and "Miasto lub powiat",
-  which stand outside their forms) and after saving a form (then `sync` and `st.rerun()`). "Pobierz ceny" takes two
-  runs, as on "Dane rynkowe", then `st.rerun()`; so does "Sprawdź ceny ofert" (D-155). No timer. Each run hashes the
-  two files of the page and syncs first when they were edited by hand since the last sync (`wealth_changed`, D-151). The
-  forms and the table are left out while `asset_values.csv` is not UTF-8 or lacks a column (`values_problem`), and the
-  table is locked while the file has a bad row or columns of the user's own (`extra_columns`, D-154).
+- **Refresh:** full run on load, on "Okres" and either "Widok", when the window "Dodaj" or "Zaktualizuj" opens or closes, and after saving in it
+  (then `sync` and `st.rerun()`). A field of a window reruns only that window (D-156, D-158). "Pobierz ceny" takes
+  two runs, as on "Dane rynkowe", then `st.rerun()`; so does "Sprawdź ceny ofert" (D-155). Each full run hashes the
+  two files of the page and syncs first when they were edited by hand since the last sync (`wealth_changed`, D-151). Each
+  save checks the values file again. Both buttons stand under the table of items; the window is drawn before the figures
+  (`edit_window`), so it does not wait for them. The buttons are disabled while `asset_values.csv` is not UTF-8 or lacks a column (`values_problem`), and the
+  table "Historia kwot" is locked while the file has a bad row or columns of the user's own (`extra_columns`, D-154).
 - **Inputs:** `load_net_worth` (the valuation with live quotes, `net_worth.load_wealth` and the downloaded public
-  prices), `wealth_items`, `wealth_amounts`, `wealth_issues`, `bank_accounts`, `property_areas` (the county of the add,
-  change and explanation blocks of a flat); the files `config/assets.yaml` and `manual/asset_values.csv` for the forms
-  (`ui/wealth_forms.py`) and the editable table (`ui/saved_rows.py`); `resources/places.csv` for counties and communes.
+  prices), `wealth_items`, `wealth_amounts`, `wealth_issues`, `property_areas` and `county_areas_ready`
+  (the county of a flat in the windows and the explanations); the session: `PAGE_DIALOG` (what the window
+  shows: the types, a kind, the debt or the window "Zaktualizuj"), which `main.py` clears when another page opens; the files `config/assets.yaml` and `manual/asset_values.csv` for the forms
+  (`ui/wealth_add.py`, `ui/wealth_update.py`, `ui/wealth_forms.py`) and the editable table (`ui/saved_rows.py`); `resources/places.csv` for counties and communes.
 - **Computed once per data version:** the valued history (`_history`); the estimates of automatic items (`_appraisals`),
   keyed by the downloaded prices (`appraisal_version`, the gold price among them), the items and amounts
   (`wealth_version`) and the day; the net worth day by day (`_net_worth`), whose key has all of these and the live
   quotes.
-- **Computed on every redraw:** the four parts of the change over "Okres" (`explain_change`), the parts per day
-  (`by_group`), tiles, chart, tables and the sentences of "Jak powstały wyceny".
+- **Computed on every redraw:** the parts of the change of the things and debts typed in over "Okres"
+  (`explain_change`, D-163) with the cost of finishing flats (`finishing_costs`, D-164), the parts per day (`by_group`), tiles, both charts (the things without the portfolio only
+  when there is a portfolio too, D-162), tables and the sentences of "Jak powstały wyceny".
 - **Sent to the browser:** the whole page on each run.
-- **Sent out:** by the app only on "Pobierz ceny" (in both network modes, D-031):
-  `market.update.update_property_prices`, which asks the public sources by county and kind of property, or for the whole
-  country, never by item. On "Sprawdź ceny ofert" (also in both modes, D-155) `market.offers.car_offers` sends the make,
+- **Sent out:** on "Pobierz ceny" (in both network modes, D-031): `market.update.update_property_prices`, which asks the
+  public sources by voivodeship and kind of property (the register's files, D-160), by county (GUS) or for the whole
+  country, never by item. When the user chooses a county for a flat (D-157): `market.update.update_county_areas` sends
+  the voivodeship's code and codes of areas; online at once, one time per county and session, offline or after a failure
+  only on "Pobierz okolice" or "Spróbuj ponownie". The form waits under a spinner, up to about a minute. On "Sprawdź ceny ofert" (also in both modes, D-155) `market.offers.car_offers` sends the make,
   model and year of one car to Otomoto and reads one page, once a day for a car while the app runs. Nothing else calls
   it. The answer stays in the session until the user saves the amount.
 
@@ -348,12 +353,13 @@ Profiled times are about 1.5–2× the real ones.
 - **Refresh:** two fragments on every page: `network_status()` every 5 s, `market_clock()` every 30 s. Online,
   `network_status()` reruns the whole app when the daily market update has finished, or (on Zwroty, Porównanie and Dywidendy)
   at most once a minute when new live quotes arrived; never while a dialog is open. The inbox check imports new
-  exports at most once a minute and reruns the app if it did.
+  exports at most once a minute and reruns the app if it did; with a dialog open, the run that closes it shows the data.
 - **Inputs:** `config/settings.yaml`, the feed status (`market.feed`), `live_quotes` (time of the last price), the
   inbox folder, market hours (rules only, no network), the resource monitor (D-073): a red "Wysokie zużycie
   zasobów" link to Ustawienia only while the app's own 1-minute CPU or memory is high.
 - **Computed once per data version:** nothing.
-- **Drawn outside the fragments, on a full run only:** the privacy line and the version of the running app.
+- **Drawn outside the fragments, on a full run only:** the privacy line and the version of the running app. A full run
+  that opens another page also closes the window of the page left behind (`PAGE_DIALOG`, D-156).
 - **Computed on every redraw:** the mode badge, the live lamp and text, the list of exchanges with the time to
   their next change. The feed and the daily market update (`market.auto.DailyUpdate`, one for every tab, D-111) run in
   their own threads: from the second run on, the feed is only `touch()`ed here and the update only checked (one query).

@@ -1585,6 +1585,7 @@ Public data sources:
     - It also holds the notary's name and often the address. Neither is needed.
     - The server filters by more than the county and the date (kind of sale, share, market, function, `NIER_RODZAJ`): flats of the secondary market in Warszawa are under 2 MB a month, undeveloped plots and houses of a large county 2–4 MB a year. `propertyName` does not make the answer smaller.
     - Traps: `LOK_CENA_BRUTTO` empty for about half of the flats in one city and all of them in another (then `NIER_CENA_BRUTTO`); dates up to the year 9200; the last one to three months incomplete; the market not marked before 2025 in one city; whole years missing in others; one city of eight (Gdańsk) returned nothing; the area of a plot in hectares in some counties and in m² in others; the usable area of a house filled for 0–6 %.
+    - **Checked again 2026-12-24 (D-160): the WFS withholds every row without a point on the map**, although `resultType=hits` counts them: whole years of most cities. The same register is published as files for a voivodeship, `opendata.geoportal.gov.pl/InneDane/latest_exports/rcn_transakcje_ceny/PARQUET/{two digits}_transakcje_ceny_{lokale|budynki|dzialki}.parquet`, all rows, remade every day or so, 4 to 171 MB, with support for `Range`. The address comes from GUGiK's own open-source plugin for QGIS.
   - **GUS BDL** (`bdl.stat.gov.pl/api/v1`): quarterly median per m² of market sales by county from 2010, subject `P3793`, about a year late (Q-015); prices of arable land by voivodeship, yearly, `P1460` (Q-016). At most 1 000 requests in 12 hours without a key.
   - **Eurostat** (`ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/`), no key: `prc_hicp_minr`, `coicop18=CP07112`, used cars in Poland, monthly from 2014-12 to 2026-11 (−10 % since 2025-12); `prc_hpi_q`, `purchase=DW_EXST`, existing dwellings in Poland, quarterly from 2010 to 2026-Q2.
   - **Not used:** developers' price lists on dane.gov.pl (about 15 800 datasets in json, xlsx and xml; only new flats, only asking prices); nbp.pl (refuses automated access, as in Q-009); property portals (no official API found); OLX (its terms, section 2, forbid any use of the content of ads without written consent and have no exception for a small part; its API manages only one's own ads); AutoScout24 and Autoplac (robots.txt disallows their search results or offers); CEPiK (make, model and year, but no prices). The government's Portal DOM had no confirmed start; look again later.
@@ -1850,7 +1851,7 @@ Public data sources:
 - **Testing:** the split, its levels and the unchanged level of the app in `tests/test_diagnostics.py`; the tiles and the line under them in `tests/test_ui_layer.py`; in the browser on the demo.
 
 ### D-143 "Majątek": net worth on its own page
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built in four steps (D-148, D-149, D-150)
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built in four steps (D-148, D-149, D-150); the forms that add refined by D-156, a second chart added by D-162; the split of the change superseded by D-163
 - **Context:** the user wants one page with everything they own, property above all. Agreed in an interview (`/grill-me`). A flat worth many times the portfolio would hide every investment result if it entered the existing pages.
 - **Decision:**
   - **Net worth** = the value of the whole portfolio (XTB, bonds, bank cash) + property, land, cars, physical gold, PPK/PPE/OFE and "Inne" − debts. Every item and every debt has the user's share in %, 100 by default, and only that share counts.
@@ -1932,7 +1933,7 @@ Public data sources:
 - **Testing:** the cases of D-143 and each rule above by hand (`tests/test_net_worth.py`), and the four parts against the total over random periods.
 
 ### D-149 "Majątek" step 2: the rules of flats valued from public prices
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022; settles details of D-145 and D-147)
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022; settles details of D-145 and D-147); when the names of areas are downloaded refined by D-157; "Downloads" and what tells a flat sold twice Superseded by D-160
 - **Context:** step 2 of D-143 is built: `market/property.py`, `portfolio/appraisal.py`, `sources/places.py` and migration 0018. The register turned out to have gaps, late deeds and counties with two sales a month.
 - **Decision:**
   - **Index of the county:** the median per m² over a window that ends with each month: 3 or 6 months when it holds 200 sales, 12 months when it holds 60. A shorter window with fewer sales jumps by 3 % a month from noise alone. Only the register's last unbroken run of months counts; GUS and then Eurostat add the months before and after it, averaged over the same window and scaled to meet it. An index that has no month in common adds nothing.
@@ -1950,7 +1951,7 @@ Public data sources:
 - **Testing:** hand-computed cases, a synthetic county with a known trend and spread, and random broken data (`tests/test_appraisal.py`); fake servers for the downloads (`tests/test_property_market.py`).
 
 ### D-150 "Majątek" steps 3 and 4: the rules of the other kinds, and a link to car offers
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022; settles details of D-146, follows D-149); "Link to offers" and "never requests the page" are Superseded by D-155
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022; settles details of D-146, follows D-149); "Link to offers" and "never requests the page" are Superseded by D-155; the source of the sales by D-160
 - **Context:** steps 3 and 4 of D-143 are built. Q-014 ended with "no": Otomoto's terms do not allow a program to read its pages.
 - **Decision:**
   - **One set of rules** for index, level, error, windows, old known values and sales (D-149); `appraisal.KINDS` lists only what differs by kind.
@@ -2014,7 +2015,7 @@ Public data sources:
 - **Testing:** `tests/test_manual_files.py` for all three files, with the sync run "yesterday" on a row dated today, on Gotówka and Portfel too; a file saved as cp1250 between filling in a form and the click; the locked table on both pages. All fail on the old code, except the encoding of `asset_values.csv`, which D-151 had settled.
 
 ### D-155 "Majątek": the price of a car from offers, read on a click
-- **Date:** 2026-12-23 · **Status:** Accepted by the user (R-022; supersedes the car row of D-146 and the link of D-150, revisits Q-014).
+- **Date:** 2026-12-23 · **Status:** Accepted by the user (R-022; supersedes the car row of D-146 and the link of D-150, revisits Q-014); where the forms stand refined by D-156.
 - **Context:** the user pointed out that Otomoto's terms allow reading offers with a program. Point 16 (in force since 2026-02-01) allows taking and reusing "an insubstantial part" of the list, but not repeated and systematic downloads; point 15 asks for consent for downloading materials. Art. 7 of the act on the protection of databases (Dz.U. 2024 poz. 1769) says that the owner of a public database cannot forbid taking an insubstantial part, and that a contract saying otherwise is void in this. This is our reading, not legal advice.
 - **Decision:**
   - **Only a click asks** ("Sprawdź ceny ofert"): never a page that opens, the daily update, "Pobierz ceny" or a command. As an explicit request it works in offline mode too (D-031).
@@ -2028,3 +2029,125 @@ Public data sources:
 - **Checked 2026-12-23:** a made-up Škoda Octavia of 2019: 32 offers of 192, median 48 300 zł, the middle half 39 800–59 200 zł. The 32 offers in the default order, with paid ones first, gave 49 800 zł. A price given without VAT is shown with the tax added, and so it is read.
 - **Consequences:** a change of the page breaks the reading; the app then says so and leaves the link to the same list.
 - **Testing:** made-up pages, answers with random parts broken, and a test that nothing but the forms calls the download (`tests/test_offers.py`); the clicks on the page (`tests/test_net_worth_page.py`).
+
+### D-156 "Majątek": a window that adds, with a form for each type, and an amount field with grouped thousands
+- **Date:** 2026-12-24 · **Status:** Accepted by the user (R-022; refines the layout of D-143 and where the forms of D-155 stand; the forms left on the page moved to a window, and the button below the figures, by D-158)
+- **Context:** the user did not notice that the form for a flat could also add a car: the kind was hidden in a list. Amounts showed as "1234567,89", which is hard to read.
+- **Decision:**
+  - **One button "Dodaj"** at the top of the page, also when the page is empty, opens a window. It first shows the ten kinds and "Kredyt lub pożyczka" as buttons, then only the fields of the chosen one; "Zmień typ" goes back. The two blocks that added items and debts leave the page. Defaults, checks, notes about what is sent and the order of writing the files stay as they were.
+  - **The window outlives a run of the whole page.** What it shows is kept in the session (`PAGE_DIALOG`), so "Sprawdź ceny ofert" and a refresh of the data draw it again with everything typed. Closing it, saving, or going to another page ends it. While it is open, `main.py` starts no rerun of its own (`DIALOG_OPEN`), new files from the inbox included.
+  - **The window has one title for both steps**, and a heading inside names the type ("Dodaj samochód"). Streamlit takes a dialog with another title for another dialog, and changing it would need a run of the whole page.
+  - **Amounts** are typed in `ui/money.py`: a text field that rewrites the amount as "1 234 567,89" when the user leaves it, and counts in `Decimal`. It never guesses: "700.000" could be seven hundred or seven hundred thousand, so it is refused with a hint, and a wrong amount stops the save.
+  - **Forms as fragments:** the amount field cannot stand in `st.form`, so the forms on the page are fragments, and typing does not compute the page again. As such a form does not see the rest of the page, every save checks `asset_values.csv` once more (D-151, D-154).
+- **Alternatives:** the kind as large buttons on the page: every form would still push the figures away. `st.number_input` with a format: it cannot group thousands.
+- **Consequences:** Enter in a field no longer saves; the button does. Going back to the types empties the form.
+- **Testing:** the fields of every type, going back, closing, another page, a wrong amount, offers inside the window (`tests/test_net_worth_page.py`); the amounts (`tests/test_money_input.py`).
+
+### D-157 "Majątek": neighbourhoods are read while the form is filled in
+- **Date:** 2026-12-24 · **Status:** Accepted by the user (R-022; refines D-149, follows D-031); "about the last year" and "The history follows with the item" are Superseded by D-160
+- **Context:** "Dzielnica lub okolica" filled only after the item was saved and the prices downloaded, so the user had to come back and change the flat.
+- **Decision:**
+  - **When a county is chosen for a flat**, in the window or in the change form, the app reads its flat sales of about the last year and the names of its busy areas (`market.update.update_county_areas`): 5 or 6 requests and the names. A city with districts needs nothing, because its districts ship with the app.
+  - **Online at once, offline on a click** ("Pobierz okolice"), as D-031 says. Only the county's code, codes of areas and dates leave the computer, and the form says so. Opening the page on a saved flat downloads nothing by itself.
+  - **One automatic try per county and session.** After a failure the form shows the reason and a button to try again. While another update runs, the form does not wait for it. "Całe miasto lub powiat" can always be saved.
+  - **`fetch_log` gets the source `uldk`**, key the county: it marks a county the form asked about, whose sales may reach back only a year, and holds the day its areas were last named. The list counts as complete for 30 days.
+  - **The history follows with the item.** A flat in such a county counts as waiting for prices until its sales from 2018 are there, so "Pobierz ceny" (or the daily update online) reads only the older quarters and does not repeat the last year.
+- **Alternatives:** the whole history at once: 20 to 40 s in the middle of a form. Names of all areas shipped with the app: most have too few sales to be of use.
+- **Consequences:** the form waits a few seconds under a spinner; what is typed meanwhile is kept and handled after it. The download shows no steps, because drawing them would stop it at the next key typed.
+- **Testing:** fake servers (`tests/test_property_market.py`); the form online, offline, after a failure and during another update (`tests/test_net_worth_page.py`).
+
+### D-158 "Majątek": a second window, "Zaktualizuj", for everything about an item already there
+- **Date:** 2026-12-24 · **Status:** Accepted by the user (R-022; refines the layout of D-143 and D-156, and where the forms of D-155 stand)
+- **Context:** below the figures stood four blocks: "Zapisz nową wartość", "Ceny ofert auta", "Zapisane wartości" and "Zmień lub usuń składnik". The user could not tell what "Zapisz nową wartość" was for, since it listed only things already entered, nor which block to use for what.
+- **Decision:**
+  - **A button "Zaktualizuj" next to "Dodaj"**, shown once there is an item or a debt, opens a window. The user chooses the item first, then sees four tabs about it alone: "Nowa wartość" ("Nowe saldo" for a debt), "Historia kwot", "Dane" and "Usuń". The page keeps only figures.
+  - **Car offers belong to the new value**: the median goes straight into the amount field, with the day of the offers, instead of a form of its own.
+  - **The history shows the amounts of one item.** The file holds those of all items, so a save puts the others back as they were; a row that cannot be read, of any item, still locks the table (D-152, D-154). All amounts at once stay available as a CSV on "Importy".
+  - **Every tab is drawn on each run**, so what was typed in one is kept while the user looks at another.
+  - **Both buttons stand under the table "Składniki i długi"**, not at the top as D-156 had it: the user mostly comes to look and seldom adds. The table and its reminders of old amounts are where the need shows. The message after a save stands with the buttons. On an empty page they follow the introduction, and only there "Dodaj" is a primary button.
+  - Both windows share `PAGE_DIALOG` and the closing of D-156 (`wealth_forms.close_window`).
+- **Alternatives:** clearer names for the four blocks: the page would still be long and the choice of an item repeated in each. Clicking a row of the table: a hidden way in, and the table also lists the portfolio and bank accounts.
+- **Consequences:** changing the amounts of several items at once takes the CSV or one window per item.
+- **Testing:** the tabs of an item and a debt, a new balance, the history that keeps the others, locked files, offers inside the window (`tests/test_net_worth_page.py`).
+
+### D-159 "Majątek": a new flat is asked about its market and whether it is finished
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; refines the form of a flat of D-156); what finishing cost is shown since D-164
+- **Context:** a flat bought from a developer has two values: the price in the shell state and, later, the value once finished. The form had one optional amount and the second had to be added afterwards, so the user did not know which one to enter. Some flats are still unfinished.
+- **Decision:**
+  - **"Rynek" in the form of a flat**, both ways of valuing: secondary (the default) keeps the single amount. Primary asks for the developer's price, required, and for "Stan mieszkania": finished asks also for the value of the whole flat and its day; "Stan deweloperski" asks for nothing more.
+  - **Both amounts go to `asset_values.csv`** with the notes "stan deweloperski" and "z wykończeniem". Nothing about the market is stored in `assets.yaml`: the valuation already moves from the newest known value (D-146) and needs no more. The change on the day of finishing shows as a step.
+  - **The developer's price may have a day of its own**, as it is often agreed long before "Mam od"; empty means "Mam od".
+  - **The form refuses** a finished value below the developer's price (most likely the cost of the works alone) and a finishing day not after the day of that price. It says that the works need not raise the value by what they cost, and suggests no figure.
+- **Alternatives:** adding the cost of the works to the price: it is what was spent, not what the flat is worth. A suggested uplift: measured only in one city, where the register does not tell the standard of a flat.
+- **Consequences:** the market is asked only for flats; a house from a developer takes its later value in "Zaktualizuj".
+- **Testing:** both ways of valuing, an unfinished flat, wrong or missing amounts and days (`tests/test_net_worth_page.py`).
+
+### D-160 "Majątek": sale prices come from the state's files for whole voivodeships
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; supersedes "Downloads" of D-149, the source of the sales in D-150 and the split of the history in D-157)
+- **Context:** flats in many big cities got no measured error and low confidence, although thousands are sold there every year. The map service of the register (WFS) hands over only rows with a point on the map: for example 51 of Poznań's 32 677 second-hand flats since 2018. The user asked for something that works in every city, not a list of sources per city.
+- **Decision:**
+  - **One source for all of Poland:** GUGiK's Parquet files of the register, one for a voivodeship and kind of property (`market/register.py`). The county decides which file; nothing is configured. They are the same register, so no city needs a source of its own.
+  - **Only the needed columns are downloaded**, by ranges of bytes: the index at the end of the file first, then the columns, in parts of 2 MB over 4 connections, all in memory. Addresses, notaries and points on the map stay on the server. A file replaced half way is an error, not a mix of two.
+  - **The whole history since 2018 is replaced at once**, every 30 days while something is held there. A file read for one county or kind is read for every other that needs it. Houses and parcels are other files, read only for somebody who has one.
+  - **An answer with fewer than half of the stored sales** (10 or more) is an error and the stored ones stay. The first file of a county is not measured against what an older source left, or it could be refused for ever; only an empty answer is.
+  - **No market in the register** (Poznań: nearly all flats): a sale by a private person counts as second-hand. Only where the marked sales of private sellers in the county, 30 or more, are second-hand in at least 80 %; elsewhere only marked sales count.
+  - **No price of the flat itself:** the price of the deed, when the deed is about that one unit. A place in a garage in the same deed rules it out.
+  - **The same flat sold twice** is known by the id of its building, size, floor and number of rooms, because the id of a unit in the register names only the building. An id without a cadastral area tells nothing.
+  - **The form of a flat** (D-157) downloads the same file, so a flat saved after it has its prices at once.
+  - **Migration 0021** forgets when the register was read, not the sales: they stay in use until the files replace them.
+  - `pyarrow` becomes a declared dependency; it was installed already, as a part of Streamlit.
+- **Measured** on 77 counties (Wielkopolska and Mazowsze), second-hand flats since 2018:
+  - sales 91 448 → 227 504; counties with an index of their own 35 → 55, with one that reaches 2018–2019 0 → 42; with 20 or more flats sold twice at least two years apart 3 → 34.
+  - Poznań: index from 2018-03, typical error of a known value 11 %, one in five above 27 %.
+  - The rule of the private seller, checked on sales with a marked market: right in 94 % when counties are weighted by where it is used, 96 % in Poznań, but 39 to 72 % in five counties around Warszawa and Płock. Hence the check of each county. A new flat sold by a person costs about 13 % less per m² than a second-hand one.
+  - The price of a deed about one unit equals the unit's own price in 88 % of the rows that have both and is more than 5 % higher in 7 %.
+- **Checked in the app, 2026-12-24,** with made-up items on a copy of the demo data. The form: Radom 30 s, Poznań 20 s, both with their areas by name. A flat in Poznań with a value of 2021: checked on 483 flats sold twice, typical error 11 %, one in five above 23 %. Łódź: 15 % and 33 %; plots there 57 %, so low confidence. Houses and parcels of świętokrzyskie: 4 MB in 6 s and 12 MB in 13 s. The memory of the download and reading of Warszawa's flats peaks at about 300 MB.
+- **Alternatives:** the city's own files (Poznań has them): another format for every city and none for most. GeoPackage files per county: up to 533 MB, with the maps. The WFS with a second question for the rest: it does not hand the rest over.
+- **Consequences:** a download of 2 to 56 MB for each voivodeship and kind, about 5 to 60 s, once a month. Holes in the register itself stay and GUS covers them: Warszawa has few sales in 2021–2022, Łódź hardly any in 2020, 2022–2023 and most of 2025. Counties with hardly any sales keep the medians of GUS, and the page says that the error cannot be measured.
+- **Testing:** files made in the tests and a fake server of ranges (`tests/test_register.py`); planning, refreshing and the migration (`tests/test_property_market.py`, `tests/test_property_kinds.py`).
+
+### D-161 "Majątek": the error of a value is explained in złoty
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; refines the wording of D-147, not how the error is measured)
+- **Context:** the page said "w połowie przypadków błąd był większy niż 11%". The user asked twice what that means and how it was defined.
+- **Decision:**
+  - **Each value** says how far real prices were from the calculated ones for half of the checked sales and for one in five, and what range of the whole item that gives, in thousands of złoty.
+  - **One paragraph under all of them** says how it is checked, with an example in made-up numbers for a value of the user's own, and a sentence for a median. It says that the error has no direction and that the register does not know about renovations.
+  - The tooltips of "Zwykle między" and "Pewność" use the same words: "typowa pomyłka", half smaller and half larger.
+- **Alternatives:** only a tooltip: the sentence itself would stay unclear.
+- **Testing:** both ranges and the paragraph on the page, and an error above 100 % (`tests/test_net_worth_page.py`).
+
+### D-162 "Majątek": a large chart of the things typed in, without the portfolio
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; extends the layout of D-143); the sentence above the chart superseded by D-163
+- **Context:** the user wants to see how the value of the things they typed in on this page changed over time, without the portfolio. The chart of the whole net worth mixes both.
+- **Decision:**
+  - **A chart of its own**, "Majątek bez portfela w czasie", above the chart of the whole and taller (480 px against 360).
+  - **What counts:** the assets typed in on this page, each at its share. The whole portfolio is out: XTB, treasury bonds and bank accounts, which have their own pages.
+  - **"Razem"**: the value day by day; with a debt, a second, dotted line shows the value after debts. **"Skład"**: the kinds of things as stacked bars, debts below zero.
+  - **The sentence above it** gives today's value and splits its change: what the things held gained or lost, and things bought minus things sold. A purchase lifts the line by its whole value, so the line alone would look like a gain.
+  - It obeys "Okres" and starts no earlier than the first thing. Without a portfolio it is left out: the chart of the whole shows the same.
+- **Alternatives:** a third view in the existing chart: hidden behind a click, and the user asked for a large chart; a line for each item: lines of very different sizes, and more than eight items need folding.
+- **Testing:** the sum and both parts of the change by hand, for every pair of days; the page with a portfolio, without one and without debts (`tests/test_net_worth.py`, `tests/test_net_worth_page.py`).
+
+### D-163 "Majątek": "Skąd ta zmiana" counts only what was typed in on the page
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; supersedes the four parts of D-143 and the split in the sentence of D-162); a part for finishing a flat added by D-164
+- **Context:** the four parts explained the change of the whole net worth: the result of the investments, valuations, debt repaid, and money saved or spent. The last one mixed a flat that appeared with deposits and bank balances, so its amount matched nothing the user knew. The user wants only the things from this page there, no cash and no investments.
+- **Decision:**
+  - **The change of the things typed in, after the debts typed in**, split into "Zmiana wycen", "Kupione i sprzedane" (at the whole value), "Spłacone długi" and "Nowe długi". Without any debt only the first two are shown. They add up exactly.
+  - **A period that reaches the first thing measures from the day before it**, so that thing counts as bought and the sum is what the things are worth today. Measured from its first day, a flat would have been "0 zł bought".
+  - It stands under the chart of the same things (D-162), whose caption no longer splits the change. It is left out when nothing was typed in.
+  - **The tiles, the chart "Majątek w czasie" and the shares still count everything**, the portfolio included. The result of the investments is on Portfel.
+- **Alternatives:** the old split with the last part broken down further: more numbers about cash, which the user did not want; a switch "z portfelem" for the whole page: a larger change than asked for.
+- **Testing:** each part by hand (a loan, a car bought and sold, shares, a debt in euro, a balance carried back), random periods that add up, and the page with a bank account that must not count (`tests/test_net_worth.py`, `tests/test_net_worth_page.py`).
+
+### D-164 "Majątek": what finishing a flat cost
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; builds on the two amounts of D-159, adds a part to D-163)
+- **Context:** the user enters the developer's price and the value with the finish, and wants to see how much went into finishing. Until now that money raised "Zmiana wycen", as if the flat had gained it.
+- **Decision:**
+  - **The cost** = the value once finished − the developer's price, both from `asset_values.csv`, told by the beginning of their notes ("stan deweloperski", "z wykończeniem"). The last such price and the first such value after it count; one of them alone, or a value below the price, gives nothing.
+  - **A card of its own, "Wykończenie"**, in "Skąd ta zmiana", on the day the flat was finished; "Zmiana wycen" keeps only the rest. So bought + finished + valuations is what the flat is worth, and valuations are the gain over all the money put in. A flat held only since it was finished was bought at its whole value.
+  - **A sentence under the cards** gives both amounts and their days, whatever the period is. The form shows the cost while both amounts are typed.
+  - **A flat finished later:** "Zaktualizuj" offers "To wartość po wykończeniu" for a flat with the developer's price alone, and writes the note.
+  - Five cards go in two rows: things first, debts below. The order is now bought, finished, valuations, debts.
+- **Consequences:** it is what was spent only when the second amount is the price with the cost of the works; the tooltip says so, and the form now suggests that sum. An appraiser's value gives the gain in value instead.
+- **Alternatives:** a separate field for the cost of the works: a third number to type that follows from the two; a column in the table: empty for nearly everything.
+- **Testing:** by hand with a share, in euro, with prices moving before the works ended and at both ends of a period; notes missing, out of order or corrected; the form, the page and the window "Zaktualizuj" (`tests/test_net_worth.py`, `tests/test_net_worth_page.py`).
