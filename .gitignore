@@ -63,6 +63,8 @@ htmlcov/
 .DS_Store
 Thumbs.db
 .claude/settings.local.json
+# Launcher for the real data folder: it holds a path of this computer
+/start-prod.bat
 
 # --- plotly.js copied from the plotly package at runtime (ui/live_chart.py, D-072) ---
 src/finance_analytics/app/static/
