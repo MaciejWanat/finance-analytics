@@ -20,6 +20,7 @@ from finance_analytics.market import offers as car_market
 from finance_analytics.market.network import OfflineError, is_online
 from finance_analytics.market.update import update_county_areas, update_running
 from finance_analytics.sources import assets as asset_files
+from finance_analytics.sources.manual_csv import lock_problem
 from finance_analytics.sources.places import commune_of, communes, counties, place_label
 from finance_analytics.sources.sync import sync
 from ui.components import DIALOG_OPEN, PAGE_DIALOG
@@ -85,10 +86,16 @@ def run_sync(settings: Settings, message: str) -> None:
 
 
 def write_problem(settings: Settings) -> str | None:
-    """Why nothing can be saved now. Asked again at every save: a form redraws without the rest of the page, and an
-    item would be saved and its amount not."""
+    """Why nothing can be added to asset_values.csv as it is. Asked again at every save (`save_problem`): a form
+    redraws without the rest of the page."""
     problem = asset_files.values_problem(paths(settings)[1])
     return problem and f"{problem} Do tego czasu dodawanie i zmiany są wyłączone."
+
+
+def save_problem(settings: Settings) -> str | None:
+    """Asked before every save: also whether both files can be written now. An item goes into one and its amount into
+    the other, so a file open in a spreadsheet would leave the item without its amount (D-165)."""
+    return write_problem(settings) or next(filter(None, map(lock_problem, paths(settings))), None)
 
 
 def show_error(problem: object) -> None:

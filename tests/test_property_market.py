@@ -451,6 +451,20 @@ def test_an_item_saved_later_has_its_prices_at_once(settings, conn):
     assert not fake.asked("sales") and fake.asked("medians") and ready(settings)
 
 
+def test_an_item_the_register_does_not_value_waits_for_the_published_prices(settings, conn):
+    """The form reads only the register; GUS and Eurostat come with "Pobierz ceny" (D-165)."""
+    ask(settings, Fake(place=AREA))
+    add_item(conn, county=RURAL)
+    assert reports.wealth_without_prices(settings.db_path, lacking={"flat"}) == {"flat"}
+    assert reports.wealth_without_prices(settings.db_path, lacking={"other"}) == set()
+    update_property_prices(settings, today=TODAY, clients=Fake(place=AREA).clients, manual=True)
+    assert reports.wealth_without_prices(settings.db_path, lacking={"flat"}) == set()
+    add_item(conn, "unknown", county="9999")
+    with conn:
+        cache.record(conn, "rcn", "9999:flat", TODAY, TODAY)
+    assert reports.wealth_without_prices(settings.db_path, lacking={"unknown"}) == set()  # GUS has no such county
+
+
 def test_a_county_without_an_item_is_not_refreshed(settings, conn):
     ask(settings, Fake(place=AREA))
     later, fake = TODAY + timedelta(days=60), Fake()

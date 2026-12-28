@@ -1968,7 +1968,7 @@ Public data sources:
 - **Testing:** each kind by hand (80 000 zł, a year later, index −10 %: 63 360 zł), random broken data for every kind, and a test that the app never requests the offers page.
 
 ### D-151 "Majątek": files edited by hand, zeros, and downloads that fail (fixes from a review)
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022; adds to D-144, D-149 and D-150)
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022; adds to D-144, D-149 and D-150); more of the same in D-165
 - **Context:** an independent review of the whole feature, before it is merged, found states in which a row of the user's file could be lost, the page could crash or prices could disappear.
 - **Decision:**
   - **Files edited by hand:** "Majątek" syncs when it opens and `assets.yaml` or `asset_values.csv` differs from the last sync. The table of saved values is built from the file, not from the database, because saving replaces the whole file; a file with a bad row (a future date among them) locks it. A file changed while the table is open is read again and the edits are asked for once more.
@@ -2083,7 +2083,7 @@ Public data sources:
 - **Testing:** both ways of valuing, an unfinished flat, wrong or missing amounts and days (`tests/test_net_worth_page.py`).
 
 ### D-160 "Majątek": sale prices come from the state's files for whole voivodeships
-- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; supersedes "Downloads" of D-149, the source of the sales in D-150 and the split of the history in D-157)
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; supersedes "Downloads" of D-149, the source of the sales in D-150 and the split of the history in D-157); what the form of a flat leaves to download refined by D-165
 - **Context:** flats in many big cities got no measured error and low confidence, although thousands are sold there every year. The map service of the register (WFS) hands over only rows with a point on the map: for example 51 of Poznań's 32 677 second-hand flats since 2018. The user asked for something that works in every city, not a list of sources per city.
 - **Decision:**
   - **One source for all of Poland:** GUGiK's Parquet files of the register, one for a voivodeship and kind of property (`market/register.py`). The county decides which file; nothing is configured. They are the same register, so no city needs a source of its own.
@@ -2151,3 +2151,18 @@ Public data sources:
 - **Consequences:** it is what was spent only when the second amount is the price with the cost of the works; the tooltip says so, and the form now suggests that sum. An appraiser's value gives the gain in value instead.
 - **Alternatives:** a separate field for the cost of the works: a third number to type that follows from the two; a column in the table: empty for nearly everything.
 - **Testing:** by hand with a share, in euro, with prices moving before the works ended and at both ends of a period; notes missing, out of order or corrected; the form, the page and the window "Zaktualizuj" (`tests/test_net_worth.py`, `tests/test_net_worth_page.py`).
+
+### D-165 "Majątek": saves that leave half of the data, amounts that do not count (fixes from a second review)
+- **Date:** 2026-12-28 · **Status:** Requested by the user (R-022; adds to D-151 and D-154, refines D-160)
+- **Context:** a review of the whole branch before it is merged found seven errors. Each was reproduced on synthetic data.
+- **Decision:**
+  - **A file that cannot be written** stops a save before anything is written. A spreadsheet on Windows lets others read a CSV it has open, not write to it, so an item went into `assets.yaml` and its amount nowhere. Each save of the two windows, and "Zapisz zmiany" under a table, first opens the files for writing (`manual_csv.lock_problem`). Only at a save: checked while the page is drawn, the buttons would stay off after the file is closed.
+  - **An amount dated after the day of the sale** does not count, so the form refuses it, and for a sold thing suggests the day of the sale instead of today. When the day of the sale is moved before saved amounts, the page names them; they stay in the file and are listed in "Uwagi do majątku".
+  - **A known value on the day of an amount already saved** (a 0 from before) is refused, as in the form of a new value.
+  - **A note for a file without the column `note`** adds the column to the header. Under no header it was read by nobody and locked the table of D-154.
+  - **"Importy" adds no rows to a saved file that lacks a column**, as the forms do not.
+  - **A known value older than all prices, with no prices at all,** waits for them like any other; the page stopped with an error.
+  - **Prices of GUS and Eurostat** count as missing for an item that the register does not value, or not for all the time. The form of a flat reads only the register, so "Pobierz ceny" was not offered although GUS had the medians. A flat fully valued by the register still needs no other download.
+- **Alternatives:** undoing the first file when the second fails: more code, and the undo can fail too. Replacing the saved 0 without asking: it is the user's row.
+- **Consequences:** the parser version of `asset_values.csv` goes up by one, so the first sync after the update rebuilds the database and lists amounts dated after a sale.
+- **Testing:** at least one test for each, all failing on the old code (`tests/test_net_worth_page.py`, `tests/test_manual_files.py`, `tests/test_assets.py`, `tests/test_property_market.py`, `tests/test_appraisal.py`).

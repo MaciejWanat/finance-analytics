@@ -32,7 +32,7 @@ from finance_analytics.sources.cash import parse_balance
 from finance_analytics.sources.manual_csv import NOT_UTF8, append_row, dialect, file_problem
 from finance_analytics.sources.places import PLACE_CODE, counties
 
-ASSETS_PARSER_VERSION = 4
+ASSETS_PARSER_VERSION = 5
 # How the notes of a flat's two amounts begin when it was bought from a developer (D-159): what finishing it cost is
 # the difference between them (D-164).
 SHELL_NOTE, FINISHED_NOTE = "stan deweloperski", "z wykończeniem"
@@ -517,6 +517,13 @@ def ignored_zero(asset: AssetConfig | DebtConfig | None, amount: Decimal) -> boo
     """0 for a thing still owned and valued automatically: it is no price to start from, so it does not count
     (D-151)."""
     return isinstance(asset, AssetConfig) and asset.method == "auto" and asset.until is None and amount == 0
+
+
+def late_problem(asset: AssetConfig | DebtConfig | None, day: date) -> str | None:
+    """Why an amount dated after the day a thing was sold does not count, or None (D-165)."""
+    if not isinstance(asset, AssetConfig) or asset.until is None or day <= asset.until:
+        return None
+    return f"kwota po dniu sprzedaży ({asset.until:%d.%m.%Y}) nie liczy się; cenę sprzedaży wpisz z datą sprzedaży"
 
 
 def append_amount(path: Path, item_id: str, day: date, amount: Decimal, note: str = "") -> None:

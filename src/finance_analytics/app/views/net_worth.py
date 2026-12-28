@@ -295,7 +295,8 @@ sync_edited_files(settings, wealth_changed(settings))
 items = asset_files.load_items(items_path)
 edit_window(settings, items)  # before the figures, so that a window does not wait for them
 v, nw, estimates = load_net_worth(settings)
-unread = reports.wealth_without_prices(settings.db_path)
+unread = reports.wealth_without_prices(
+    settings.db_path, lacking={item_id for item_id, estimate in estimates.items() if estimate.problem})
 extra_notes = [*nw.warnings, *(v.warnings if v.total.empty else [])]
 if items.errors:
     st.warning("Plik assets.yaml ma błędy (szczegóły na dole strony). Popraw je w pliku; do tego czasu część "

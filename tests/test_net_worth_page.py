@@ -824,11 +824,181 @@ def test_a_county_read_without_such_sales_is_not_asked_for_again(settings):
     assert button(run(), "Pobierz ceny")
 
     with closing(connect(settings.db_path)) as conn, conn:
-        cache.record(conn, "rcn", f"{COUNTY}:garage", date(2018, 1, 1), TODAY)  # read, and there were none
+        for source, key in (("rcn", f"{COUNTY}:garage"), ("gus_bdl", COUNTY), ("eurostat", "dwellings")):
+            cache.record(conn, source, key, date(2018, 1, 1), TODAY)  # read, and there were no garages
     at = run()
     assert not at.exception, at.exception
     assert not any(b.label == "Pobierz ceny" for b in at.button)
     assert "Nie ma jeszcze czego pokazać" in texts(at.markdown)
+
+
+def test_a_flat_the_register_cannot_value_asks_for_the_prices_of_gus(settings):
+    """The form downloads only the register: too few sales there must not be the last word (D-165)."""
+    with closing(connect(settings.db_path)) as conn, conn:
+        conn.executemany("INSERT INTO property_sales (county, kind, date, price, area, place, object) "
+                         "VALUES (?, 'flat', ?, 500000, 50, ?, 0)",
+                         [(COUNTY, (TODAY - timedelta(days=60)).isoformat(), DISTRICT)] * 3)
+        cache.record(conn, "rcn", f"{COUNTY}:flat", date(2018, 1, 1), TODAY)
+    add_auto_flat(settings)
+    at = run()
+    assert "Nie ma jeszcze czego pokazać" in texts(at.markdown)
+    assert button(at, "Pobierz ceny") and f"Brakuje cen dla: {FLAT}" in texts(at.caption)
+
+    quarters = pd.date_range(end=pd.Timestamp(TODAY) - pd.Timedelta(days=95), periods=24, freq="QE")
+    with closing(connect(settings.db_path)) as conn, conn:
+        conn.executemany("INSERT INTO price_series (series, date, value) VALUES (?, ?, ?)", [
+            (f"gus:flat:{COUNTY}:{size}", day.date().isoformat(), 12_000) for day in quarters
+            for size in ("all", "40-60")])
+        for source, key in (("gus_bdl", COUNTY), ("eurostat", "dwellings")):
+            cache.record(conn, source, key, date(2010, 1, 1), TODAY)
+    at = run()
+    assert not at.exception and not any(b.label == "Pobierz ceny" for b in at.button)
+    assert listed(at).loc[FLAT, "Wartość (zł)"] == 600_000
+
+
+def test_a_known_value_older_than_all_prices_before_any_download(settings):
+    """It once stopped the page, buttons and all (D-165)."""
+    at = run()
+    choose(at, "house", "auto")
+    at.selectbox(key="asset_county_0").set_value(COUNTY)
+    at.text_input(key="asset_name_0").input("Dom")
+    at.date_input(key="asset_since_0").set_value(date(1965, 5, 1))
+    at.text_input(key="asset_known_0").input("1000")
+    at.date_input(key="asset_known_day_0").set_value(date(1965, 5, 1))
+    button(at, "Dodaj składnik").click().run()
+    assert not at.exception and not at.error, at.exception
+    at = run()
+    assert button(at, "Pobierz ceny") and button(at, "Zaktualizuj")
+    row = listed(at).loc["Dom"]  # as any known value that waits for prices
+    assert (row["Wartość (zł)"], row["Status"]) == (1000, "ceny do pobrania")
+
+
+# ------------------------------------------------------------------------------- saves that cannot be right (D-165)
+
+
+@pytest.fixture
+def locked_values(settings):
+    """asset_values.csv as a spreadsheet leaves it on Windows: it can be read, not written. Call to let it go."""
+    old = assets.add_asset(assets.assets_file(settings.config_dir), "Zegar", "other")
+    path = assets.values_file(settings.manual_dir)
+    assets.append_amount(path, old.id, TODAY - timedelta(days=10), Decimal(500))
+    sync(settings)
+    path.chmod(0o444)
+    yield lambda: path.chmod(0o666)
+    path.chmod(0o666)
+
+
+def names(settings) -> list[str]:
+    items = assets.load_items(assets.assets_file(settings.config_dir))
+    return [item.name for item in (*items.assets, *items.debts)]
+
+
+def amounts_of(settings, item_id: str) -> list[tuple]:
+    found = assets.read_amounts(assets.values_file(settings.manual_dir), {item_id}).amounts
+    return [(a.day, a.amount) for a in found]
+
+
+@pytest.mark.parametrize(("kind", "method", "fields", "save"), [
+    ("house", "manual", {"asset_name_0": "Nowe", "asset_value_0": "900000"}, "Dodaj składnik"),
+    ("house", "auto", {"asset_name_0": "Nowe", "asset_known_0": "900000"}, "Dodaj składnik"),
+    ("debt", None, {"debt_name_0": "Nowe", "debt_balance_0": "900000"}, "Dodaj dług")])
+def test_nothing_is_added_while_the_amounts_cannot_be_written(settings, locked_values, kind, method, fields, save):
+    at = run()
+    choose(at, kind, method)
+    if method == "auto":
+        at.selectbox(key="asset_county_0").set_value(COUNTY)
+        at.date_input(key="asset_since_0").set_value(TODAY - timedelta(days=50))
+        at.date_input(key="asset_known_day_0").set_value(TODAY - timedelta(days=50))
+    for key, text in fields.items():
+        at.text_input(key=key).input(text)
+    button(at, save).click().run()
+    assert not at.exception and "nie można teraz zapisać" in texts(at.error)
+    assert names(settings) == ["Zegar"] and dialog_open(at)
+
+    locked_values()  # closed in the spreadsheet: the same click again
+    button(at, save).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert names(settings) == ["Zegar", "Nowe"] and amounts_of(settings, "nowe")[0][1] == 900_000
+
+
+def test_nothing_is_changed_while_the_amounts_cannot_be_written(settings, locked_values, monkeypatch):
+    monkeypatch.setattr(st, "data_editor", lambda data, **_: data.assign(value=1.0))  # AppTest cannot type into it
+    at = update(run(), "zegar")
+    at.text_input(key="amount_value_zegar_0").input("700")
+    at.text_input(key="change_name_zegar_0").input("Zegarek")
+    at.checkbox(key="wealth_remove_zegar_0").check().run()
+    for label in ("Zapisz wartość", "Zapisz zmiany", "Zapisz dane", "Usuń na stałe"):
+        button(at, label).click().run()
+        assert not at.exception and "nie można teraz zapisać" in texts(at.error), label
+    assert names(settings) == ["Zegar"] and [amount for _, amount in amounts_of(settings, "zegar")] == [500]
+
+
+def sold_thing(settings, sold: date) -> None:
+    path = assets.assets_file(settings.config_dir)
+    thing = assets.add_asset(path, "Auto", "other", since=TODAY - timedelta(days=300))
+    assets.append_amount(assets.values_file(settings.manual_dir), thing.id, thing.since, Decimal(50_000))
+    assets.add_asset(path, "Zegar", "other")
+    assets.append_amount(assets.values_file(settings.manual_dir), "zegar", thing.since, Decimal(1))
+    assets.update_item(path, thing.id, until=sold)
+    sync(settings)
+
+
+def test_the_price_of_a_sold_thing_gets_the_day_of_the_sale(settings):
+    sold = TODAY - timedelta(days=50)
+    sold_thing(settings, sold)
+    at = update(run(), "auto")
+    day = at.date_input(key="amount_day_auto_0")
+    assert day.value == sold and f"Sprzedane {sold:%d.%m.%Y}" in texts(at.caption)
+    assert update(run(), "zegar").date_input(key="amount_day_zegar_0").value == TODAY
+
+    day.set_value(TODAY)
+    at.text_input(key="amount_value_auto_0").input("40000")
+    button(at, "Zapisz wartość").click().run()
+    assert "Kwota po dniu sprzedaży" in texts(at.error) and len(amounts_of(settings, "auto")) == 1
+    at.date_input(key="amount_day_auto_0").set_value(sold)
+    button(at, "Zapisz wartość").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert amounts_of(settings, "auto")[-1] == (sold, 40_000)
+    assert why(at)["Zmiana wycen"] == "−10 000 zł"
+
+
+def test_a_day_of_sale_before_the_saved_amounts_is_told(settings):
+    """The price typed first with today's date, and the day of the sale after it."""
+    sold_thing(settings, TODAY)
+    late = TODAY - timedelta(days=5)
+    assets.append_amount(assets.values_file(settings.manual_dir), "auto", late, Decimal(40_000))
+    at = update(run(), "auto")
+    at.date_input(key="change_until_auto_0").set_value(TODAY - timedelta(days=50))
+    button(at, "Zapisz dane").click().run()
+    assert not at.exception and f"nie liczą się ({late:%d.%m.%Y})" in texts(at.success)
+    assert "Auto, " in texts(at.markdown) and "nie liczy się; cenę sprzedaży" in texts(at.markdown)
+    at = update(at, "auto")
+    at.text_input(key="change_name_auto_1").input("Samochód")
+    button(at, "Zapisz dane").click().run()
+    assert "nie liczą się" not in texts(at.success)  # said once, then only in the notes
+
+
+def test_a_known_value_on_the_day_of_a_saved_zero(settings):
+    """The second amount of a day is skipped when the file is read, so it must not get there."""
+    day = TODAY - timedelta(days=400)
+    path = assets.assets_file(settings.config_dir)
+    house = assets.add_asset(path, "Dom", "house", since=TODAY - timedelta(days=500))
+    assets.append_amount(assets.values_file(settings.manual_dir), house.id, day, Decimal(0))
+    sync(settings)
+    at = update(run(), "dom")
+    at.radio(key="change_method_dom_0").set_value("auto").run()
+    at.selectbox(key="change_county_dom_0").set_value(COUNTY)
+    at.text_input(key="change_known_dom_0").input("900000")
+    at.date_input(key="change_known_day_dom_0").set_value(day)
+    button(at, "Zapisz dane").click().run()
+    assert "już jest zapisana" in texts(at.error)
+    assert assets.load_items(path).assets[0].method == "manual" and len(amounts_of(settings, "dom")) == 1
+
+    at.date_input(key="change_known_day_dom_0").set_value(day + timedelta(days=1))
+    button(at, "Zapisz dane").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert assets.load_items(path).assets[0].method == "auto"
+    assert amounts_of(settings, "dom")[-1] == (day + timedelta(days=1), 900_000)
 
 
 def test_gold_waits_for_prices_that_reach_back_to_its_first_day(settings):

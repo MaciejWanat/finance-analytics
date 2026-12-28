@@ -41,10 +41,10 @@ from ui.wealth_forms import (
     open_window,
     paths,
     run_sync,
+    save_problem,
     share_input,
     show_error,
     valuation_inputs,
-    write_problem,
 )
 
 TYPES, DEBT = "types", "debt"  # what the window shows, besides the form of a kind
@@ -229,7 +229,7 @@ def auto_asset_form(settings: Settings, kind: str, round_: int) -> None:
         ask_offers(f"asset_{round_}", values["make"], values["model"], values["year"])
     if not submitted:
         return
-    problem = write_problem(settings) or missing_field(kind, values)
+    problem = save_problem(settings) or missing_field(kind, values)
     if not problem and since is None:
         problem = "wpisz, od kiedy to masz („Mam od”)"
     if not problem and kind != "gold" and developer is None:
@@ -276,7 +276,7 @@ def manual_asset_form(settings: Settings, kind: str, round_: int) -> None:
                "rzecz pojawi się na wykresie dopiero od dnia wpisanej wartości.")
     if not save_button("Dodaj składnik", round_):
         return
-    problem = write_problem(settings)
+    problem = save_problem(settings)
     if not problem and developer is None:
         problem = money_error(field) or ("wpisz wartość i jej datę" if value is None or day is None else None)
     if problem:
@@ -310,7 +310,7 @@ def debt_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -
     balance, day = dated_amount("Saldo do spłaty (całość)", "Data salda", field, f"debt_day_{round_}")
     if not save_button("Dodaj dług", round_):
         return
-    problem = write_problem(settings) or money_error(field)
+    problem = save_problem(settings) or money_error(field)
     if not problem and (balance is None or day is None):
         problem = "wpisz saldo i jego datę"
     if problem:

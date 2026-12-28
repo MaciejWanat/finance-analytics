@@ -509,8 +509,6 @@ def appraise(item, amounts: pd.DataFrame, market: Market, today: date) -> Apprai
     reach = index.first - KNOWN_REACH
     old = [k for k in before + sale if k.month < reach]
     anchors = [k for k in before if k.month >= reach] or [k for k in sale if k.month >= reach]
-    if anchors and index is STILL:
-        return _unvalued(item.id, rules.no_prices if market.sales.empty else NO_CHANGES)
     level = None if anchors else median_level(market, area, item.place if isinstance(item.place, str) else None)
     errors = _errors(level.misses, MIN_CHECKED) if level else NOT_MEASURED
     too_wrong = level is not None and (np.inf if errors[0] is None else errors[0]) > rules.trusted
@@ -521,6 +519,8 @@ def appraise(item, amounts: pd.DataFrame, market: Market, today: date) -> Apprai
     anchors = anchors or old[-1:]
     if not anchors:
         return _no_anchor(item.id, market, area, too_wrong)
+    if level is None and index is STILL:  # a value the owner knows, and nothing to move it by
+        return _unvalued(item.id, rules.no_prices if market.sales.empty else NO_CHANGES)
 
     # A step on the first day of each month held, up to the last one of the index, and on the day of each known value.
     known = before + sale

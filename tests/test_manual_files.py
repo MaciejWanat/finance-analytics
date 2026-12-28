@@ -204,3 +204,56 @@ def test_what_a_rewritten_file_would_lose(tmp_path, text, extra):
     assert manual_csv.extra_columns(path, cash.SNAPSHOT_COLUMNS) == []
     path.write_text(text, encoding="utf-8")
     assert manual_csv.extra_columns(path, cash.SNAPSHOT_COLUMNS) == extra
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("account_id,date,balance\nk,2026-01-05,1\n",
+     "account_id,date,balance,note\nk,2026-01-05,1\nk,2026-01-06,2,czynsz\n"),
+    ("date;skąd;account_id;balance\n2026-01-05;x;k;1",  # another order, no line break at the end
+     "date;skąd;account_id;balance;note\n2026-01-05;x;k;1\n2026-01-06;;k;2;czynsz\n"),
+])
+def test_a_note_adds_its_column_to_a_file_without_it(tmp_path, text, expected):
+    """It used to go under no header: nobody read it, and the table was locked because of it (D-165)."""
+    path = tmp_path / "cash_balances.csv"
+    path.write_text(text, encoding="utf-8")
+    cash.append_snapshot(path, "k", date(2026, 1, 6), Decimal(2))
+    assert "note" not in path.read_text(encoding="utf-8")  # not without a need
+    path.write_text(text, encoding="utf-8")
+    cash.append_snapshot(path, "k", date(2026, 1, 6), Decimal(2), "czynsz")
+    assert path.read_text(encoding="utf-8") == expected
+    found = cash.read_snapshots(path, {"k": "bank"})
+    assert not found.errors and [s.note for s in found.snapshots] == ["", "czynsz"]
+    own = [column for column in manual_csv.extra_columns(path, cash.SNAPSHOT_COLUMNS) if column != "„skąd”"]
+    assert own == []
+
+
+# ----------------------------------------------------------------------------------------- files that cannot be written
+
+
+def test_a_file_that_cannot_be_written_now(tmp_path):
+    path = tmp_path / "asset_values.csv"
+    assert manual_csv.lock_problem(path) is None  # it will be created
+    path.write_text("item_id,date,amount\n", encoding="utf-8")
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    assert manual_csv.lock_problem(path) is None and (path.read_bytes(), path.stat().st_mtime_ns) == before
+    path.chmod(0o444)
+    try:
+        assert "Pliku asset_values.csv nie można teraz zapisać" in manual_csv.lock_problem(path)
+    finally:
+        path.chmod(0o666)
+
+
+@pytest.mark.parametrize("make", [balances, purchases, values])
+def test_nothing_is_uploaded_to_a_file_without_a_column(settings, make):
+    path, _ = make(settings)
+    sync(settings)
+    at = open_page("imports.py")
+    uploads = len(at.get("file_uploader"))
+    assert not at.exception and not at.error
+
+    header, *rows = path.read_text(encoding="utf-8").splitlines()
+    column = "purchase_date" if "purchase_date" in header else "date"
+    path.write_text("\n".join([header.replace(column, "dzień"), *rows]) + "\n", encoding="utf-8")
+    at = open_page("imports.py")
+    assert not at.exception and len(at.get("file_uploader")) == uploads - 1
+    assert f"{path.name}: brak kolumn ['{column}']" in at.error[0].value

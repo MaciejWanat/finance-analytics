@@ -18,7 +18,7 @@ import pandas as pd
 import streamlit as st
 
 from finance_analytics.config import Settings
-from finance_analytics.sources.manual_csv import extra_columns
+from finance_analytics.sources.manual_csv import extra_columns, lock_problem
 from finance_analytics.sources.sync import sync
 from ui.fmt import plural
 
@@ -99,6 +99,8 @@ def saved_rows_editor(
         clean, errors = check([
             (only or ids.get(row.item), row.day if pd.notna(row.day) else None, row.value,
              row.notes if isinstance(row.notes, str) else "") for row in edited.itertuples(index=False)])
+        if not errors and (problem := lock_problem(path)):
+            errors = [problem]
         for message in errors:
             st.error(message, icon=":material/error:")
         if not errors:

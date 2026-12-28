@@ -46,6 +46,7 @@ from ui.wealth_forms import (
     paths,
     rounded,
     run_sync,
+    save_problem,
     share_input,
     show_error,
     valuation_inputs,
@@ -127,8 +128,9 @@ def amount_form(settings: Settings, item: Item, key: str, saved: list[asset_file
         answer = st.session_state[f"offers_{place}"][1]
         set_money(field, rounded(answer.median))
         st.session_state[day_field] = answer.day
+    sold = None if debt or item.until is None or item.until > date.today() else max(item.until, EARLIEST)
     if day_field not in st.session_state:
-        st.session_state[day_field] = date.today()
+        st.session_state[day_field] = sold or date.today()
     left, right = st.columns(2)
     amount = money_input("Ile zostało do spłaty (całość)" if debt else "Ile to jest warte (całość)", key=field,
                          help=G["wealth_offers"] if car else G["wealth_amount"], container=left)
@@ -149,6 +151,7 @@ def amount_form(settings: Settings, item: Item, key: str, saved: list[asset_file
     note = st.text_input("Notatka (opcjonalnie)", max_chars=100, key=f"amount_note_{key}")
     st.caption("Wpisz całą kwotę, nie swoją część: udział aplikacja policzy sama. "
                + ("Saldo obowiązuje do następnego wpisu." if debt else
+                  f"Sprzedane {fmt_date(sold)}: cenę sprzedaży wpisz z tą datą." if sold else
                   "Od tego dnia wartość zmienia się razem z cenami." if auto and item.kind != "gold" else
                   "Wartość obowiązuje do następnego wpisu."))
     if st.button("Zapisz saldo" if debt else "Zapisz wartość", type="primary", icon=":material/save:",
@@ -172,15 +175,21 @@ def bought_unfinished(saved: list[asset_files.Amount]) -> asset_files.Amount | N
     return max(prices, key=lambda amount: amount.day, default=None)
 
 
+def day_taken(day: date) -> str:
+    return f"kwota na dzień {fmt_date(day)} już jest zapisana; zmień ją w zakładce „Historia kwot”"
+
+
 def save_amount(settings: Settings, item_id: str, day: date, amount: Decimal, note: str) -> None:
     items_path, values_path = paths(settings)
     items = asset_files.load_items(items_path)  # the form may have stood open while the file was changed by hand
-    problem = write_problem(settings) or asset_files.check_amount(item_id, day, amount, items.ids, date.today())
-    if not problem and asset_files.ignored_zero(next((a for a in items.assets if a.id == item_id), None), amount):
+    asset = next((a for a in items.assets if a.id == item_id), None)
+    problem = (save_problem(settings) or asset_files.check_amount(item_id, day, amount, items.ids, date.today())
+               or asset_files.late_problem(asset, day))
+    if not problem and asset_files.ignored_zero(asset, amount):
         problem = asset_files.ZERO_HINT
     if not problem and (item_id, day) in {(a.item_id, a.day)
                                           for a in asset_files.read_amounts(values_path, items.ids).amounts}:
-        problem = f"kwota na dzień {fmt_date(day)} już jest zapisana; zmień ją w zakładce „Historia kwot”"
+        problem = day_taken(day)
     if problem:
         show_error(problem)
         return
@@ -296,10 +305,14 @@ def change_form(settings: Settings, items: asset_files.ItemsResult, item: Item, 
                 changes |= valuation_changes(item, method, values)
         elif linked != item.asset_id:
             changes["asset_id"] = linked
-        problem = write_problem(settings)
+        problem = save_problem(settings)
         if not problem and method == "auto":
             problem = missing_field(item.kind, values) or (
                 known_problem(item.kind, "change", key, known, day) if ask_known else None)
+        changed = item.model_copy(update={"until": new_until}) if is_asset else item
+        if not problem and known is not None:  # as in `save_amount`: a second amount of the day would be skipped
+            problem = (day_taken(day) if any(amount.day == day for amount in saved)
+                       else asset_files.late_problem(changed, day))
         if problem:
             show_error(problem)
         elif not changes and known is None:
@@ -313,7 +326,11 @@ def change_form(settings: Settings, items: asset_files.ItemsResult, item: Item, 
             else:
                 if known is not None:
                     asset_files.append_amount(values_path, item_id, day, known, known_note(found, day))
-                run_sync(settings, f"Zapisano „{name.strip()}”.")
+                late = [fmt_date(amount.day) for amount in saved
+                        if "until" in changes and amount.amount and asset_files.late_problem(changed, amount.day)]
+                run_sync(settings, f"Zapisano „{name.strip()}”." + (
+                    f" Kwoty po dniu sprzedaży nie liczą się ({', '.join(late)}). Jeśli jest wśród nich cena "
+                    "sprzedaży, zmień jej datę w zakładce „Historia kwot”." if late else ""))
 
 
 def remove_form(settings: Settings, items: asset_files.ItemsResult, item_id: str, key: str, count: int) -> None:
@@ -329,7 +346,7 @@ def remove_form(settings: Settings, items: asset_files.ItemsResult, item_id: str
     confirmed = st.checkbox(f"Tak, usuń „{name}” razem z {plural(count, 'kwotą', 'kwotami', 'kwotami')}.{extra}",
                             key=f"wealth_remove_{key}")
     if st.button("Usuń na stałe", icon=":material/delete:", disabled=not confirmed, key=f"wealth_remove_save_{key}"):
-        if problem := write_problem(settings):
+        if problem := save_problem(settings):
             show_error(problem)
             return
         try:

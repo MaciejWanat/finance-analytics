@@ -444,6 +444,12 @@ def test_nothing_downloaded_yet_and_nothing_to_compare_with():
     asked = value(replace(county(country=quarters("2026-09-30", 100)), fetched=True))
     assert asked.problem == value(few).problem and asked.prices_to == D("2026-09-30")
     assert value(few, ("2026-02-01", 500_000)).problem == appraisal.NO_CHANGES  # 14 sales move nothing
+    # A known value from before all prices has nothing to be moved by either (D-165)
+    old = ("1965-05-01", 1_000)
+    assert value(county(), old).steps.empty and value(county(), old).problem == KINDS["flat"].no_prices
+    assert value(few, old).problem == appraisal.NO_CHANGES
+    house = appraise(*one(old, kind="house"), prepare(county(), TODAY, "house", appraisal.STILL), TODAY)
+    assert house.steps.empty and house.problem == KINDS["house"].no_prices
     # Eurostat alone moves a known value, but says nothing about the level
     europe = county(country=quarters("2026-03-31", 100, 105, 110))
     assert value(europe).problem == KINDS["flat"].no_prices

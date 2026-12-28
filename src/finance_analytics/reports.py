@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import closing
 from datetime import date
 from pathlib import Path
@@ -405,25 +405,30 @@ def property_coverage(db_path: Path) -> pd.DataFrame:
     return _by_polish_name(df, "kind")
 
 
-def wealth_without_prices(db_path: Path) -> set[str]:
+def wealth_without_prices(db_path: Path, lacking: Collection[str] = ()) -> set[str]:
     """Ids of the automatically valued items of "Majątek" whose prices were not downloaded yet; of gold, not as far back
     as it is held. A download that failed leaves only its error behind, so it does not count. One whose county was
-    read but has no such sales is not among them: another download would bring nothing."""
+    read but has no such sales is not among them: another download would bring nothing.
+
+    `lacking`: items the prices so far do not value, or not for all the time. The form of a flat downloads only the
+    register, so for these the medians of GUS and the index of Eurostat count as well (D-165)."""
     items = _query(db_path, "SELECT id, kind, county, since FROM wealth_items WHERE side = 'asset' AND method = 'auto'")
     read = {(r.source, r.key): r.date_from for r in
             _query(db_path, "SELECT source, key, date_from FROM fetch_log WHERE date_from <= date_to").itertuples()}
     first_gold = GOLD_FIRST_DAY.isoformat()
 
-    def needed(kind: str, county: str | None) -> list[tuple[str, str]]:
+    def needed(kind: str, county: str | None, published: bool) -> list[tuple[str, str]]:
         if kind == "car":
             return [("eurostat", "used_cars")]
-        other = ("gus_bdl", f"farmland:{(county or '')[:2]}") if kind == "farmland" else ("rcn", f"{county}:flat")
-        return [("rcn", f"{county}:{kind}"), other]
+        if kind == "farmland":
+            return [("rcn", f"{county}:{kind}"), ("gus_bdl", f"farmland:{(county or '')[:2]}")]
+        flats = [("gus_bdl", county), ("eurostat", "dwellings")] if published and county in counties() else []
+        return [("rcn", f"{county}:{kind}"), ("rcn", f"{county}:flat"), *flats]
 
     def missing(item) -> bool:
         if item.kind == "gold":
             return read.get((GOLD_SOURCE, GOLD_KEY), "9999") > max(item.since or first_gold, first_gold)
-        return any(key not in read for key in needed(item.kind, item.county))
+        return any(key not in read for key in needed(item.kind, item.county, item.id in lacking))
 
     return {item.id for item in items.itertuples(index=False) if missing(item)}
 

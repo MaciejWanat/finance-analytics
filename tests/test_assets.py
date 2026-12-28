@@ -438,6 +438,26 @@ def test_amounts_go_under_their_own_columns(tmp_path):
     assert not read.errors and [a.amount for a in read.amounts] == [500000, 520000]
 
 
+def test_an_amount_after_the_sale_is_reported(tmp_path):
+    settings = Settings(data_dir=tmp_path / "data")
+    path, values = files.assets_file(settings.config_dir), files.values_file(settings.manual_dir)
+    path.parent.mkdir(parents=True)
+    car = files.add_asset(path, "Auto", "car")
+    debt = files.add_debt(path, "Kredyt")
+    sold = date(2024, 5, 1)
+    for item, day, amount in ((car, sold, 40_000), (car, date(2024, 6, 1), 40_000), (car, date(2024, 7, 1), 0),
+                              (debt, date(2024, 6, 1), 1_000)):
+        files.append_amount(values, item.id, day, Decimal(amount))
+    sync(settings)
+    assert reports.wealth_issues(settings.db_path).empty
+    car = files.update_item(path, car.id, until=sold)
+    sync(settings)
+    # On the day of the sale it is the price, and 0 after it only says that nothing is left.
+    assert reports.wealth_issues(settings.db_path)["message"].tolist() == [
+        "Auto, 01.06.2024: kwota po dniu sprzedaży (01.05.2024) nie liczy się; cenę sprzedaży wpisz z datą sprzedaży."]
+    assert files.late_problem(car, sold) is None and files.late_problem(debt, date(2030, 1, 1)) is None
+
+
 def test_what_stops_adding_amounts(tmp_path):
     path = tmp_path / "asset_values.csv"
     assert files.values_problem(path) is None

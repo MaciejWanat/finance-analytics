@@ -41,11 +41,24 @@ def file_problem(path: Path, columns: Sequence[str]) -> str | None:
     return f"{path.name}: brak kolumn {missing}; oczekiwane: {','.join(columns)}" if missing else None
 
 
+def lock_problem(path: Path) -> str | None:
+    """Why the file cannot be written now, or None. On Windows a spreadsheet lets others read the CSV it has open, but
+    not write to it. Ask before a save that writes more than one file, or only the first one is written (D-165)."""
+    if not path.exists():
+        return None
+    try:
+        with path.open("r+b"):  # changes nothing
+            return None
+    except OSError:
+        return (f"Pliku {path.name} nie można teraz zapisać. Jeśli jest otwarty w innym programie, np. w "
+                "arkuszu, zamknij go tam i spróbuj ponownie.")
+
+
 def append_row(path: Path, columns: Sequence[str], values: Sequence[object]) -> None:
     """Add one row at the end of the file (created with a header when missing or empty).
 
-    A file edited by hand may have its columns in another order, or more of them: each value goes under its own column,
-    and a value whose column is missing (a note) goes at the end.
+    A file edited by hand may have its columns in another order, or more of them: each value goes under its own column.
+    A value whose column is missing (a note) adds that column to the header, or it would be read by nobody (D-165).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     new = not path.exists() or not path.read_text(encoding="utf-8-sig").strip()
@@ -55,7 +68,12 @@ def append_row(path: Path, columns: Sequence[str], values: Sequence[object]) -> 
         prefix = "" if text.endswith("\n") else "\n"
         header = next(csv.reader(io.StringIO(text), delimiter=delimiter))
         named = dict(zip(columns, values, strict=True))
-        values = [named.pop(column, "") for column in header] + [v for v in named.values() if v != ""]
+        if missing := [column for column, value in named.items() if column not in header and value != ""]:
+            header += missing
+            rows, _, _ = _rows(path)
+            _write(path, [header, *rows[1:], [named.pop(column, "") for column in header]], delimiter)
+            return
+        values = [named.pop(column, "") for column in header]
     else:
         delimiter, prefix = ",", ""
     buffer = io.StringIO()

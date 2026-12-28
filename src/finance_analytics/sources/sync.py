@@ -498,6 +498,8 @@ def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
     assets = {a.id: a for a in items.assets}
     zeros = [f"{assets[a.item_id].name}, {a.day:%d.%m.%Y}: {asset_files.ZERO_HINT}." for a in amounts.amounts
              if asset_files.ignored_zero(assets.get(a.item_id), a.amount)]
+    late = [f"{assets[a.item_id].name}, {a.day:%d.%m.%Y}: {problem}." for a in amounts.amounts
+            if a.amount and (problem := asset_files.late_problem(assets.get(a.item_id), a.day))]
     file_ids = {}
     for path in _wealth_sources(settings):
         kind, rows = (("config", {"wealth_items": len(items.ids)}) if path == items_path
@@ -519,7 +521,7 @@ def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
             result.errors.append(message)
     conn.executemany(
         "INSERT INTO import_issues (source_file_id, account_id, severity, message) VALUES (?, NULL, 'warning', ?)",
-        [(file_ids.get(values_path), message) for message in zeros],
+        [(file_ids.get(values_path), message) for message in (*zeros, *late)],
     )
     # Assets first: a debt's linked_id refers to one.
     rows = [{

@@ -19,7 +19,7 @@ from finance_analytics.config import Settings
 from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources import bonds as bond_files
 from finance_analytics.sources import cash as cash_files
-from finance_analytics.sources.manual_csv import template
+from finance_analytics.sources.manual_csv import file_problem, template
 from finance_analytics.sources.sync import sync
 from ui.components import message_slot, table
 from ui.fmt import fmt_date, plural
@@ -104,10 +104,8 @@ def _dataset(settings: Settings, dataset: Dataset) -> None:
                           icon=":material/description:", key=f"{dataset.key}_template", width="stretch")
     st.caption(f"Kolumny: `{','.join(dataset.columns)}`. Daty RRRR-MM-DD, separator `,` albo `;`. {dataset.hint}")
 
-    try:
-        (saved or b"").decode("utf-8-sig")
-    except UnicodeDecodeError:  # rows cannot be added to it
-        st.error(f"{dataset.file_name}: zapisany plik nie jest w UTF-8. Zapisz go ponownie jako CSV UTF-8.",
+    if problem := file_problem(path, dataset.columns):  # rows cannot be added to it
+        st.error(f"{problem.removesuffix('.')}. Popraw zapisany plik, żeby móc dopisać do niego wiersze.",
                  icon=":material/error:")
         return
     round_ = st.session_state.get(f"{dataset.key}_round", 0)

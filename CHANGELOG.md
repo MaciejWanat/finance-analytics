@@ -68,6 +68,12 @@ All notable changes to this project are listed here. The format follows
   locked and names them. Adding a balance or a value with the form still works and keeps them (D-154).
 - Adding a balance or a bond purchase to a CSV file whose columns are in another order puts each value under its own
   column, instead of writing a row that is then rejected (D-151).
+- A note typed with a balance or a bond purchase is no longer lost when the CSV file has no `note` column: the column is
+  added to the file (D-165).
+- Importy: a CSV file is not added to a saved file that lacks a column, which gave broken rows. The page names the column
+  (D-165).
+- Gotówka: "Zapisz zmiany" says so when `cash_balances.csv` is open in a spreadsheet and cannot be written, instead of
+  stopping with an error (D-165).
 - "Przebuduj bazę z plików" clicked right after an import no longer shows a second, greyed-out row of buttons while it
   works; the same went for the forms on Gotówka and Obligacje saved twice in a row (D-140).
 - "Przebuduj bazę z plików" shows a spinner and cannot be clicked again until the rebuild ends, like "Importuj" (D-140).

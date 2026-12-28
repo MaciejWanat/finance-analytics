@@ -158,7 +158,7 @@ Profiled times are about 1.5–2× the real ones.
   (then `sync` and `st.rerun()`). A field of a window reruns only that window (D-156, D-158). "Pobierz ceny" takes
   two runs, as on "Dane rynkowe", then `st.rerun()`; so does "Sprawdź ceny ofert" (D-155). Each full run hashes the
   two files of the page and syncs first when they were edited by hand since the last sync (`wealth_changed`, D-151). Each
-  save checks the values file again. Both buttons stand under the table of items; the window is drawn before the figures
+  save checks the values file again, and that both files can be written now (`save_problem`, D-165). Both buttons stand under the table of items; the window is drawn before the figures
   (`edit_window`), so it does not wait for them. The buttons are disabled while `asset_values.csv` is not UTF-8 or lacks a column (`values_problem`), and the
   table "Historia kwot" is locked while the file has a bad row or columns of the user's own (`extra_columns`, D-154).
 - **Inputs:** `load_net_worth` (the valuation with live quotes, `net_worth.load_wealth` and the downloaded public
@@ -172,7 +172,9 @@ Profiled times are about 1.5–2× the real ones.
   quotes.
 - **Computed on every redraw:** the parts of the change of the things and debts typed in over "Okres"
   (`explain_change`, D-163) with the cost of finishing flats (`finishing_costs`, D-164), the parts per day (`by_group`), tiles, both charts (the things without the portfolio only
-  when there is a portfolio too, D-162), tables and the sentences of "Jak powstały wyceny".
+  when there is a portfolio too, D-162), tables and the sentences of "Jak powstały wyceny". One small query tells which
+  items wait for prices (`wealth_without_prices`); those of GUS and Eurostat count for flats, and for what flats move,
+  only when the estimate has no value or misses something (D-165).
 - **Sent to the browser:** the whole page on each run.
 - **Sent out:** on "Pobierz ceny" (in both network modes, D-031): `market.update.update_property_prices`, which asks the
   public sources by voivodeship and kind of property (the register's files, D-160), by county (GUS) or for the whole
