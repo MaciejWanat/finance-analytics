@@ -179,8 +179,8 @@ def test_one_quote_alone_is_enough_for_new_figures(live, monkeypatch, period):
         store_quotes(live, {ticker: (price * 1.01, currency)}, datetime.now(UTC))
         view, _ = assert_view_is_right(live, state, monkeypatch)
         if ticker != INTRADAY_TICKER:
-            # The value is rounded ("824,4 tys. zł"), so a small move may show only in the change below it.
-            assert (view.tiles[0].value, view.tiles[0].delta) != (before.tiles[0].value, before.tiles[0].delta)
+            # To the złoty: "Wartość portfela" is rounded ("825,3 tys. zł"), so a small move may not show there.
+            assert tile_of(view, "Wynik w okresie").value != tile_of(before, "Wynik w okresie").value
         elif period != "Maks.":  # the daily comparison is at closes; within the day the index moves live
             assert view.tiles[3].delta != before.tiles[3].delta
         before = view
