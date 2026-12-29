@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-29
+
 ### Added
 
 - "Majątek" (a new page after Portfel): everything you own minus your debts on one page: the portfolio, a flat, land,
@@ -50,6 +52,7 @@ All notable changes to this project are listed here. The format follows
 - `start.bat` and `start-demo.bat` for Windows: a double click starts the app on your own data (port 8501) or on the
   synthetic demo data (port 8502). When it already runs, they only open the page.
 - The menu always shows every page. "Importy", "Dane rynkowe" and "Ustawienia" are no longer hidden behind "View 3 more".
+- The treasury bond series sold in January 2027, from OTS0427 to ROD0139 (D-026).
 
 ### Changed
 
@@ -562,6 +565,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.19.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.19.0
 [0.18.4]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.4
 [0.18.3]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.3
 [0.18.2]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.2
