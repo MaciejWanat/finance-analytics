@@ -13,7 +13,7 @@ last day, on top of a history kept per data version (`gains_history`, `positions
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,7 +30,14 @@ from finance_analytics.market.intraday import version as intraday_version
 from finance_analytics.market.live import index_quote
 from finance_analytics.portfolio import inflation
 from finance_analytics.portfolio.attribution import Gains, gains
-from finance_analytics.portfolio.benchmark import compare, compare_day
+from finance_analytics.portfolio.benchmark import (
+    BENCHMARK_CURRENCY,
+    DOLLAR_TICKER,
+    Verdict,
+    against_index,
+    day_against_index,
+    rate_path,
+)
 from finance_analytics.portfolio.intraday import (
     Intraday,
     day_window,
@@ -66,13 +73,14 @@ from ui.data import (
     day_of,
     history_valuation,
     index_day,
-    load_benchmark,
     load_day_quotes,
     load_day_total,
+    load_index_to_now,
     load_intraday,
     load_span_totals,
     on_history,
     period_end,
+    quotes_of,
     settled,
     trend_step,
 )
@@ -204,12 +212,11 @@ def _view_key(settings: Settings, state: PageState, key: LiveKey, live_at: datet
     parts = [key, state.end, state.real, sorted(state.part.classes), sorted(state.part.symbols), state.by_us_session,
              pd.Timestamp(now).floor(CLOCK_STEP), last_opened_session(now) if state.by_us_session else None]
     if headline:
-        within_days = state.period == ONE_DAY or state.period in HOURLY_RANGES
         parts += [state.period, state.start, state.mode, state.streaming,
                   (bool(live_at) if state.streaming or live_at is None
                    else f"{live_at.astimezone():%H:%M}"),  # shown in the texts
                   # The live S&P 500 is not among `key.live`, as it values nothing, but the comparison follows it.
-                  index_quote(settings.db_path) if within_days else None,
+                  index_quote(settings.db_path),
                   intraday_version(settings.db_path, settled(now))]
     return repr(parts)
 
@@ -255,6 +262,38 @@ def _short(amount: float) -> str:
     else:
         text = f"{amount:+.0f}"
     return text.replace("-", "−")
+
+
+def _market_tile(vs: Verdict, result: pd.Series, *, real: bool, trend: list[float], decimals: int, every: str,
+                 note: str = "", until: pd.Timestamp | None = None, **series) -> Kpi:
+    """"Czy pobiłeś giełdę?" (D-166): the answer and the gap in złoty, below them its two parts. The tooltip starts from
+    the investor's own result (`result`, the one of "Wynik w okresie"), so the reader can add everything up: the
+    amounts are rounded so that they do. `decimals`: of the returns; `every`: how often the chart has a point.
+    `until`: the last day of the comparison, when it ends before "Wynik w okresie" does; said right under the amounts,
+    which then differ from that tile."""
+    own, gap, choice = (round(x) for x in (float(result.asof(vs.gap.index[-1])), vs.last, vs.choice))
+    parts = [("wybór", choice), ("waluty", gap - choice)]
+
+    def amount(value: float) -> str:
+        return fmt_money(value, decimals=0, signed=True)
+
+    breakdown = (f"**Ty: {amount(own)}, S&P 500: {amount(own - gap)}**\n\n"
+                 f"Różnica: {amount(gap)}" + (" w dzisiejszych złotych" if real else "") + ", z tego:\n\n"
+                 f"- wybór inwestycji: {amount(choice)}\n- waluty: {amount(gap - choice)}\n\n"
+                 + (f"Stan na {fmt_date(until)}, ostatni dzień z notowaniem indeksu; „Wynik w okresie” liczy też "
+                    "późniejsze zmiany.\n\n" if until is not None else ""))
+    returns = (f" W tym okresie Twój portfel bez wpływu walut zarobił {fmt_pct(vs.own_return, decimals)}, a S&P 500 "
+               f"{fmt_pct(vs.index_return, decimals)} w dolarach.")
+    return Kpi(
+        "Czy pobiłeś giełdę?", "Tak" if vs.beaten else "Nie",
+        delta=("+" if vs.last > 0 else "") + fmt_money_compact(vs.last),
+        badges=[(f"{name} {_short(value) if value else '0'}", float(value)) for name, value in parts],
+        help=breakdown + G["beat_market"] + returns + (f" {note}" if note else ""),
+        trend=trend, trend_water=True,
+        series_note="Ile masz więcej (+) albo mniej (−), niż gdyby te same wpłaty na inwestycje w te same dni kupowały "
+                    f"indeks S&P 500: w złotych, razem z kursem dolara{every}. Powyżej zera wygrywasz z indeksem, "
+                    "poniżej przegrywasz.",
+        **series)
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
@@ -325,7 +364,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
         rates changed; in today's złoty with "Po inflacji" (each moment by the factor of its day). None until the saved
         quotes reach back to the period start."""
         quotes, values = load_span_totals(settings, valuation, start, now, key.estimate,
-                                          leave_out=frozenset() if only_banks else bank_aliases)
+                                          leave_out=frozenset() if only_banks else bank_aliases, until=valued_to)
         if not quotes.ready or values.total.empty:
             return quotes, None
         return quotes, values if factor is None else values.restated(factor)
@@ -359,6 +398,10 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
     intra = invested(whole_day)
     curve_all = whole_day.total if whole_day is not None else None
     curve = intra.total.reindex(curve_all.index, fill_value=0.0) if intra is not None else None
+    index_now = load_index_to_now(settings, v.total.index, now, live=any(key.live))
+    index_usd = index_now.level
+    # Offline the holdings end at their saved prices: later quotes, of theirs or of the index, are left out (D-167).
+    valued_to = None if any(key.live) else max(tile.day, index_usd.last_valid_index() or tile.day)
     # 1T and 1M (D-097): every hour, the market value pinned to the period's base close; None until the quotes
     # reach back to the start (the daily points meanwhile).
     hour_quotes, hours = hour_values(v) if hourly else (None, None)
@@ -516,102 +559,66 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
             return make(curves) if curves is not None else None
         return build
 
-    # "Czy pobiłeś giełdę?" (D-080, D-090): the portfolio against the same money put into the S&P 500 on the same
-    # days, with the portfolio's own currency mix, so exchange rates count the same on both sides. Computed in
-    # nominal złoty (the index is nominal); with "Po inflacji" the gap is then put in today's złoty. Only the
-    # investments go into the index (D-102): salaries and spending do not buy or sell it. On the value chart the
-    # shadow holds the same bank balances as the portfolio.
+    # "Czy pobiłeś giełdę?" (D-080, D-166): the portfolio against the same money put into the S&P 500 on the same days,
+    # in PLN with the dollar included, and how much of the gap comes from the choice of investments and from
+    # currencies. Computed in nominal złoty (the index is nominal); with "Po inflacji" the gap is then put in today's
+    # złoty. Only the investments go into the index (D-102): salaries and spending do not buy or sell it. The dollar is
+    # the rate the holdings are valued at, live on the last day.
     nominal_total = vi.total.reindex(v.total.index, fill_value=0.0)
     nominal_flows = vi.flows.set_index("date")["amount_pln"].sort_index()
-    bank_nominal = v.total - nominal_total
-    index_usd = load_benchmark(settings, v.total.index, in_pln=False)
+    dollar = (v.fx[BENCHMARK_CURRENCY].reindex(v.total.index) if BENCHMARK_CURRENCY in v.fx.columns
+              else pd.Series(float("nan"), index=v.total.index))
+    dollar_close = float(dollar.asof(start))
     vs = vs_day = vs_hours = None
     nominal_opening = opening_capital(nominal_total, nominal_flows, start)
     if not only_banks:
-        vs = compare(nominal_total, nominal_flows, index_usd, start, fx_daily=nominal_sources["fx"],
-                     opening=nominal_opening)
-    # 1D (D-091): the same shadow every 5 minutes, from the S&P 500's own moves since the start of the day and the
-    # portfolio's currency moves at market rates, so the tile and both charts follow the day as it goes.
+        vs = against_index(nominal_total, nominal_flows, index_usd, dollar, start, fx_daily=nominal_sources["fx"],
+                           opening=nominal_opening)
+        if vs is not None and factor is not None:
+            vs = vs.restated(factor)
+    # 1D (D-091): the same every 5 minutes, from the S&P 500's own moves and the currencies at market rates, so the tile
+    # and both charts follow the day as it goes.
     if curve is not None and not only_banks:
-        vs_day = compare_day(curve, index_day(day_quotes), intra.fx_part)
+        vs_day = day_against_index(
+            curve, index_day(day_quotes),
+            rate_path(quotes_of(day_quotes, DOLLAR_TICKER), curve.index, float(dollar.asof(day.day))), intra.fx_part,
+            opening=opening, paid=float(in_curve), dollar_close=dollar_close)
     if hcurve is not None and not only_banks:
-        # 1T and 1M (D-097): the same shadow every hour, from the S&P 500's hourly bars and the portfolio's currency
-        # moves at market rates; deposits buy it at the first hour of their day.
+        # 1T and 1M (D-097): the same every hour, from the S&P 500's hourly bars and the currencies at market rates;
+        # deposits buy the shadow at the first hour of their day.
         level = hour_quotes.index.dropna()
         level = level[level > 0]
-        if len(level):
+        path = rate_path(quotes_of(hour_quotes.quotes, DOLLAR_TICKER), hcurve.index, float(dollar.iloc[-1]))
+        if len(level) and path is not None:
             level = level.reindex(level.index.union(hcurve.index.tz_convert("UTC"))).ffill()
             level = pd.Series(level.reindex(hcurve.index.tz_convert("UTC")).to_numpy(), index=hcurve.index)
-            # Like 1D's: the market values from the market value at the start, so the gap leaves out the start's
-            # NBP-vs-market difference; the shadow is then drawn with the same pin as the portfolio.
             fx_steps = hours.fx_move.reindex(hcurve.index).fillna(0.0)
             # In nominal złoty, as on daily data: the index is nominal (D-080). The hourly rows are in today's złoty
             # with "Po inflacji", so they are taken back first and the comparison is restated after (D-127).
             real = (pd.Series(1.0, index=market.index) if factor is None else
                     pd.Series(factor.reindex(moment_days(market.index)).fillna(1.0).to_numpy(), index=market.index))
-            market_nominal = market / real
-            first_result = float(nominal_total.asof(start)) - nominal_opening  # not zero on the first day only (D-126)
-            vs_hours = compare(market_nominal, moment_flows(market.index, nominal_flows), level, market.index[0],
-                               fx_daily=fx_steps / real, opening=float(market_nominal.iloc[0]) - first_result)
+            vs_hours = against_index(market / real, moment_flows(market.index, nominal_flows), level, path,
+                                     market.index[0], fx_daily=fx_steps / real, opening=nominal_opening,
+                                     close=float(nominal_total.asof(start)), dollar_close=dollar_close)
             if vs_hours is not None and factor is not None:
-                real = real.reindex(vs_hours.gap.index)
-                vs_hours = replace(vs_hours, gap=vs_hours.gap * real, shadow=vs_hours.shadow * real,
-                                   growth=vs_hours.growth * real / float(real.iloc[0]))
+                vs_hours = vs_hours.restated(real)
     if vs_hours is not None and len(vs_hours.gap) > 1:
-        gap = vs_hours.gap
-        gap_now = float(gap.iloc[-1])
-        daily_gap = None
-        if vs is not None and len(vs.gap) > 1:
-            daily_gap = vs.gap * factor.reindex(vs.gap.index).fillna(1.0) if factor is not None else vs.gap
-        market_tile = Kpi(
-            "Czy pobiłeś giełdę?", "Tak" if vs_hours.beaten else "Nie",
-            delta=("+" if gap_now > 0 else "") + fmt_money_compact(gap_now),
-            help=G["beat_market"]
-            + f" Różnica: {fmt_money(gap_now, decimals=0, signed=True)}"
-            + (" w dzisiejszych złotych" if state.real else "")
-            + f". W tym okresie Twój portfel bez wpływu walut zarobił {fmt_pct(vs_hours.own_return, 2)}, a S&P 500 "
-              f"{fmt_pct(vs_hours.index_return, 2)} w dolarach. " + G["beat_market_hours"],
-            trend=trend(gap), trend_water=True,
-            series=daily_gap if daily_gap is not None else gap, series_start=start,
-            series_today=(lambda: gap) if daily_gap is not None else None,
-            series_note="Twój portfel minus portfel-cień, który za te same wpłaty na inwestycje, w te same dni, "
-                        "kupował indeks "
-                        "S&P 500 w tych samych walutach co Ty; w wybranym okresie co godzinę. Powyżej zera wygrywasz "
-                        "z indeksem, poniżej przegrywasz.")
+        market_tile = _market_tile(
+            vs_hours, period_result, real=state.real, trend=trend(vs_hours.gap), decimals=2,
+            note=G["beat_market_hours"], every=", dzień po dniu, a w wybranym okresie co godzinę",
+            series=vs.gap if vs is not None and len(vs.gap) > 1 else vs_hours.gap, series_start=start,
+            series_today=(lambda: vs_hours.gap) if vs is not None and len(vs.gap) > 1 else None)
     elif vs_day is not None:
-        gap = vs_day.gap(curve)
-        gap_now = float(gap.iloc[-1])
-        first = float(curve.iloc[0])
-        own = (float(curve.iloc[-1]) / first) / (1 + float(intra.fx_part.iloc[-1]) / first) - 1
-        market_tile = Kpi(
-            "Czy pobiłeś giełdę?", "Tak" if gap_now > 0.005 else "Nie",
-            delta=("+" if gap_now > 0 else "") + fmt_money_compact(gap_now),
-            help=G["beat_market"]
-            + f" Różnica: {fmt_money(gap_now, decimals=0, signed=True)}"
-            + (" w dzisiejszych złotych" if state.real else "")
-            + f". Dziś Twój portfel bez wpływu walut zarobił {fmt_pct(own, 2)}, a S&P 500 "
-              f"{fmt_pct(vs_day.index_return, 2)} w dolarach. " + G["beat_market_day"],
-            trend=trend(gap), trend_water=True, series=gap,
-            series_note="Twój dzisiejszy wynik minus wynik portfela-cienia w S&P 500 w tych samych walutach co Ty, co "
-                        "5 minut. Powyżej zera wygrywasz z indeksem, poniżej przegrywasz.")
+        market_tile = _market_tile(vs_day, period_result, real=state.real, trend=trend(vs_day.gap), decimals=2,
+                                   note=G["beat_market_day"], every=", co 5 minut", series=vs_day.gap,
+                                   # The bonds' interest of a weekend or a holiday after the shown day is in the result.
+                                   until=day.day if day.day < last else None)
     elif vs is not None and len(vs.gap) > 1:
-        gap = vs.gap * factor.reindex(vs.gap.index).fillna(1.0) if factor is not None else vs.gap
-        gap_now = float(gap.iloc[-1])
-        market_tile = Kpi(
-            "Czy pobiłeś giełdę?", "Tak" if vs.beaten else "Nie",
-            delta=("+" if gap_now > 0 else "") + fmt_money_compact(gap_now),
-            help=G["beat_market"]
-            + f" Różnica: {fmt_money(gap_now, decimals=0, signed=True)}"
-            + (" w dzisiejszych złotych" if state.real else "")
-            + f". W tym okresie Twój portfel bez wpływu walut zarobił {fmt_pct(vs.own_return)}, a S&P 500 "
-              f"{fmt_pct(vs.index_return)} w dolarach."
-            + (f" Stan na zamknięcie indeksu z {fmt_date(gap.index[-1])}." if gap.index[-1] < end else ""),
-            trend=trend(gap), trend_water=True,
-            series=gap, series_start=start,
-            series_note="Twój portfel minus portfel-cień, który za te same wpłaty na inwestycje, w te same dni, "
-                        "kupował indeks "
-                        "S&P 500 (z dywidendami) w tych samych walutach co Ty, więc kursy działają na obu tak samo. "
-                        "Powyżej zera wygrywasz z indeksem, poniżej przegrywasz.")
+        closed = vs.gap.index[-1]
+        market_tile = _market_tile(vs, daily_result, real=state.real, trend=trend(vs.gap), decimals=1,
+                                   note=G["beat_market_quoted"] if index_now.quoted else "",
+                                   until=closed if closed < end else None, every=", dzień po dniu", series=vs.gap,
+                                   series_start=start)
     elif only_banks:  # nothing but bank accounts: nothing to put into the index
         market_tile = Kpi("Czy pobiłeś giełdę?", "–", delta="brak inwestycji", delta_color="off",
                           help=G["beat_market_no_investments"])
@@ -686,8 +693,8 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
             trend=trend(period_result), trend_water=True,
             series=period_result if curve is not None else daily_result[daily_result.index >= start],
             series_today=from_today(lambda c: invested(c).total - opening - in_curve, period_result),
-            series_note="Zysk lub strata inwestycji od początku wybranego okresu, bez wpłat i wypłat i bez kont "
-                        "bankowych. Inny okres wybierzesz nad kafelkami."),
+            series_note="Zysk lub strata inwestycji od początku wybranego okresu, razem z wynikiem na walutach, bez "
+                        "wpłat i wypłat i bez kont bankowych. Inny okres wybierzesz nad kafelkami."),
         market_tile,
         Kpi("Wynik na walutach", fmt_money(fx_total, decimals=0, signed=True) if len(fx_by_currency) else "–",
             delta=None if fx_badges else "brak walut obcych", delta_color="off", badges=fx_badges, help=fx_help,
@@ -734,7 +741,8 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
             VALUE: ("Wartość portfela", f"{in_unit}, {span}, razem z wpłatami i kontami bankowymi.{live_note}",
                     G["portfolio_value"] + hourly_help),
             RESULT: ("Wynik w okresie",
-                     f"{in_unit}: zysk lub strata inwestycji {span}, bez wpłat i wypłat.{live_note}",
+                     f"{in_unit}: zysk lub strata inwestycji {span}, razem z wynikiem na walutach, bez wpłat i "
+                     f"wypłat.{live_note}",
                      G["result_period"] + hourly_help),
         }
     else:
@@ -743,47 +751,33 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
         headings = {
             VALUE: ("Wartość portfela", f"{in_unit}, razem z kontami bankowymi, {span}.{live_note}{flat}",
                     G["intraday"]),
-            RESULT: ("Wynik w okresie", f"{in_unit}: zysk lub strata inwestycji {span}.{live_note}{flat}",
+            RESULT: ("Wynik w okresie",
+                     f"{in_unit}: zysk lub strata inwestycji {span}, razem z wynikiem na walutach.{live_note}{flat}",
                      G["result_period"] + " " + G["intraday"]),
         }
-    # The S&P 500 as a reference: the shadow portfolio of the market tile (D-085, D-090); in 1D its 5-minute version
+    # The S&P 500 as a reference: the shadow portfolio of the market tile (D-085, D-166); in 1D its 5-minute version
     # (D-091). The hover adds each line's return since the period start (D-092): TWR on daily data; within a day the
     # result over the base close. "Wynik" is the investments' (D-103); on "Wartość" the shadow holds the same bank
     # balances as the portfolio, so both lines are the whole wealth and their gap is still the tile's (D-102).
-    base = opening
-    shadow = shadow_value = shadow_result = shadow_pct = None
+    versus = None
     if hcurve is not None:
         # Every hour (D-097): the TWR over the hours, its end pinned to the period's daily TWR of the tile.
-        result_series = period_result
+        result_series, versus = period_result, vs_hours
         result_pct = pinned(moment_index(hcurve, flows), 1.0, 1 + twr_period) - 1
-        if vs_hours is not None:
-            shadow = vs_hours.shadow + (hcurve - market).reindex(vs_hours.shadow.index)
-            shadow_value = shadow + (hcurve_all - hcurve).reindex(shadow.index)
-            shadow_result = shadow - base - paid.reindex(shadow.index)
-            shadow_pct = vs_hours.growth - 1
     elif day is None:
-        result_series = period_result[period_result.index >= start]
+        result_series, versus = period_result[period_result.index >= start], vs
         grown = float(index.asof(start)) if start > index.index[0] else 1.0  # as `period_return`
         result_pct = (index / grown - 1).reindex(result_series.index)
-        if vs is not None:
-            growth = vs.growth
-            if factor is not None:  # one złoty of the shadow in today's złoty, over its first day's
-                growth = growth * factor.reindex(growth.index).fillna(1.0) / float(factor.asof(start))
-            scale = factor.reindex(vs.shadow.index).fillna(1.0) if factor is not None else 1.0
-            shadow = vs.shadow * scale
-            shadow_value = (vs.shadow + bank_nominal.reindex(vs.shadow.index)) * scale
-            paid = (cumulative_flows - cumulative_flows.asof(start)).reindex(shadow.index).ffill()
-            shadow_result = shadow - base - paid
-            shadow_pct = growth - 1
     else:
-        result_series = period_result
-        result_pct = period_result / base if base else None
-        if vs_day is not None:
-            # Both start from the portfolio's first point of the day; the result is measured like the portfolio's.
-            shadow = vs_day.shadow
-            shadow_value = shadow + (curve_all - curve)
-            shadow_result = shadow - base - in_curve
-            shadow_pct = shadow_result / base if base else None
+        result_series, versus = period_result, vs_day
+        result_pct = period_result / opening if opening else None
+    shadow_value = shadow_result = shadow_pct = None
+    if versus is not None:
+        # The portfolio less the gap, so the two lines are always as far apart as the tile says.
+        worth = curve_all if curve_all is not None else hcurve_all if hcurve_all is not None else wealth
+        shadow_value = worth.reindex(versus.gap.index) - versus.gap
+        shadow_result = result_series.reindex(versus.gap.index) - versus.gap
+        shadow_pct = versus.growth - 1
     missing_index = (" Brak dzisiejszych notowań S&P 500: pobierają się razem z notowaniami Twoich instrumentów."
                      if day is not None else
                      " Brak notowań S&P 500 w tym okresie; pobierz je na stronie Dane rynkowe.")
@@ -808,7 +802,7 @@ def compute_headline(settings: Settings, state: PageState, key: LiveKey, live_at
         return fig.update_layout(uirevision=f"{period}|{state.real}|{measure}|{with_index}")
 
     return Headline(
-        tiles=tiles, headings=headings, has_index=shadow is not None, missing_index=missing_index,
+        tiles=tiles, headings=headings, has_index=versus is not None, missing_index=missing_index,
         day_without_quotes=day is not None and not day_quoted,  # the shown day is 1D's then
         hours_missing=hourly and hcurve is None, draw=draw,
     )

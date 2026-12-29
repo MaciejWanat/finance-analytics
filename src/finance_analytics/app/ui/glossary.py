@@ -89,18 +89,19 @@ G: dict[str, str] = {
     "monthly_returns": "TWR całego portfela w każdym miesiącu kalendarzowym i w każdym roku.",
     "result_period": (
         "Zmiana wartości inwestycji w okresie po odjęciu wpłat i dodaniu wypłat, czyli to, co faktycznie zarobiłeś "
-        "w złotych. Procent obok to TWR. Inwestycje to rachunki XTB i obligacje, bez kont bankowych."
+        "w złotych. Zawiera też wynik na walutach: gdy dolar drożeje, Twoje akcje w USD są warte więcej złotych, nawet "
+        "jeśli ich cena stoi w miejscu. Ile dały same kursy, pokazuje kafelek „Wynik na walutach”. Procent obok to "
+        "TWR. Inwestycje to rachunki XTB i obligacje, bez kont bankowych."
     ),
     "beat_market": (
-        "Sprawdza, czy w wybranym okresie Twoje inwestycje zyskały więcej, niż gdybyś po prostu kupował indeks S&P "
-        "500 (500 największych spółek z USA, z reinwestowanymi dywidendami). Punktem odniesienia jest portfel-cień: "
-        "na początku okresu ma w indeksie tyle, ile był wart Twój portfel (od początku historii: tyle, ile wtedy "
-        "wpłaciłeś), każdą Twoją wpłatę tego samego dnia wydaje na indeks, a każdą wypłatę pokrywa ze sprzedaży "
-        "indeksu. Cień trzyma te same waluty co Ty: gdy euro drożeje, zyskuje na tym tak samo jak Twoje spółki z "
-        "Europy. Kursy walut nie decydują więc o wyniku porównania; liczy się tylko, czy Twoje wybory (spółki, "
-        "obligacje, gotówka, moment zakupów) dały więcej niż indeks. Konta bankowe się nie liczą: cień ma w banku to "
-        "samo co Ty, a pensja i wydatki nie oznaczają kupna ani sprzedaży indeksu. Kwota to różnica między Twoim "
-        "portfelem a tym cieniem. Wykres pokazuje, jak ta różnica zmieniała się w czasie."
+        "Sprawdza, czy masz dziś więcej pieniędzy, niż gdybyś każdą wpłatę na inwestycje przeznaczał na indeks S&P 500 "
+        "(500 największych spółek z USA, z reinwestowanymi dywidendami). Na początku okresu masz w indeksie tyle, ile "
+        "był wart Twój portfel (od początku historii: tyle, ile wtedy wpłaciłeś); każda wpłata tego samego dnia kupuje "
+        "indeks, a wypłata go sprzedaje. Wszystko jest w złotych, razem z kursem dolara, tak jak kafelek „Wynik w "
+        "okresie”. **Wybór inwestycji** to różnica bez wpływu kursów: czy Twoje spółki, obligacje, gotówka i momenty "
+        "zakupów dały więcej niż indeks. **Waluty** to skutek tego, że nie wszystko trzymasz w dolarach: na minusie, "
+        "gdy dolar zyskał więcej niż Twoje waluty. Przy samych aktywach w USD jest to prawie zero, a cały wynik na "
+        "kursach pokazuje kafelek „Wynik na walutach”. Konta bankowe się nie liczą."
     ),
     "beat_market_no_investments": (
         "Do porównania z S&P 500 liczą się tylko inwestycje (rachunki XTB i obligacje), a w wybranej części portfela "
@@ -108,11 +109,15 @@ G: dict[str, str] = {
     ),
     "beat_market_day": (
         "W 1D indeks to S&P 500 bez dywidend, bo tylko dla niego są notowania co 5 minut (dywidendy z jednego dnia "
-        "są pomijalne), a kursy walut są rynkowe, liczone od początku dnia."
+        "są pomijalne), a kursy walut są rynkowe."
     ),
     "beat_market_hours": (
         "W 1T i 1M indeks to S&P 500 bez dywidend, bo tylko dla niego są notowania co godzinę (dywidendy z miesiąca "
         "to około 0,1%), a kursy walut są rynkowe."
+    ),
+    "beat_market_quoted": (
+        "Indeks z dywidendami ma tylko notowania zamknięcia, więc od ostatniego z nich porównanie idzie dalej za "
+        "bieżącymi notowaniami S&P 500 bez dywidend (dywidendy z kilku dni są pomijalne)."
     ),
     "beat_market_missing": (
         "Brak notowań indeksu S&P 500 za ten okres. Pobierz dane rynkowe na stronie Dane rynkowe: indeks "
@@ -121,7 +126,7 @@ G: dict[str, str] = {
     "beat_market_waiting": (
         "Indeks S&P 500 nie ma jeszcze notowania zamknięcia w tym okresie (sesja w USA trwa albo jeszcze się nie "
         "zaczęła). Porównanie pojawi się po zamknięciu sesji i pobraniu danych rynkowych; dłuższy okres pokaże "
-        "wynik do ostatniego zamknięcia."
+        "wynik do ostatniego notowania."
     ),
     "total_gain": "Wartość portfela minus wpłacony kapitał: łączny zysk od początku historii.",
     "today": (
@@ -505,9 +510,9 @@ G: dict[str, str] = {
         "zobaczysz na stronie Porównanie."
     ),
     "sp500_reference": (
-        "Dodaje do wykresu linię portfela-cienia z kafelka „Czy pobiłeś giełdę?”: te same wpłaty i wypłaty w te same "
-        "dni, ale w indeksie S&P 500 (z dywidendami) i w tych samych walutach co Twój portfel; na kontach bankowych "
-        "cień ma takie same salda jak Ty. Na wykresie wyniku obie linie startują od zera, na wykresie wartości od "
+        "Dodaje do wykresu linię S&P 500 z kafelka „Czy pobiłeś giełdę?”: te same wpłaty i wypłaty w te same "
+        "dni, ale w indeksie S&P 500 (z dywidendami), w złotych razem z kursem dolara; na kontach bankowych "
+        "ma ona takie same salda jak Ty. Na wykresie wyniku obie linie startują od zera, na wykresie wartości od "
         "wartości portfela na początku okresu."
     ),
     "compare_series": (

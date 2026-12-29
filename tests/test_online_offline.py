@@ -147,6 +147,21 @@ def test_sp500_is_followed_for_1d_but_values_nothing(imported):
     assert "^GSPC" not in prices
 
 
+def test_the_dollar_is_followed_with_the_index_when_nothing_is_held_in_it(imported):
+    """D-166: the S&P 500 is compared in złoty, so its dollar is needed even by a portfolio in złoty alone."""
+    with closing(sqlite3.connect(imported.db_path)) as conn:
+        conn.execute("DELETE FROM ticker_info")
+        conn.execute("UPDATE accounts SET currency = 'PLN'")
+        conn.execute("UPDATE instruments SET twin = NULL")
+        conn.commit()
+        held = live.held_tickers(conn)
+    assert held and live.live_symbols(imported) == [*held, "USDPLN=X", "^GSPC"]
+    with closing(sqlite3.connect(imported.db_path)) as conn:  # nothing to value: nothing to compare either
+        conn.execute("UPDATE instruments SET yahoo_ticker = NULL")
+        conn.commit()
+    assert live.live_symbols(imported) == []
+
+
 def test_live_quotes_count_only_on_the_day_they_arrived(imported):
     """D-069: yesterday's evening quotes (post-market) do not move the new day; it starts from the closes."""
     go_online(imported)

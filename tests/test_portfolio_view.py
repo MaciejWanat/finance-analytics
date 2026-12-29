@@ -623,8 +623,156 @@ def test_the_index_starts_with_the_first_deposit(live, real):
     assert abs(float(result.iloc[0])) > 0.01  # bought at a price other than that day's close
     assert float(index.y[0]) == pytest.approx(0, abs=0.01)
     assert float(gap.iloc[0]) == pytest.approx(float(result.iloc[0]), abs=0.01)
-    if not real:  # in today's złoty a deposit's złoty and the shadow's are restated on different days
-        assert float(result[gap.index[-1]] - index.y[-1]) == pytest.approx(float(gap.iloc[-1]), abs=0.01)
+    assert float(result[gap.index[-1]] - index.y[-1]) == pytest.approx(float(gap.iloc[-1]), abs=0.01)
+
+
+def amounts(tile) -> dict[str, float]:
+    """The amounts in the tooltip of "Czy pobiłeś giełdę?" (D-166)."""
+    import re
+
+    found = {}
+    for name, label in (("own", "Ty"), ("index", "S&P 500"), ("gap", "Różnica"), ("choice", "wybór inwestycji"),
+                        ("currency", "waluty")):
+        text = re.search(rf"{label}: ([+−-]?[\d\s]+)\szł", tile.help).group(1)
+        found[name] = float(re.sub(r"\s", "", text).replace("−", "-"))
+    return found
+
+
+@pytest.mark.parametrize("period", PERIODS)
+@pytest.mark.parametrize("part, real, us", [(WHOLE, False, False), (WHOLE, True, True), (STOCKS, False, False)])
+def test_the_gap_to_the_market_adds_up_with_the_result(live, period, part, real, us):
+    """D-166: the result in the period less the S&P 500's is the gap, which is the sum of its two badges, and the two
+    lines on the chart are as far apart."""
+    from ui.data import live_key
+    from ui.portfolio_view import INDEX_NAME, compute_headline
+
+    store_quotes(live, moved(base_quotes(live), 61), datetime.now(UTC))
+    key, live_at = live_key(live)
+    view = compute_headline(live, page_state(live, period, part=part, real=real, us=us), key, live_at,
+                            datetime.now(UTC))
+    tile, result = tile_of(view, "Czy pobiłeś giełdę?"), tile_of(view, "Wynik w okresie")
+    shown = amounts(tile)
+    assert shown["own"] - shown["index"] == shown["gap"] == shown["choice"] + shown["currency"]
+    assert [number for _, number in tile.badges] == [shown["choice"], shown["currency"]]
+    assert tile.value == ("Tak" if shown["gap"] > 0 else "Nie")
+    from ui.fmt import fmt_money
+    assert result.value == fmt_money(shown["own"], decimals=0, signed=True)
+    lines = view.draw("Wynik", True).data
+    index = next(trace for trace in lines if trace.name == INDEX_NAME)
+    assert float(index.y[-1]) == pytest.approx(shown["index"], abs=1.01)
+
+
+def test_a_comparison_that_ends_before_today_says_so_under_the_amounts(live, monkeypatch):
+    """Without quotes of the index it ends at its last close (D-080). The user's result is then the one of that day,
+    not the live one of "Wynik w okresie" on the next tile, so the reader must see the day next to it."""
+    from ui import portfolio_view
+    from ui.data import live_key, load_index_to_now
+    from ui.fmt import fmt_date
+
+    store_quotes(live, moved(base_quotes(live), 71), datetime.now(UTC))
+    key, live_at = live_key(live)
+    state = page_state(live, "1R")
+
+    def closed_yesterday(*args, **kwargs):
+        known = load_index_to_now(*args, **kwargs)
+        return dataclasses.replace(known, level=known.level.where(known.level.index < known.level.index[-1]))
+
+    complete = tile_of(portfolio_view.compute_headline(live, state, key, live_at, datetime.now(UTC)),
+                       "Czy pobiłeś giełdę?")
+    assert "Stan na" not in complete.help
+    monkeypatch.setattr(portfolio_view, "load_index_to_now", closed_yesterday)
+    view = portfolio_view.compute_headline(live, state, key, live_at, datetime.now(UTC))
+    tile, result = tile_of(view, "Czy pobiłeś giełdę?"), tile_of(view, "Wynik w okresie").series
+    yesterday = state.end - pd.Timedelta(days=1)
+    assert tile.series.index[-1] == yesterday
+    amounts_part, explanation = tile.help.split("Sprawdza", 1)
+    assert f"Stan na {fmt_date(yesterday)}, ostatni dzień z notowaniem indeksu" in amounts_part
+    assert amounts(tile)["own"] == pytest.approx(float(result[yesterday]), abs=0.51)
+
+
+@pytest.fixture
+def before_the_close(live, tmp_path):
+    """The same data before Yahoo gives the total-return close of the newest session: its closes end a session
+    earlier, and the price index has quotes up to now."""
+    from finance_analytics.market.hours import last_opened_session, previous_trading_day
+
+    settings = Settings(data_dir=tmp_path / "data")
+    shutil.copytree(live.data_dir, settings.data_dir)
+    closed = previous_trading_day(last_opened_session(datetime.now(UTC)))
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        conn.execute("DELETE FROM prices WHERE ticker = ? AND date > ?", (BENCHMARK_TICKER, closed.isoformat()))
+        conn.commit()
+    store_quotes(settings, moved(base_quotes(settings), 73), datetime.now(UTC))
+    return settings
+
+
+@pytest.mark.parametrize("period", ["3M", "YTD", "1R", "Maks."])
+def test_longer_periods_follow_the_market_up_to_now(before_the_close, period):
+    """D-167: the comparison ends where "Wynik w okresie" does, so its amounts start from the number on that tile, and
+    a new quote of the S&P 500 alone moves it."""
+    from ui.data import live_key
+    from ui.fmt import fmt_money
+    from ui.portfolio_view import headline_view
+
+    settings, shown = before_the_close, []
+    for price in (6000.0, 6300.0):
+        store_quotes(settings, {INTRADAY_TICKER: (price, "USD")}, datetime.now(UTC))
+        key, live_at = live_key(settings)
+        state = page_state(settings, period)
+        view = headline_view(settings, state, key, live_at, datetime.now(UTC))
+        tile, result = tile_of(view, "Czy pobiłeś giełdę?"), tile_of(view, "Wynik w okresie")
+        shown.append(amounts(tile))
+        assert tile.series.index[-1] == state.end and "Stan na" not in tile.help and "bez dywidend" in tile.help
+        assert result.value == fmt_money(shown[-1]["own"], decimals=0, signed=True)
+        assert shown[-1]["own"] - shown[-1]["index"] == shown[-1]["gap"]
+    assert shown[0]["own"] == shown[1]["own"] and shown[0]["index"] < shown[1]["index"]
+
+
+@pytest.mark.parametrize("period", ["1T", "1M", "1R"])
+def test_offline_the_index_does_not_follow_quotes_the_holdings_do_not(before_the_close, period):
+    """Quotes of today can be saved offline too (fetched on request, or left from earlier that day), but they do not
+    value the holdings, so the index does not take them either and the tile names its last day."""
+    from ui.data import live_key
+    from ui.portfolio_view import headline_view
+
+    settings, shown = before_the_close, []
+    save_preferences(settings, Preferences(network="offline"))
+    with closing(sqlite3.connect(settings.db_path)) as conn:  # the last update came before today's prices
+        conn.execute("DELETE FROM prices WHERE date >= ?", (date.today().isoformat(),))
+        conn.execute("DELETE FROM fx_rates WHERE date >= ?", (date.today().isoformat(),))
+        conn.commit()
+    for price in (6000.0, 6300.0):
+        store_quotes(settings, {INTRADAY_TICKER: (price, "USD")}, datetime.now(UTC))
+        key, live_at = live_key(settings)
+        view = headline_view(settings, page_state(settings, period), key, live_at, datetime.now(UTC))
+        shown.append(tile_of(view, "Czy pobiłeś giełdę?"))
+    assert amounts(shown[0]) == amounts(shown[1])
+    if period == "1R":
+        assert all("Stan na" in tile.help and "bez dywidend (" not in tile.help for tile in shown)
+
+
+def test_the_market_result_is_the_deposits_in_the_index_at_the_rates_of_the_holdings(live):
+    """D-166, by hand: every deposit buys the index in dollars at the NBP rate of its day, and today all of it is worth
+    the last close at the live rate, the one the dollar holdings are valued at."""
+    from ui.data import cached_valuation, live_key
+    from ui.portfolio_view import compute_headline
+
+    quotes = moved(base_quotes(live), 67)
+    store_quotes(live, quotes, datetime.now(UTC))
+    key, live_at = live_key(live)
+    v = cached_valuation(key, WHOLE)
+    invest, flows, _ = investments(live, v)
+    with closing(sqlite3.connect(live.db_path)) as conn:
+        closes = pd.read_sql("SELECT date, close FROM prices WHERE ticker = ? ORDER BY date", conn,
+                             params=(BENCHMARK_TICKER,), parse_dates=["date"]).set_index("date")["close"]
+        nbp = pd.read_sql("SELECT date, mid FROM fx_rates WHERE currency = 'USD' ORDER BY date", conn,
+                          parse_dates=["date"]).set_index("date")["mid"]
+    units = sum(amount / closes.asof(day) / nbp.asof(day) for day, amount in flows.items())
+    worth = units * closes.iloc[-1] * quotes["USDPLN=X"][0]
+    shown = amounts(tile_of(compute_headline(live, page_state(live, "Maks."), key, live_at, datetime.now(UTC)),
+                            "Czy pobiłeś giełdę?"))
+    assert shown["index"] == pytest.approx(worth - flows.sum(), abs=1.01)
+    assert shown["own"] == pytest.approx(invest.total.iloc[-1] - flows.sum(), abs=0.51)
 
 
 @pytest.mark.parametrize("period", ["1T", "1M"])

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -24,8 +24,9 @@ from finance_analytics.portfolio.benchmark import (
     BENCHMARK_CURRENCY,
     BENCHMARK_TICKER,
     INTRADAY_TICKER,
-    index_in_own_currency,
+    IndexToNow,
     index_in_pln,
+    index_to_now,
 )
 from finance_analytics.portfolio.estimate import (
     KEPT_DAYS,
@@ -44,6 +45,7 @@ from finance_analytics.portfolio.intraday import (
     day_total,
     day_window,
     intraday_values,
+    moment_days,
     span_totals,
     span_values,
     span_window,
@@ -548,19 +550,31 @@ def load_net_worth(settings: Settings) -> tuple[Valuation, NetWorth, dict[str, A
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
-def _benchmark(db_path: str, version: tuple, first: pd.Timestamp, last: pd.Timestamp, in_pln: bool) -> pd.Series:
+def _benchmark(db_path: str, version: tuple, first: pd.Timestamp, last: pd.Timestamp) -> pd.Series:
     close = reports.price_series(Path(db_path), BENCHMARK_TICKER)
     calendar = pd.date_range(first, last, freq="D")
-    if not in_pln:
-        return index_in_own_currency(close, calendar)
     return index_in_pln(close, reports.fx_series(Path(db_path), BENCHMARK_CURRENCY), calendar)
 
 
-def load_benchmark(settings: Settings, calendar: pd.DatetimeIndex, *, in_pln: bool = True) -> pd.Series:
-    """The S&P 500 (total return) on every day of `calendar`: in PLN (D-080), or with `in_pln=False` in dollars, for
-    the shadow with the portfolio's currency mix (D-090). Cached per data version, so live redraws do not read it
-    again. All NaN when it was never downloaded."""
-    return _benchmark(str(settings.db_path), data_version(settings.db_path), calendar[0], calendar[-1], in_pln)
+def load_benchmark(settings: Settings, calendar: pd.DatetimeIndex) -> pd.Series:
+    """The S&P 500 (total return) in PLN on every day of `calendar` up to its last close (D-080). Cached per data
+    version, so live redraws do not read it again. All NaN when it was never downloaded."""
+    return _benchmark(str(settings.db_path), data_version(settings.db_path), calendar[0], calendar[-1])
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _index_closes(db_path: str, version: tuple) -> tuple[pd.Series, pd.DatetimeIndex]:
+    return (reports.price_series(Path(db_path), BENCHMARK_TICKER),
+            reports.unconfirmed_days(Path(db_path), BENCHMARK_TICKER))
+
+
+def load_index_to_now(settings: Settings, calendar: pd.DatetimeIndex, now: datetime, *, live: bool) -> IndexToNow:
+    """The S&P 500 (total return) in dollars on every day of `calendar`, for "Czy pobiłeś giełdę?", which takes the
+    dollar from the valuation (D-166): the closes, cached per data version, then the quotes up to `now` (D-167), a few
+    index lookups on every run. `live`: the valuation has live prices too; without them only the closes count."""
+    close, unconfirmed = _index_closes(str(settings.db_path), data_version(settings.db_path))
+    with quote_lookup(settings.db_path) as lookup:
+        return index_to_now(close, unconfirmed, lookup if live else None, calendar, now)
 
 
 def one_day(settings: Settings, v: Valuation, now: datetime | None = None) -> DayWindow:
@@ -612,10 +626,15 @@ def load_day_quotes(settings: Settings, window: DayWindow, now: datetime | None 
     return _saved_quotes(settings, window.start, window.end, now or datetime.now(UTC), coarse=False)
 
 
+def quotes_of(quotes: pd.DataFrame, ticker: str) -> pd.Series:
+    """One ticker of the saved quotes; empty when nothing was saved."""
+    return quotes[ticker] if ticker in quotes.columns else pd.Series(dtype=float)
+
+
 def index_day(quotes: pd.DataFrame) -> pd.Series:
     """The S&P 500 every 5 minutes (and live) in `load_day_quotes`, so a day before the US open starts from the
     previous close (D-091). Empty when nothing was saved."""
-    return quotes[INTRADAY_TICKER] if INTRADAY_TICKER in quotes.columns else pd.Series(dtype=float)
+    return quotes_of(quotes, INTRADAY_TICKER)
 
 
 def load_intraday(settings: Settings, v: Valuation, window: DayWindow, quotes: pd.DataFrame | None = None,
@@ -642,8 +661,7 @@ class SpanQuotes:
     @property
     def index(self) -> pd.Series:
         """The S&P 500 (price index, D-091) at the saved moments; empty when it was never fetched."""
-        column = INTRADAY_TICKER
-        return self.quotes[column] if column in self.quotes.columns else pd.Series(dtype=float)
+        return quotes_of(self.quotes, INTRADAY_TICKER)
 
 
 # Tolerated gap between the span's start and its oldest quote: a weekend, or a weekend and a holiday.
@@ -670,8 +688,13 @@ def load_span(settings: Settings, v: Valuation, first: pd.Timestamp, now: dateti
 
 def load_span_totals(settings: Settings, v: Valuation, first: pd.Timestamp, now: datetime | None = None,
                      estimate: Estimate | None = None, *,
-                     leave_out: frozenset[str] = frozenset()) -> tuple[SpanQuotes, SpanTotals]:
-    """`load_span` summed at each moment, also without the accounts in `leave_out`: for live redraws (D-111)."""
+                     leave_out: frozenset[str] = frozenset(),
+                     until: pd.Timestamp | None = None) -> tuple[SpanQuotes, SpanTotals]:
+    """`load_span` summed at each moment, also without the accounts in `leave_out`: for live redraws (D-111). `until`:
+    the last day whose quotes count, when the valuation has no newer prices (D-167): the curves are scaled to end at
+    its values, so newer quotes would shift all the hours before them."""
     sq = load_span_quotes(settings, v, first, now)
+    if until is not None and len(sq.quotes):
+        sq = replace(sq, quotes=sq.quotes[moment_days(sq.quotes.index.tz_convert(sq.span.start.tzinfo)) <= until])
     quotes = estimated_quotes(sq.quotes, estimate.twins) if estimate else sq.quotes
     return sq, span_totals(v, sq.span, quotes, leave_out=leave_out)

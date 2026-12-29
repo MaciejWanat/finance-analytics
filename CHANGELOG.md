@@ -51,6 +51,21 @@ All notable changes to this project are listed here. The format follows
   synthetic demo data (port 8502). When it already runs, they only open the page.
 - The menu always shows every page. "Importy", "Dane rynkowe" and "Ustawienia" are no longer hidden behind "View 3 more".
 
+### Changed
+
+- "Czy pobiłeś giełdę?" answers in złoty, with the dollar included: how much more or less you have than if the same
+  deposits had always gone into the S&P 500. Two badges split the difference into "wybór" (your choice of investments)
+  and "waluty" (not holding everything in dollars), and the tooltip shows your result next to the S&P 500's, so it adds
+  up with "Wynik w okresie". Before, currencies were left out, and the tile could say "Tak" when the index would have
+  left you with more money. The S&P 500 line on the chart follows (D-166).
+- "Czy pobiłeś giełdę?" follows the S&P 500 up to now also from 3M up, where it ended at the index's last close, so your
+  result in its tooltip is the one of "Wynik w okresie". Offline it still ends at the last close saved, as your
+  investments do, and says so. In 1T and 1M offline, quotes newer than the saved prices no longer move the index alone
+  (D-167).
+- USD/PLN is followed together with the S&P 500 also when you hold nothing in dollars (D-166).
+- Portfel: "Wynik w okresie" says that it includes the result on currencies, in its tooltip, under the main chart and in
+  "Pełny wykres".
+
 ### Fixed
 
 - Obligacje: deleting a saved purchase no longer removes another one when `bonds.csv` was edited by hand. The page reads

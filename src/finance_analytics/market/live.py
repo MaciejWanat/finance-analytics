@@ -23,7 +23,7 @@ from finance_analytics.market.hours import has_post_market, us_day
 from finance_analytics.market.intraday import BarClient, IntradayReport, store_bars, update_intraday
 from finance_analytics.market.network import require_online
 from finance_analytics.market.yahoo import MINOR_UNITS, YahooRateLimitError
-from finance_analytics.portfolio.benchmark import INTRADAY_TICKER
+from finance_analytics.portfolio.benchmark import BENCHMARK_CURRENCY, INTRADAY_TICKER
 
 FX_TICKER = "{currency}PLN=X"
 POLL_WINDOW = timedelta(minutes=60)  # minute bars asked for: the last trade is in there while a market trades
@@ -150,12 +150,14 @@ def twin_tickers(conn: sqlite3.Connection) -> list[str]:
 
 def live_symbols(settings: Settings) -> list[str]:
     """Every symbol that values the current day: held tickers, then FX pairs (`USDPLN=X`); and what is followed only
-    for a comparison or an estimate: the US twins (D-113, always with the dollar) and the S&P 500 of 1D (D-091), only
-    when there is something else to follow."""
+    for a comparison or an estimate: the US twins (D-113) and the S&P 500 of 1D (D-091), with the dollar both are in
+    (D-166), only when there is something else to follow."""
     with closing(connect(settings.db_path)) as conn:
         migrate(conn)
         held, twins = held_tickers(conn), twin_tickers(conn)
-        currencies = sorted({*needed_fx(conn), *(["USD"] if twins else [])})
+        currencies = needed_fx(conn)
+        if held or twins or currencies:
+            currencies = sorted({*currencies, BENCHMARK_CURRENCY})
     symbols = [*held, *(t for t in twins if t not in held), *(FX_TICKER.format(currency=c) for c in currencies)]
     return [*symbols, INTRADAY_TICKER] if symbols else []
 

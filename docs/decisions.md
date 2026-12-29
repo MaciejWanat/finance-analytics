@@ -905,7 +905,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** the quantity history before a partial sale is complete again, so earlier charts and TWR can change slightly for such positions.
 
 ### D-080 "Czy pobiłeś giełdę?" tile: the portfolio against the S&P 500 (resolves Q-004)
-- **Date:** 2026-11-19 · **Status:** Accepted; the start on the first day of the history refined by D-126, the hourly comparison after inflation by D-127
+- **Date:** 2026-11-19 · **Status:** Accepted; the end at the index's last close Superseded by D-167; the start on the first day of the history refined by D-126, the hourly comparison after inflation by D-127
 - **Context:** the user wanted a tile on Portfel answering yes or no whether the portfolio returned more than the S&P 500 in the selected period, with the amount it is ahead or behind and a chart of how that gap moved.
 - **Decision:**
   - Benchmark: the S&P 500 Total Return index (`^SP500TR` on Yahoo, dividends reinvested), in PLN at NBP USD mid rates, so it is measured like the portfolio: with dividends and with the currency. `market.update` adds it to the Yahoo tickers from the portfolio's first day (first operation, bank balance or bond purchase); USD rates follow from its price currency. It is fetched like any price: automatically only online, on request offline (D-031).
@@ -992,7 +992,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a day's or a week's move is visible in every period; the axis no longer starts at zero on short periods, which the readable tick labels make clear.
 
 ### D-090 "Czy pobiłeś giełdę?" without the currency luck; a "Wynik w okresie" chart on Portfel
-- **Date:** 2026-12-11 · **Status:** Accepted (refines D-080 and D-085); the chart under "Wartość portfela" and its own switch superseded by D-092 (one chart, one switch); bank accounts left out of the shadow by D-102
+- **Date:** 2026-12-11 · **Status:** The answer, the amount and the chart line without currencies Superseded by D-166 (its currency-mix shadow stays, for the part "wybór"); the chart under "Wartość portfela" and its own switch superseded by D-092 (one chart, one switch); bank accounts left out of the shadow by D-102
 - **Context:** the tile compared the portfolio with the S&P 500 in PLN at NBP rates, so a portfolio of European stocks "beat the market" whenever the euro gained on the dollar. The user wants the tile to answer whether their investments grew more than the S&P 500, as if the same money had been put into the index in exactly the currency mix of their portfolio. They also want a full-size chart of the result in the period under "Wartość portfela", with the S&P 500 for comparison.
 - **Decision:**
   - The shadow portfolio takes on the portfolio's currency mix: each day it grows by the index's own return in dollars (total return, `^SP500TR`) times the portfolio's currency return that day, `fx / value the day before`, where `fx` is the currency effect of positions and foreign cash (`attribution.daily_sources`, the same as "Wynik na walutach"). Deposits still buy the shadow at that day's close (`benchmark.compare(..., fx_daily=)`). The same currency moves hit both sides, so the gap is the choice of investments alone.
@@ -1004,7 +1004,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** the tile can say "Nie" where it said "Tak" before (and back) for a portfolio held in other currencies than the dollar; the old PLN comparison is no longer shown on Portfel.
 
 ### D-091 1D: the currency tile at market rates; the S&P 500 every 5 minutes
-- **Date:** 2026-12-11 · **Status:** Accepted (refines D-070, D-080 and D-090: the S&P 500 switches and the tile now work in 1D)
+- **Date:** 2026-12-11 · **Status:** Accepted (refines D-070, D-080 and D-090: the S&P 500 switches and the tile now work in 1D); the gap of 1D is in złoty and from the close before since D-166
 - **Context:** in 1D the "Wynik na walutach" tile showed a gain while its chart ended at a loss: the amount was NBP today against NBP yesterday (fixed around noon), the chart the market rates since the start of the day, so a move of the dollar yesterday afternoon counted in one and not in the other. The user also wants the S&P 500 comparison in 1D.
 - **Decision:**
   - In 1D the currency tile's amount and its per-currency badges come from the same 5-minute values as its chart: the foreign holdings at the market rate, from the start of the day (midnight, or the previous US close) to now (`Intraday.rows["fx_pln"]`). Other periods keep the NBP rates. The "Dzisiaj" breakdown (D-088) stays daily, on NBP rates.
@@ -1103,7 +1103,7 @@ Statuses: `Proposed`, `Accepted`, `Superseded by D-xxx`, `Rejected`.
 - **Consequences:** a large step: a new page, a tax module (D-100), new market data (D-099) and the commission columns of the XTB export (D-101).
 
 ### D-099 Section A: the same money in other investments
-- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009); the series of MSCI World, the Polish market and gold, and the deposits line, amended by D-104; the start on the first day of the history refined by D-126; a third measure of the chart, "Zwrot %", added by D-141
+- **Date:** 2026-12-14 · **Status:** Accepted (R-018); the sources of MSCI World, WIG, gold and deposit rates are checked first (Q-009); the series of MSCI World, the Polish market and gold, and the deposits line, amended by D-104; the start on the first day of the history refined by D-126; a third measure of the chart, "Zwrot %", added by D-141; the difference to "Czy pobiłeś giełdę?" in currencies is gone since D-166
 - **Context:** the questions "how much would I have if I had invested only in X". The model of "Czy pobiłeś giełdę?" (D-080) already answers this for the S&P 500.
 - **Decision:**
   - **Model:** one shadow portfolio per alternative, as in D-080. On the period's first day it holds the alternative worth the portfolio's value; every later deposit buys it on its day, every withdrawal sells it. The answer is its value today and the difference to the portfolio.
@@ -2166,3 +2166,37 @@ Public data sources:
 - **Alternatives:** undoing the first file when the second fails: more code, and the undo can fail too. Replacing the saved 0 without asking: it is the user's row.
 - **Consequences:** the parser version of `asset_values.csv` goes up by one, so the first sync after the update rebuilds the database and lists amounts dated after a sale.
 - **Testing:** at least one test for each, all failing on the old code (`tests/test_net_worth_page.py`, `tests/test_manual_files.py`, `tests/test_assets.py`, `tests/test_property_market.py`, `tests/test_appraisal.py`).
+
+### D-166 "Czy pobiłeś giełdę?" in złoty, split into the choice of investments and currencies
+- **Date:** 2026-12-28 · **Status:** Requested by the user (supersedes the answer of D-090, returns to the comparison of D-080; amends D-091 and D-097); the end of the longer periods at the last close Superseded by D-167
+- **Context:** the user wants two answers: would the same deposits always put into the S&P 500 have given more, and how much more. Without currencies (D-090) the tile answered whether the investments were chosen well, which can have the opposite sign: on the demo data over a year "Tak, +1,9 tys. zł" while the index would have left 8,1 tys. zł more. It also did not add up with "Wynik w okresie", which includes currencies. The user does not trade currencies on purpose, but wants to see what they gave or took.
+- **Decision:**
+  - **The answer and the amount are in złoty**, the dollar included: the portfolio less a shadow that holds the index in dollars, valued in PLN. An investor in Poland who buys the S&P 500 owns dollars too, so the dollar is a part of that alternative.
+  - **Two badges split the gap, and add up to it:**
+    - "wybór" (choice): the gap to the shadow of D-090, with the portfolio's own currency mix;
+    - "waluty" (currencies): the rest, what the portfolio's currencies gave more or less than the dollar. It is close to zero for a portfolio in dollars. It is not the whole currency result, which stays on "Wynik na walutach".
+  - **The tooltip starts with the sum:** the user's result, the S&P 500's, the gap and its parts, rounded so that they add up on screen.
+  - **One dollar for both sides:** the rate the holdings are valued at (`Valuation.fx`): NBP, live on the last day.
+  - **1D, 1T and 1M:** the shadow buys the index at the close the period is measured from, so it carries the dollar's move from that NBP rate to the market rate, as the holdings carry theirs. The dollar then moves with `USDPLN=X` and ends at the rate of the valuation. In 1T and 1M the gap starts at zero, like the portfolio's own curve (D-097); in 1D it is not corrected, as that curve is not.
+  - **USD/PLN is followed whenever the S&P 500 is**, also when nothing is held in dollars. Before, a portfolio without dollars had no such quotes. Until they come, 1D shows the daily comparison, and 1T and 1M the daily points.
+  - **The line "S&P 500 dla porównania"** is the portfolio less the tile's gap, on both measures, so the two always agree.
+  - "Wynik w okresie" says that it includes currencies: in its tooltip, under the chart and in "Pełny wykres".
+- **Alternatives:** keep the answer without currencies and only add the amount in złoty: "Tak" could still stand over less money. A switch between the two: another control for a question that one tile answers.
+- **Consequences:**
+  - The answer can change for the same data, most often for portfolios with much outside the dollar.
+  - The S&P 500 of Portfel now has the same meaning as on "Co by było, gdyby…" (D-099) and "Porównanie" (D-086). From 3M up the comparison still ends at the index's last close. On a trading day the user's result in the tooltip is then the one of that close, not the live one of "Wynik w okresie", and the tooltip names the day right under the amounts.
+- **Testing:** each part by hand, with opposite signs, a deposit, a portfolio in dollars, over hours and within a day (`tests/test_benchmark.py`); the tile, its tooltip and the chart add up in every period, and the S&P 500's result worked out from the deposits, closes and rates in the database (`tests/test_portfolio_view.py`); the dollar is followed without holdings in it (`tests/test_online_offline.py`).
+
+### D-167 "Czy pobiłeś giełdę?" follows the S&P 500 up to now in every period
+- **Date:** 2026-12-28 · **Status:** Requested by the user (completes D-166; supersedes the end of the comparison in D-080)
+- **Context:** from 3M up the comparison ended at the last close of the total-return index, while "Wynik w okresie" next to it counts live prices. On a trading day the user's result in the tooltip differed from that tile by the whole day's move.
+- **Decision:**
+  - **From its last final close the index moves by the price index:** level = last total-return close × `^GSPC` now / `^GSPC` at that close (`benchmark.index_to_now`). Its quotes are saved with those of the holdings already (D-091), so nothing more is fetched. The dividends of those few days are left out; the tooltip says so.
+  - **Only when the holdings are valued at live prices.** Offline they stand at their saved prices, so the index stays at its saved closes too, even with today's quotes saved (fetched on request, or left from earlier that day). In 1T and 1M, whose curves are built from quotes and scaled to the valuation, quotes after its last day are left out for both sides: the index moved on without the holdings there, and the holdings' own later quotes shifted the split.
+  - **Which quotes count:** of a finished session only one from its last 10 minutes or later, as it stands for the close; of today's session any received today, the rule for the live prices of the holdings (D-069).
+  - **A close fetched during the session** (`unconfirmed_closes`, D-130) gives way to the quotes. Without them it stands, like the prices fetched with it.
+  - **Between sessions the last level holds**, over the night, a weekend or a holiday, until the next one opens: the index does stand still then.
+  - **The first session known neither from a close nor from such quotes ends the comparison**, as before, and the tooltip names the day under the amounts. That is the usual case offline once a session has opened since the last update.
+- **Alternatives:** holding the last close during a session too: the portfolio's live moves would count against an index that stood still, the reason for the rule of D-080. Ending "Wynik w okresie" at the index's close as well: the main result would no longer be live.
+- **Consequences:** a new quote of the S&P 500 alone now redraws the tiles in every period; a few index lookups per redraw. Against the official closes of the last month the level from quotes was 0,007 % off after one session (median; 0,09 % at most) and 0,018 % after three. The S&P 500 on "Porównanie" still ends at its last close, and on "Co by było, gdyby…" it holds it, so during a session those two pages can differ from Portfel by the day's move.
+- **Testing:** a day with a session open, before the open, a weekend, a close not given yet, a session known only in part and a close fetched too early (`tests/test_benchmark.py`); in every longer period the amounts start from the number on "Wynik w okresie" and follow a new quote; offline a new quote of the index changes nothing in 1T, 1M and 1R (`tests/test_portfolio_view.py`).

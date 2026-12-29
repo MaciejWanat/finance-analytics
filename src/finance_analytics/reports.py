@@ -199,6 +199,11 @@ def price_series(db_path: Path, ticker: str) -> pd.Series:
     return pd.Series(df["close"].to_numpy(), index=pd.to_datetime(df["date"]), name=ticker)
 
 
+def unconfirmed_days(db_path: Path, ticker: str) -> pd.DatetimeIndex:
+    """The days whose saved close of `ticker` is not Yahoo's final one (D-130)."""
+    return pd.DatetimeIndex(_query(db_path, "SELECT date FROM unconfirmed_closes WHERE ticker = ?", (ticker,))["date"])
+
+
 def fx_series(db_path: Path, currency: str) -> pd.Series:
     df = _query(db_path, "SELECT date, mid FROM fx_rates WHERE currency = ? ORDER BY date", (currency,))
     return pd.Series(df["mid"].to_numpy(), index=pd.to_datetime(df["date"]), name=currency)
