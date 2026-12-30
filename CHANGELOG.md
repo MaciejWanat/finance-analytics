@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-30
+
 ### Added
 
 - "Majątek": a flat can have a parking place and a storage room, added to its value. The app can value the parking place
@@ -594,6 +596,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.20.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.20.0
 [0.19.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.19.1
 [0.19.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.19.0
 [0.18.4]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.4
