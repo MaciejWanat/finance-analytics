@@ -1188,13 +1188,13 @@ BY_HAND = {"Nazwa", "Twój udział (%)", "Waluta", "Mam od (opcjonalnie)", "Wart
 COUNTY_FIELD, DAY = "Miasto lub powiat", "Z jakiego dnia jest ta wartość"
 OPTIONAL = {"Znasz wartość? (opcjonalnie, całość)", DAY}
 REQUIRED = {"Znana wartość (całość)", DAY}
-PARKING, STORAGE = "Wartość miejsca parkingowego", "Wartość komórki lokatorskiej"
+PARKING, STORAGE = "Cena lub wartość miejsca parkingowego", "Cena lub wartość komórki"
 STORAGE_SIZE = "Metraż komórki (m², opcjonalnie)"
 
 
 @pytest.mark.parametrize(("kind", "title", "automatic"), [
     ("flat", "Dodaj mieszkanie",
-     {COUNTY_FIELD, "Metraż (m²)", "Dzielnica lub okolica (opcjonalnie)", "Rynek", "Miejsce parkingowe", STORAGE,
+     {COUNTY_FIELD, "Metraż (m²)", "Dzielnica lub okolica (opcjonalnie)", "Rynek", PARKING, STORAGE,
       STORAGE_SIZE, *OPTIONAL}),
     ("house", "Dodaj dom", {COUNTY_FIELD, *REQUIRED}),
     ("garage", "Dodaj garaż", {COUNTY_FIELD, *OPTIONAL}),
@@ -1482,7 +1482,7 @@ def add_places(settings) -> None:
         cache.record(conn, "rcn", f"{COUNTY}:parking", date(2018, 1, 1), TODAY)
 
 
-SAVE_EXTRAS = "Zapisz parking i komórkę"
+SAVE_PARKING, SAVE_STORAGE = "Zapisz miejsce parkingowe", "Zapisz komórkę"
 
 
 def the_flat(settings) -> assets.AssetConfig:
@@ -1510,12 +1510,11 @@ def test_a_flat_by_hand_with_a_parking_place_and_a_storage_room(settings):
     assert "Kwota dotyczy samego mieszkania" in texts(at.caption)
     key = f"{flat.id}_1"
     assert at.text_input(key=f"change_parking_{key}").value == "45 000,00"
-    at.text_input(key=f"change_parking_{key}").input("")
-    at.text_input(key=f"change_storage_{key}").input("15000")
-    button(at, SAVE_EXTRAS).click().run()
+    at.text_input(key=f"change_parking_{key}").input("")  # an empty field: there is none
+    button(at, SAVE_PARKING).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
-    assert (the_flat(settings).parking, the_flat(settings).storage) == (None, 15_000)
-    assert listed(at).loc[FLAT, "Wartość (zł)"] == 515_000
+    assert (the_flat(settings).parking, the_flat(settings).storage) == (None, 12_000)
+    assert listed(at).loc[FLAT, "Wartość (zł)"] == 512_000
 
 
 def test_a_parking_place_valued_from_sales(settings):
@@ -1523,9 +1522,9 @@ def test_a_parking_place_valued_from_sales(settings):
     add_places(settings)
     at = run()
     choose(at, "flat")
-    assert not {"Ile miejsc", PARKING} & labels(at)  # nothing asked about a place nobody has
+    assert PARKING in labels(at) and "Ile miejsc" not in labels(at)  # the amount can be typed in at once (D-173)
     at.selectbox(key="asset_county_0").set_value(COUNTY).run()
-    at.selectbox(key="asset_parking_way_0").set_value("auto").run()
+    at.checkbox(key="asset_parking_sales_0").check().run()
     assert "Ile miejsc" in labels(at) and PARKING not in labels(at)
     at.number_input(key="asset_parking_places_0").set_value(2)
     at.text_input(key="asset_storage_0").input("12000")
@@ -1543,35 +1542,56 @@ def test_a_parking_place_valued_from_sales(settings):
 
     update(at, flat.id)
     key = f"{flat.id}_1"
-    assert at.selectbox(key=f"change_parking_way_{key}").value == "auto"
+    assert at.checkbox(key=f"change_parking_sales_{key}").value
     assert at.number_input(key=f"change_parking_places_{key}").value == 2
-    button(at, SAVE_EXTRAS).click().run()
+    button(at, SAVE_PARKING).click().run()
     assert "Nic się nie zmieniło" in texts(at.info)
-    at.selectbox(key=f"change_parking_way_{key}").set_value("typed").run()
-    button(at, SAVE_EXTRAS).click().run()
-    assert "Wpisz wartość miejsca parkingowego" in texts(at.error)
+    at.checkbox(key=f"change_parking_sales_{key}").uncheck().run()
     at.text_input(key=f"change_parking_{key}").input("70000")
-    button(at, SAVE_EXTRAS).click().run()
+    button(at, SAVE_PARKING).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     assert (the_flat(settings).parking_places, the_flat(settings).parking) == (None, 70_000)
     assert listed(at).loc[FLAT, "Wartość (zł)"] < row["Wartość (zł)"]  # 70 000 for both and not 80 000
 
 
 def test_a_parking_place_and_a_storage_room_are_added_to_a_flat_already_there(settings):
-    """D-171: in a tab of their own, next to the other things a flat can have changed."""
+    """D-171, D-173: each in a tab of its own, so one can be saved without a word about the other."""
     add_flat_with_loan(settings)
     at = update(run(), "mieszkanie")
-    assert "Parking i komórka" in tabs(at)
-    at.text_input(key="change_parking_mieszkanie_0").input("45000")
-    at.text_input(key="change_storage_mieszkanie_0").input("dużo")
-    button(at, SAVE_EXTRAS).click().run()
+    at.text_input(key="change_parking_mieszkanie_0").input("dużo")
+    button(at, SAVE_PARKING).click().run()
     assert "Wpisz kwotę" in texts(at.error) and not the_flat(settings).has_extras
-    at.text_input(key="change_storage_mieszkanie_0").input("12000")
-    button(at, SAVE_EXTRAS).click().run()
+    at.text_input(key="change_parking_mieszkanie_0").input("45000")
+    button(at, SAVE_PARKING).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
-    assert not dialog_open(at) and "Zapisano parking i komórkę" in texts(at.success)
+    assert not dialog_open(at) and "Zapisano miejsce parkingowe: „Mieszkanie”" in texts(at.success)
+    assert (the_flat(settings).parking, the_flat(settings).storage) == (45_000, None)
+    assert listed(at).loc["Mieszkanie", "Wartość (zł)"] == 845_000
+    assert "jest też miejsce parkingowe 45 000 zł." in texts(at.caption).replace(NBSP, " ")
+
+    update(at, "mieszkanie")
+    at.text_input(key="change_storage_mieszkanie_1").input("12000")
+    button(at, SAVE_STORAGE).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert "Zapisano komórkę: „Mieszkanie”" in texts(at.success)
+    assert (the_flat(settings).parking, the_flat(settings).storage) == (45_000, 12_000)
     assert listed(at).loc["Mieszkanie", "Wartość (zł)"] == 857_000
     assert gain(at) == "0 zł"  # they count from the first day of the flat, so nothing was gained
+
+
+def test_the_price_paid_for_a_parking_place_of_a_flat_valued_from_sales(settings):
+    """D-173: the field is there from the start, without choosing anything first."""
+    add_sales(settings)
+    flat_id = add_auto_flat(settings)
+    at = update(run(), flat_id)
+    alone = listed(at).loc[FLAT, "Wartość (zł)"]
+    assert not at.checkbox(key=f"change_parking_sales_{flat_id}_0").value
+    at.text_input(key=f"change_parking_{flat_id}_0").input("45 000")
+    button(at, SAVE_PARKING).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    flat = the_flat(settings)
+    assert (flat.parking, flat.parking_places, flat.storage, flat.method) == (45_000, None, None, "auto")
+    assert listed(at).loc[FLAT, "Wartość (zł)"] == pytest.approx(alone + 45_000)
 
 
 def test_other_data_of_a_flat_leave_its_parking_place_alone(settings):
@@ -1633,12 +1653,12 @@ def test_the_size_of_a_storage_room(settings):
     key = f"{the_flat(settings).id}_1"
     assert at.number_input(key=f"change_storage_area_{key}").value == 4
     at.text_input(key=f"change_storage_{key}").input("")
-    button(at, SAVE_EXTRAS).click().run()
+    button(at, SAVE_STORAGE).click().run()
     assert "Wpisz też wartość komórki" in texts(at.error) and dialog_open(at)
     assert the_flat(settings).storage == 12_000
     at.text_input(key=f"change_storage_{key}").input("12000")
     at.number_input(key=f"change_storage_area_{key}").set_value(None)
-    button(at, SAVE_EXTRAS).click().run()
+    button(at, SAVE_STORAGE).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     assert the_flat(settings).storage_area is None and listed(at).loc[FLAT, "Wartość (zł)"] == value
     assert "m²)" not in texts(at.caption)
@@ -1647,7 +1667,7 @@ def test_the_size_of_a_storage_room(settings):
 def test_other_kinds_are_not_asked_about_parking(settings):
     at = run()
     choose(at, "house")
-    assert not {"Miejsce parkingowe", PARKING, STORAGE} & labels(at)
+    assert not {PARKING, STORAGE} & labels(at)
 
 
 def tabs(at: AppTest) -> list[str]:
@@ -1668,7 +1688,7 @@ def test_the_window_has_everything_about_the_chosen_item(settings):
     assert dialog_open(at) and at.session_state["dialog_open"]
     assert at.selectbox(key="wealth_update_item").value is None and not tabs(at)
     at.selectbox(key="wealth_update_item").set_value("mieszkanie").run()
-    assert tabs(at) == ["Nowa wartość", "Historia kwot", "Parking i komórka", "Dane", "Usuń"]
+    assert tabs(at) == ["Nowa wartość", "Historia kwot", "Parking", "Komórka", "Dane", "Usuń"]
     at.selectbox(key="wealth_update_item").set_value("kredyt").run()
     assert tabs(at) == ["Nowe saldo", "Historia kwot", "Dane", "Usuń"]
     assert "500 000" in texts(at.caption).replace("\xa0", " ")  # the last balance

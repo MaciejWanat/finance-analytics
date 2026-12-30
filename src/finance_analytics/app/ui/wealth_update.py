@@ -1,6 +1,6 @@
 """The window that changes what is already in "Majątek" (D-158): the user chooses an item or a debt, and everything
-about it is there in tabs: a new value or balance, the amounts entered so far, of a flat its parking place and storage
-room (D-171), its data, and removing it.
+about it is there in tabs: a new value or balance, the amounts entered so far, of a flat its parking place and its
+storage room (D-171, D-173), its data, and removing it.
 
 As the window of `ui.wealth_add`, it is kept in the session under `PAGE_DIALOG`. Every tab is drawn on each run, so what
 was typed in one stays while the user looks at another.
@@ -32,7 +32,6 @@ from ui.wealth_forms import (
     close_window,
     county_input,
     date_limits,
-    extras_inputs,
     finish_problem,
     known_from_offers,
     known_inputs,
@@ -45,18 +44,20 @@ from ui.wealth_forms import (
     offers_button,
     offers_link,
     open_window,
+    parking_inputs,
     paths,
     rounded,
     run_sync,
     save_problem,
     share_input,
     show_error,
+    storage_inputs,
     valuation_inputs,
     write_problem,
 )
 
 UPDATE = "update"  # what PAGE_DIALOG holds while this window is open
-EXTRAS_TAB = "Parking i komórka"
+EXTRA_TABS = PARKING_TAB, STORAGE_TAB = "Parking", "Komórka"  # only of a flat (D-173)
 
 Item = asset_files.AssetConfig | asset_files.DebtConfig
 
@@ -100,7 +101,7 @@ def update_window(settings: Settings, items: asset_files.ItemsResult) -> None:
         debt = isinstance(item, asset_files.DebtConfig)
         flat = not debt and item.kind == "flat"
         value, history, *extras, data, remove = st.tabs(["Nowe saldo" if debt else "Nowa wartość", "Historia kwot",
-                                                         *([EXTRAS_TAB] if flat else []), "Dane", "Usuń"])
+                                                         *(EXTRA_TABS if flat else ()), "Dane", "Usuń"])
         saved = [amount for amount in found.amounts if amount.item_id == item_id]
         with value:
             amount_form(settings, item, key, saved)
@@ -108,7 +109,9 @@ def update_window(settings: Settings, items: asset_files.ItemsResult) -> None:
             amounts_editor(settings, items, item_id, key, found)
         if flat:
             with extras[0]:
-                extras_form(settings, item, key)
+                parking_form(settings, item, key)
+            with extras[1]:
+                storage_form(settings, item, key)
         with data:
             change_form(settings, items, item, key, saved)
         with remove:
@@ -161,7 +164,7 @@ def amount_form(settings: Settings, item: Item, key: str, saved: list[asset_file
                   f"Sprzedane {fmt_date(sold)}: cenę sprzedaży wpisz z tą datą." if sold else
                   "Od tego dnia wartość zmienia się razem z cenami." if auto and item.kind != "gold" else
                   "Wartość obowiązuje do następnego wpisu.")
-               + (f" Kwota dotyczy samego mieszkania: to, co jest w zakładce „{EXTRAS_TAB}”, doliczy się samo."
+               + (f" Kwota dotyczy samego mieszkania: te z zakładek „{PARKING_TAB}” i „{STORAGE_TAB}” doliczą się same."
                   if not debt and item.has_extras else ""))
     if st.button("Zapisz saldo" if debt else "Zapisz wartość", type="primary", icon=":material/save:",
                  key=f"amount_save_{key}"):
@@ -235,14 +238,26 @@ def amounts_editor(settings: Settings, items: asset_files.ItemsResult, item_id: 
 
 
 # ------------------------------------------------------------------------------------------ what belongs to a flat
-def extras_form(settings: Settings, flat: asset_files.AssetConfig, key: str) -> None:
-    """The parking place and the storage room of a flat that is already there: added, changed or taken away."""
-    st.caption("Dodaj miejsce parkingowe albo komórkę do tego mieszkania, zmień ich wartość albo wyczyść pole, żeby "
-               "przestały się liczyć.", help=G["wealth_extras"])
-    extras, problem = extras_inputs(flat.method, "change", key, flat)
-    if not st.button("Zapisz parking i komórkę", type="primary", icon=":material/save:", key=f"extras_save_{key}"):
+def parking_form(settings: Settings, flat: asset_files.AssetConfig, key: str) -> None:
+    st.caption("Wpisz, ile zapłaciłeś za miejsce parkingowe albo ile jest dziś warte. Kwota doliczy się do wartości "
+               "mieszkania. Nie masz miejsca albo kwota mieszkania już je obejmuje? Zostaw puste pole.",
+               help=G["wealth_parking_place"])
+    save_extra(settings, flat, f"parking_save_{key}", "miejsce parkingowe",
+               *parking_inputs(flat.method, "change", key, flat))
+
+
+def storage_form(settings: Settings, flat: asset_files.AssetConfig, key: str) -> None:
+    st.caption("Wpisz, ile zapłaciłeś za komórkę albo ile jest dziś warta. Kwota doliczy się do wartości mieszkania. "
+               "Nie masz komórki albo kwota mieszkania już ją obejmuje? Zostaw puste pole.")
+    save_extra(settings, flat, f"storage_save_{key}", "komórkę", *storage_inputs("change", key, flat))
+
+
+def save_extra(settings: Settings, flat: asset_files.AssetConfig, key: str, what: str, fields: dict[str, object],
+               problem: str | None) -> None:
+    """The button under the fields of a parking place or of a storage room, and what it does."""
+    if not st.button(f"Zapisz {what}", type="primary", icon=":material/save:", key=key):
         return
-    changes = {field: value for field, value in extras.items() if value != getattr(flat, field)}
+    changes = {field: value for field, value in fields.items() if value != getattr(flat, field)}
     problem = save_problem(settings) or problem
     if problem:
         show_error(problem)
@@ -254,7 +269,7 @@ def extras_form(settings: Settings, flat: asset_files.AssetConfig, key: str) -> 
         except ValueError as exc:
             show_error(exc)
         else:
-            run_sync(settings, f"Zapisano parking i komórkę: „{flat.name}”.")
+            run_sync(settings, f"Zapisano {what}: „{flat.name}”.")
 
 
 # ------------------------------------------------------------------------------------------ data
@@ -299,7 +314,7 @@ def change_form(settings: Settings, items: asset_files.ItemsResult, item: Item, 
         st.caption("Po przejściu na wpisywanie liczą się tylko wpisane wartości. Nową dodasz w zakładce "
                    "„Nowa wartość”." + (
                        " Miejsce parkingowe wyceniane z cen sprzedaży przestanie się doliczać: jego wartość wpiszesz "
-                       f"potem w zakładce „{EXTRAS_TAB}”." if item.parking_places else ""))
+                       f"potem w zakładce „{PARKING_TAB}”." if item.parking_places else ""))
     if is_asset and item.kind == "flat":
         values = {**values, "parking_places": item.parking_places}  # changed in its own tab; needs `method` "auto"
     if is_asset:

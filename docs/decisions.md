@@ -2240,7 +2240,7 @@ Public data sources:
 - **Testing:** by hand: a currency gain alone, a result ahead of the index only by the rate, the index itself with a deposit and a move of the dollar, over hours and within a day (`tests/test_benchmark.py`); the S&P 500's result worked out day by day from the deposits, closes and the currency return, a move of the dollar that leaves the gap in place, and amounts that add up in every period, with no badges (`tests/test_portfolio_view.py`).
 
 ### D-170 "Majątek": the parking place and the storage room of a flat
-- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; adds to the flats of D-144, D-145 and D-156); the fields in "Zaktualizuj" moved to a tab of their own by D-171; the size of a storage room added by D-172
+- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; adds to the flats of D-144, D-145 and D-156); the fields in "Zaktualizuj" moved to a tab of their own by D-171; the size of a storage room added by D-172; how the parking place is asked about superseded by D-173
 - **Context:** a flat is often owned together with a place in the garage hall and a storage room. The value of a flat from public prices leaves both out: a place sold in the same deed rules that deed out (D-160). The user asked for fields for both, valued by the app if it can do it, and constant otherwise.
 - **Decision:**
   - **A flat can have a parking place and a storage room**, in "Dodaj" and on "Dane" of "Zaktualizuj". They are a part of the flat, not items of their own: one row, one share, one day of purchase and sale.
@@ -2275,7 +2275,7 @@ Public data sources:
 - **Testing:** the file (`tests/test_assets.py`); shares, prices and a county without garages (`tests/test_register.py`); planning and what waits for prices (`tests/test_property_kinds.py`); the median, the number of places, ranges and days (`tests/test_appraisal.py`); both windows, the texts, a wrong amount and a parking place still without prices (`tests/test_net_worth_page.py`). In the browser on demo data, light and dark, wide and narrow.
 
 ### D-171 "Majątek": money spent does not look like a gain, and a tile with the gain alone
-- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; supersedes the tile "Zmiana w okresie" of D-143, the colours of two cards of D-163 and D-164, the button of the forms of D-156, and where D-170 put the fields in "Zaktualizuj")
+- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; supersedes the tile "Zmiana w okresie" of D-143, the colours of two cards of D-163 and D-164, the button of the forms of D-156, and where D-170 put the fields in "Zaktualizuj"); its tab split in two by D-173
 - **Context:** four remarks from use. The plus on "Dodaj składnik" read as "add one more field", not as "save". An amount with a "+" in green on "Kupione i sprzedane" looked like a profit, although it is money spent. "Zmiana w okresie" mixed the portfolio, savings and purchases, so it answered no question the user has. The parking place and the storage room of a flat already there were hard to find among its other data.
 - **Decision:**
   - **The button of the forms that add** says "Dodaj", without an icon, on the right. For a car "Sprawdź ceny ofert" stays on the left of the same row. The button on the page that opens the window keeps its plus: there it does mean adding.
@@ -2296,3 +2296,15 @@ Public data sources:
   - **The value stays typed in and constant.** Second-hand rooms of 1 to 15 m² in the register extracts of D-170, each against the median per m² of the others: half miss by more than 38 to 54 % and one in five by more than 72 to 272 % over 12 months, 28 to 152 sales in each of five extracts (one more has a single sale). Better than the median of whole rooms (55 to 87 %), still far from a parking place (25 to 32 %).
 - **Alternatives:** the value worked out from the size and a price per m² that the user types: two numbers to look up instead of one.
 - **Testing:** the file and its limits (`tests/test_assets.py`), both windows, the texts and emptying the field (`tests/test_net_worth_page.py`).
+
+### D-173 "Majątek": a parking place and a storage room apart, with the amount asked for at once
+- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; supersedes how D-170 asks about a parking place and the one tab of D-171)
+- **Context:** it was not clear where to type in the price paid for a parking place, or what to do with only one of the two. The tab "Parking i komórka" suggested that the two go together. Of a flat valued from sales the field of the amount showed up only after "Mam, wpiszę wartość" was chosen in a list that said "Nie mam".
+- **Decision:**
+  - **Two tabs in "Zaktualizuj"**, "Parking" and "Komórka", each with its own button. In "Dodaj" each has a heading of its own.
+  - **The field of the amount is there from the start**: "Cena lub wartość miejsca parkingowego". The list of three choices is gone: an empty field means that there is no place, and the text above says so.
+  - **Valuing from sales is the exception**, a checkbox under the field: "Nie znam kwoty, wyceń z cen sprzedaży". Ticked, it asks how many places in place of the amount. As before, only for a flat valued from sales.
+  - **The labels say "cena lub wartość"**, because the price paid is what most owners know. It is constant, as in D-170. The files do not change.
+- **Alternatives:** one tab with two headings and one button: one save for both, but still a tab whose name says two things to someone who has one.
+- **Consequences:** with both, there are two saves, and each closes the window.
+- **Testing:** the price of a place alone, for a flat valued by hand and from sales, both saves, a wrong amount, an emptied field and the checkbox (`tests/test_net_worth_page.py`). In the browser on demo data: "Zaktualizuj" light and wide, "Dodaj" dark and narrow.

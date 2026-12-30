@@ -928,24 +928,24 @@ G: dict[str, str] = {
         "z jej datą, a po wykończeniu wpisz w „Zaktualizuj” nową wartość całego mieszkania. Koszt wykończenia nie musi "
         "podnieść ceny o tyle samo."
     ),
-    "wealth_extras": (
-        "Miejsce parkingowe i komórka lokatorska należą do mieszkania, więc doliczają się do jego wartości przez cały "
-        "czas, od kiedy je masz. Garaż, który chcesz widzieć jako osobną rzecz, dodaj przyciskiem „Dodaj” jako „Garaż”."
+    "wealth_parking_place": (
+        "Miejsce parkingowe należy do mieszkania, więc dolicza się do jego wartości przez cały czas, od kiedy je masz. "
+        "Garaż albo miejsce, które chcesz widzieć jako osobną rzecz, dodaj przyciskiem „Dodaj” jako „Garaż”."
     ),
-    "wealth_parking_way": (
+    "wealth_parking_sales": (
         "Wycena z cen sprzedaży to mediana (cena środkowa) miejsc w halach garażowych sprzedanych w ostatnim roku w "
         "tej okolicy, a gdy jest ich za mało, w całym powiecie. Zmienia się razem z cenami mieszkań. Zamknięty garaż "
         "bywa dwa razy droższy: wpisz wtedy jego wartość albo dodaj go osobno."
     ),
     "wealth_parking_places": "Ile miejsc parkingowych należy do mieszkania. Cena jednego jest mnożona przez tę liczbę.",
     "wealth_parking": (
-        "Ile są warte wszystkie Twoje miejsca parkingowe razem, w walucie mieszkania. Kwota jest stała: zmieni się "
-        "dopiero, gdy wpiszesz inną."
+        "Ile zapłaciłeś albo ile jest dziś warte, w walucie mieszkania. Jeśli masz kilka miejsc, wpisz sumę. Kwota "
+        "jest stała: zmieni się dopiero, gdy wpiszesz inną."
     ),
     "wealth_storage": (
-        "Ile jest warta komórka lokatorska, w walucie mieszkania. Aplikacja jej nie wycenia: komórki rzadko sprzedaje "
-        "się osobno, a ich ceny różnią się za bardzo, także w przeliczeniu na metr. Kwota jest stała: zmieni się "
-        "dopiero, gdy wpiszesz inną."
+        "Ile zapłaciłeś albo ile jest dziś warta, w walucie mieszkania. Aplikacja jej nie wycenia: komórki rzadko "
+        "sprzedaje się osobno, a ich ceny różnią się za bardzo, także w przeliczeniu na metr. Kwota jest stała: zmieni "
+        "się dopiero, gdy wpiszesz inną."
     ),
     "wealth_storage_area": (
         "Ile metrów ma komórka. Możesz zostawić puste: metraż widać przy jej wartości, ale niczego nie zmienia w "

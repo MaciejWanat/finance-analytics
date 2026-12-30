@@ -6,6 +6,12 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- "Majątek": the parking place and the storage room of a flat are asked about apart, each in a tab of its own in
+  "Zaktualizuj" and under a heading of its own in "Dodaj". The field for the price you paid is there at once; leave it
+  empty when you have none. "Nie znam kwoty, wyceń z cen sprzedaży" values a parking place from sales (D-173).
+
 ## [0.20.0] - 2026-12-30
 
 ### Added

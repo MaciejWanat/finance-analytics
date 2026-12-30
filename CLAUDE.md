@@ -155,8 +155,8 @@ report, never from memory.
     - `portfolio_view.py`: the figures of Portfel, computed apart from drawing them and kept until something in their key
       changes (D-111): a new input must join `_view_key`;
     - `wealth_add.py`: the window "Dodaj" of "Majątek": the types, then a form for each (D-156), for a flat also its market (D-159);
-    - `wealth_update.py`: the window "Zaktualizuj": a new value, the amounts so far, of a flat its parking place and storage
-      room (D-171), the data and the removal of one item
+    - `wealth_update.py`: the window "Zaktualizuj": a new value, the amounts so far, of a flat its parking place and its
+      storage room (D-171, D-173), the data and the removal of one item
       or debt (D-158); `wealth_forms.py`: the fields, car offers and saving both windows share (D-146, D-157);
     - `money.py`: `money_input`, the amount field that groups thousands (D-156);
     - `saved_rows.py`: the editable table of a CSV file kept by hand (Gotówka, Majątek), built from the file, never

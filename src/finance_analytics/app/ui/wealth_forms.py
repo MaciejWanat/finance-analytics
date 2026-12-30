@@ -38,7 +38,6 @@ KIND_LABELS = {
 SOIL_LABELS = {None: "nie wiem", "good": "dobra", "medium": "średnia", "poor": "słaba"}
 AUTO_BY_DEFAULT = ("flat", "garage", "premises", "farmland", "gold")  # the rest start from a value typed by hand
 SQUARE_METRES = 10_000  # in a hectare
-PARKING_WAYS = {"none": "Nie mam", "auto": "Mam, wyceń z cen sprzedaży", "typed": "Mam, wpiszę wartość"}
 ROUND = "wealth_round"  # part of the keys of the fields in both windows; the next number empties them
 OFFERS_NOTE = ("Kliknięcie wyśle do Otomoto markę, model i rok, a aplikacja przeczyta jedną stronę z najnowszymi "
                "ofertami. Nic nie pobiera się samo.")
@@ -360,49 +359,54 @@ def valuation_inputs(settings: Settings, kind: str, county: str | None, prefix: 
     return values
 
 
-def extras_inputs(method: str, prefix: str, suffix: str, item: asset_files.AssetConfig | None = None
-                  ) -> tuple[dict[str, object], str | None]:
-    """The parking places and the storage room of a flat, added to its value (D-170), and what is wrong with them.
-    Only places can be valued from sales, and only in a flat valued so itself. `item`: the flat they are changed for;
-    without one they are a part of the form of a new flat, under a heading."""
-    def key(name: str) -> str:
-        return f"{prefix}_{name}_{suffix}"
+def extra_amount(label: str, key: str, value: Decimal | None, example: str, text: str, container) -> Decimal | None:
+    typed = money_input(label, key=key, value=value, placeholder=example, help=G[text], container=container)
+    return typed or None  # 0 says that there is none, like an empty field
 
-    def amount(label: str, name: str, value: Decimal | None, example: str, container) -> Decimal | None:
-        typed = money_input(label, key=key(name), value=value, placeholder=example, help=G[f"wealth_{name}"],
-                            container=container)
-        return typed or None  # 0 says that there is none
 
-    if item is None:
-        st.markdown("**Miejsce parkingowe i komórka (opcjonalnie)**", help=G["wealth_extras"])
-    places, parking, way = None, None, "typed"
+def parking_inputs(method: str, prefix: str, suffix: str, item: asset_files.AssetConfig | None = None
+                   ) -> tuple[dict[str, object], str | None]:
+    """The parking places of a flat, added to its value (D-170), and what is wrong with them. The field of the amount is
+    there from the start and empty means that there is no place (D-173); only a flat valued from sales offers to value
+    the places so too. `item`: the flat they are changed for."""
+    field, _ = st.columns(2)
+    if method == "auto" and st.checkbox(
+            "Nie znam kwoty, wyceń z cen sprzedaży", value=bool(item and item.parking_places),
+            key=f"{prefix}_parking_sales_{suffix}", help=G["wealth_parking_sales"]):
+        places = field.number_input("Ile miejsc", min_value=1, max_value=asset_files.MAX_PARKING_PLACES,
+                                    value=(item and item.parking_places) or 1, step=1,
+                                    key=f"{prefix}_parking_places_{suffix}", help=G["wealth_parking_places"])
+        return {"parking_places": places, "parking": None}, None
+    key = f"{prefix}_parking_{suffix}"
+    parking = extra_amount("Cena lub wartość miejsca parkingowego", key, item and item.parking, "np. 45 000",
+                           "wealth_parking", field)
+    return {"parking_places": None, "parking": parking}, money_error(key)
+
+
+def storage_inputs(prefix: str, suffix: str, item: asset_files.AssetConfig | None = None
+                   ) -> tuple[dict[str, object], str | None]:
+    """The storage room of a flat: its value, added to the one of the flat (D-170), and its size (D-172)."""
+    key, size = f"{prefix}_storage_{suffix}", f"{prefix}_storage_area_{suffix}"
     left, right = st.columns(2)
-    if method == "auto":
-        saved = "none" if item is None else "auto" if item.parking_places else "typed" if item.parking else "none"
-        way = left.selectbox("Miejsce parkingowe", list(PARKING_WAYS), index=list(PARKING_WAYS).index(saved),
-                             format_func=PARKING_WAYS.get, key=key("parking_way"), help=G["wealth_parking_way"])
-        if way == "auto":
-            places = right.number_input("Ile miejsc", min_value=1, max_value=asset_files.MAX_PARKING_PLACES,
-                                        value=(item and item.parking_places) or 1, step=1, key=key("parking_places"),
-                                        help=G["wealth_parking_places"])
-    if way == "typed":
-        parking = amount("Wartość miejsca parkingowego", "parking", item and item.parking, "np. 45 000",
-                         right if method == "auto" else left)
-    left, right = st.columns(2)
-    storage = amount("Wartość komórki lokatorskiej", "storage", item and item.storage, "np. 10 000", left)
-    if item and item.storage_area and key("storage_area") not in st.session_state:
-        st.session_state[key("storage_area")] = float(item.storage_area)  # as a `value` it could not be emptied
+    storage = extra_amount("Cena lub wartość komórki", key, item and item.storage, "np. 10 000", "wealth_storage", left)
+    if item and item.storage_area and size not in st.session_state:
+        st.session_state[size] = float(item.storage_area)  # as a `value` it could not be emptied
     area = number(right.number_input("Metraż komórki (m², opcjonalnie)", min_value=0.0, value=None, step=0.5,
                                      max_value=float(asset_files.MAX_STORAGE_AREA), format="%.2f", placeholder="np. 4",
-                                     key=key("storage_area"), help=G["wealth_storage_area"])) or None
-    st.caption("Doliczą się do wartości mieszkania. Jeśli kwota wpisana dla mieszkania już je obejmuje, zostaw te pola "
-               "puste. Wpisane tu wartości nie zmieniają się z czasem.")
-    problem = way == "typed" and money_error(key("parking")) or money_error(key("storage"))
-    if not problem and method == "auto" and way == "typed" and parking is None:
-        problem = f"wpisz wartość miejsca parkingowego albo wybierz „{PARKING_WAYS['none']}”"
-    if not problem and area and storage is None:
-        problem = asset_files.AREA_ALONE
-    return {"parking_places": places, "parking": parking, "storage": storage, "storage_area": area}, problem or None
+                                     key=size, help=G["wealth_storage_area"])) or None
+    problem = money_error(key) or (asset_files.AREA_ALONE if area and storage is None else None)
+    return {"storage": storage, "storage_area": area}, problem
+
+
+def extras_inputs(method: str, prefix: str, suffix: str) -> tuple[dict[str, object], str | None]:
+    """In the form of a new flat: its parking place and its storage room, each under a heading of its own."""
+    st.markdown("**Miejsce parkingowe (opcjonalnie)**", help=G["wealth_parking_place"])
+    parking, problem = parking_inputs(method, prefix, suffix)
+    st.markdown("**Komórka lokatorska (opcjonalnie)**")
+    storage, storage_problem = storage_inputs(prefix, suffix)
+    st.caption("Nie masz miejsca parkingowego albo komórki? Zostaw puste pole. Wpisane kwoty doliczą się do wartości "
+               "mieszkania, więc nie wpisuj ich, jeśli kwota mieszkania już je obejmuje.")
+    return parking | storage, problem or storage_problem
 
 
 def missing_field(kind: str, values: dict[str, object]) -> str | None:
