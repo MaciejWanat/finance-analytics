@@ -38,6 +38,7 @@ ASSETS_PARSER_VERSION = 6
 # How the notes of a flat's two amounts begin when it was bought from a developer (D-159): what finishing it cost is
 # the difference between them (D-164).
 SHELL_NOTE, FINISHED_NOTE = "stan deweloperski", "z wykończeniem"
+UNDATED_NOTE = f"{FINISHED_NOTE}, bez daty"  # saved on the day after the price: an amount needs a day (D-174)
 AMOUNT_COLUMNS = ["item_id", "date", "amount", "note"]
 ZERO_HINT = ("kwota 0 zł nie liczy się przy wycenie automatycznej; jeśli już tego nie masz, wpisz dzień w polu "
              "„Sprzedane”")

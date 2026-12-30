@@ -6,6 +6,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- "Majątek": a flat from a developer counts as if it had been bought finished, for its price with the cost of the works.
+  The day it was finished no longer makes a step on the charts, and typing it in is optional. Until now an automatic
+  value also lost on that day all the growth of prices since the purchase, so the flat and the net worth were too low and
+  the line of "Wartość majątku" fell to zero. The amount with the finish is now always the developer's price with the
+  cost of the works. If you typed in a valuation there, correct it and add the valuation as a new value with a later day
+  (D-174).
+
 ## [0.20.1] - 2026-12-30
 
 ### Changed

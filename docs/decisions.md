@@ -2073,7 +2073,7 @@ Public data sources:
 - **Testing:** the tabs of an item and a debt, a new balance, the history that keeps the others, locked files, offers inside the window (`tests/test_net_worth_page.py`).
 
 ### D-159 "Majątek": a new flat is asked about its market and whether it is finished
-- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; refines the form of a flat of D-156); what finishing cost is shown since D-164
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; refines the form of a flat of D-156); what finishing cost is shown since D-164; the second amount is the price with the works, counted from the purchase, since D-174
 - **Context:** a flat bought from a developer has two values: the price in the shell state and, later, the value once finished. The form had one optional amount and the second had to be added afterwards, so the user did not know which one to enter. Some flats are still unfinished.
 - **Decision:**
   - **"Rynek" in the form of a flat**, both ways of valuing: secondary (the default) keeps the single amount. Primary asks for the developer's price, required, and for "Stan mieszkania": finished asks also for the value of the whole flat and its day; "Stan deweloperski" asks for nothing more.
@@ -2142,7 +2142,7 @@ Public data sources:
 - **Testing:** each part by hand (a loan, a car bought and sold, shares, a debt in euro, a balance carried back), random periods that add up, and the page with a bank account that must not count (`tests/test_net_worth.py`, `tests/test_net_worth_page.py`).
 
 ### D-164 "Majątek": what finishing a flat cost
-- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; builds on the two amounts of D-159, adds a part to D-163); the colour of its card changed by D-171
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; builds on the two amounts of D-159, adds a part to D-163); the colour of its card changed by D-171; what the second amount means and the day the cost counts changed by D-174
 - **Context:** the user enters the developer's price and the value with the finish, and wants to see how much went into finishing. Until now that money raised "Zmiana wycen", as if the flat had gained it.
 - **Decision:**
   - **The cost** = the value once finished − the developer's price, both from `asset_values.csv`, told by the beginning of their notes ("stan deweloperski", "z wykończeniem"). The last such price and the first such value after it count; one of them alone, or a value below the price, gives nothing.
@@ -2308,3 +2308,25 @@ Public data sources:
 - **Alternatives:** one tab with two headings and one button: one save for both, but still a tab whose name says two things to someone who has one.
 - **Consequences:** with both, there are two saves, and each closes the window.
 - **Testing:** the price of a place alone, for a flat valued by hand and from sales, both saves, a wrong amount, an emptied field and the checkbox (`tests/test_net_worth_page.py`). In the browser on demo data: "Zaktualizuj" light and wide, "Dodaj" dark and narrow.
+
+### D-174 "Majątek": a flat from a developer counts as bought finished
+- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; changes how D-146 and D-159 value a finished flat, when the cost of D-164 counts, and what the second amount of both means)
+- **Context:** the day a flat was finished broke both lines of "Majątek". The line of the things rose by the cost of the works in one day, which says nothing about their value. The line of "Wartość majątku" fell to zero: an automatic value moved the developer's price with the prices of the county up to that day, and then started again from the second amount, the price with the works, which has none of that growth. So the growth vanished from the value and the net worth for good.
+- **Decision:**
+  - **The flat is valued as if it had been bought finished**, for the developer's price with the cost of the works, on the day it was bought (`net_worth.bought_finished`). An automatic value moves all of that price from that day. The day of finishing changes nothing on the charts and tiles.
+  - **The cost of the works** is still the amount marked "z wykończeniem" less the one marked "stan deweloperski" (D-164). It is money spent, shown as "Wykończenie", now in the period with the purchase.
+  - **The day of finishing is optional** in "Dodaj", as it changes nothing. An amount needs a day in the file, and only one of them has it, so without a day the amount is saved on the day after the developer's price with the note "z wykończeniem, bez daty" (`UNDATED_NOTE`), and the sentence about the cost names no day.
+  - **Other amounts:** one typed in before the works ended gets their cost added, a later one counts as it is.
+  - **A flat sold before it was finished** was sold unfinished, so nothing changes for it.
+  - **The marked amount has one meaning**, the price with the cost of the works. The form used to allow a valuation there too. A valuation is typed in "Nowa wartość" with its own, later day and without the mark.
+  - **The labels say so:** "Cena z wykończeniem (całość)" in "Dodaj", "To cena od dewelopera razem z wykończeniem" in "Zaktualizuj". "Jak powstały wyceny" says from which day the price counts. "Historia kwot" keeps both amounts with their days.
+  - It holds for flats valued by hand and automatically, on the whole page, so its charts, tiles and tables agree.
+- **Example, made up:** 500 000 zł and 200 000 zł of works two years later, prices +30 % before the works ended and +10 % after. Before: 770 000 zł today and a gain of 70 000 zł. Now: 1 001 000 zł and 301 000 zł.
+- **Alternatives:**
+  - Adding the cost on the day of finishing and keeping the growth from before: closer to what happened, built first, but the line of the things still has a step. The user preferred it without.
+  - Hiding the step only on the two charts: they would then disagree with the net worth and the tables next to them.
+- **Consequences:**
+  - Values and net worth of such flats go up, in the past too. No file changes and nothing has to be typed in again.
+  - Between the purchase and the end of the works the net worth is too high by their cost, if the money for them was then on an account the app knows. The works also gain with the prices from before they were done.
+  - Someone who typed a valuation in as the amount with the works gets too much. They correct the amount and add the valuation with a later day.
+- **Testing:** the values, the gain and the parts of the change by hand, in PLN, in euro and for a share, a value from before the works ended, a flat sold before that day, a day nobody gave, and the notes in the version of the data (`tests/test_net_worth.py`); an automatic value (`tests/test_appraisal.py`); the form, the sentence and the cards (`tests/test_net_worth_page.py`).

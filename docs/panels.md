@@ -173,7 +173,7 @@ Profiled times are about 1.5–2× the real ones.
   (`wealth_version`) and the day, with the parking places of flats that are valued from sales (D-170); the net worth
   day by day (`_net_worth`), whose key has all of these and the live quotes.
 - **Computed on every redraw:** the parts of the change of the things and debts typed in over "Okres"
-  (`explain_change`, D-163) with the cost of finishing flats (`finishing_costs`, D-164), their gain day by day for the
+  (`explain_change`, D-163) with the cost of finishing flats (counted from the purchase, D-164, D-174), their gain day by day for the
   tile "Wartość majątku" (`gains`, D-171), the parts per day (`by_group`), tiles, both charts (the things without the portfolio only
   when there is a portfolio too, D-162), tables, the captions about parking places and storage rooms (`extras_note`, D-170)
   and the sentences of "Jak powstały wyceny". One small query tells which items wait for prices

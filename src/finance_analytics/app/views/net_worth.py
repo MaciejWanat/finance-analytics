@@ -38,7 +38,7 @@ from finance_analytics import reports
 from finance_analytics.config import get_settings
 from finance_analytics.market.update import update_property_prices
 from finance_analytics.portfolio.appraisal import Appraisal, whole_range
-from finance_analytics.portfolio.net_worth import explain_change, finishing_costs, gains, typed_extras
+from finance_analytics.portfolio.net_worth import explain_change, gains, typed_extras
 from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources.places import counties, place_label
 from finance_analytics.sources.sync import wealth_changed
@@ -239,6 +239,11 @@ def known_text(asset: asset_files.AssetConfig, estimate: Appraisal, whole: str) 
         moved = f"ceny mieszkań: {county}, {where}"
     elif estimate.source == "eurostat":
         moved = "ceny mieszkań w całej Polsce, indeks Eurostatu"
+    works = finishing[finishing["item_id"] == asset.id]
+    if moved and reach and (works["finished_on"] > estimate.known_on).any():
+        return (f"Podstawą jest cena razem z wykończeniem: {fmt_money(estimate.known, decimals=0)}. Aplikacja liczy ją "
+                f"od {fmt_date(estimate.known_on)}, jakby mieszkanie było od razu gotowe, i przesuwa tak, jak "
+                f"zmieniały się {moved} (dane do {reach}). Dziś wychodzi **{whole}** za całość.")
     if moved and reach:
         return (f"Podstawą jest {value}, przesunięta tak, jak zmieniały się {moved} (dane do {reach}). Dziś "
                 f"wychodzi **{whole}** za całość.")
@@ -422,13 +427,13 @@ def over(series: pd.Series) -> float | None:
 
 wealth = reports.wealth_items(settings.db_path)
 amounts = reports.wealth_amounts(settings.db_path)
-finishing = finishing_costs(amounts[amounts["side"] == "asset"])
+finishing = nw.finishing
 own = nw.daily.loc[nw.daily["side"] == "asset", "date"]
 
 
 def gain_tile() -> Kpi:
     """What the things typed in here gained or lost in the period: the amount of "Zmiana wycen", day by day (D-171)."""
-    gained = gains(nw, finishing)
+    gained = gains(nw)
     gained = (gained - gained.asof(start)).round(0) + 0.0
     return tile("Wartość majątku", gained[gained.index >= own.min()],
                 signed(gained.iloc[-1]) if end > start else "–", None, G["wealth_gain"], water=True,
@@ -498,7 +503,7 @@ def why_it_changed() -> None:
     first = nw.daily["date"].min()
     # A period that reaches the first thing measures from the day before it, so that thing counts as bought.
     since = start if start > first else first - pd.Timedelta(days=1)
-    change = explain_change(nw, since, end, finishing)
+    change = explain_change(nw, since, end)
     owing = bool((nw.daily["side"] == "debt").any())
     section("Skąd ta zmiana", f"Tylko rzeczy {'i długi ' if owing else ''}wpisane na tej stronie, bez inwestycji i "
             f"gotówki. Od {fmt_date(max(start, first))} do dziś.", help=G["wealth_why"])
@@ -516,8 +521,9 @@ def why_it_changed() -> None:
         name, currency, share = about.loc[flat.item_id, ["name", "currency", "share"]]
         cost, finished, shell = (fmt_money(x, currency, decimals=0) for x in (flat.cost, flat.finished, flat.shell))
         whole = " (za całość)" if share < 1 else ""
-        st.caption(f":material/format_paint: {name}, wykończenie{whole}: **{cost}**, czyli {finished} z wykończeniem "
-                   f"({fmt_date(flat.finished_on)}) minus {shell} ceny od dewelopera ({fmt_date(flat.shell_on)}).")
+        day = f" ({fmt_date(flat.finished_on)})" if flat.dated else ""
+        st.caption(f":material/format_paint: {name}, wykończenie{whole}: **{cost}**, czyli {finished} z wykończeniem"
+                   f"{day} minus {shell} ceny od dewelopera ({fmt_date(flat.shell_on)}).")
 
 
 def first_amounts_note() -> None:

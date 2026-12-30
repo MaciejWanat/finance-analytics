@@ -15,6 +15,7 @@ from finance_analytics.portfolio.net_worth import (
     DAILY_COLUMNS,
     Change,
     WealthInputs,
+    bought_finished,
     explain_change,
     finishing_costs,
     gains,
@@ -275,7 +276,8 @@ def noted(*rows) -> pd.DataFrame:
         {"date": "datetime64[ns]", "amount": float})
 
 
-def test_the_cost_of_finishing_a_flat_is_money_put_in_and_not_a_gain():
+def test_a_flat_from_a_developer_counts_as_bought_finished():
+    """D-164, D-174: the cost of the works is money spent, and the day they ended changes nothing."""
     amounts = noted(("flat", "2026-01-05", 600_000, "stan deweloperski"),
                     ("flat", "2026-01-08", 800_000, "z wykończeniem, z balkonem"),
                     ("flat", "2026-01-10", 850_000, ""))
@@ -285,28 +287,45 @@ def test_the_cost_of_finishing_a_flat_is_money_put_in_and_not_a_gain():
 
     def of(start, end, *, share=1.0, currency="PLN", since=None, moved=()):
         inputs = wealth([asset("flat", share=share, currency=currency, since=since)],
-                        [(i, d, a) for i, d, a, _ in amounts.itertuples(index=False)] + list(moved),
-                        [("EUR", "2026-01-05", 4.0), ("EUR", "2026-01-08", 4.2)])
-        c = explain_change(worth(inputs, "2026-01-10"), D(start), D(end), costs)
+                        sorted([(i, d, a) for i, d, a, _ in amounts.itertuples(index=False)] + list(moved),
+                               key=lambda row: D(row[1])), [("EUR", "2026-01-05", 4.0), ("EUR", "2026-01-08", 4.2)])
+        c = explain_change(worth(bought_finished(inputs, costs), "2026-01-10"), D(start), D(end))
         assert parts(c).sum() + c.finishing == pytest.approx(c.total, abs=0.001)
         return [round(x, 2) for x in (c.total, c.valuations, c.traded, c.finishing)]
 
     # Bought for 600 000, 200 000 put in, and 50 000 is what the prices gave.
     assert of("2026-01-01", "2026-01-10") == [850_000, 50_000, 600_000, 200_000]
     assert of("2026-01-01", "2026-01-10", share=0.5) == [425_000, 25_000, 300_000, 100_000]
-    # The day of finishing is in a period that ends on it, not in one that starts with it.
-    assert of("2026-01-07", "2026-01-08") == [200_000, 0, 0, 200_000]
+    # All of it on the day it was bought, nothing on the day it was finished.
+    assert of("2026-01-01", "2026-01-07") == [800_000, 0, 600_000, 200_000]
+    assert of("2026-01-07", "2026-01-08") == [0, 0, 0, 0]
     assert of("2026-01-08", "2026-01-10") == [50_000, 50_000, 0, 0]
-    assert of("2026-01-01", "2026-01-07") == [600_000, 0, 600_000, 0]
-    # The price moved to 620 000 before the works ended (an automatic value): still 200 000 put in.
-    assert of("2026-01-06", "2026-01-08", moved=[("flat", "2026-01-07", 620_000)]) == [200_000, 0, 0, 200_000]
-    # Held only since it was finished: bought at its whole value.
-    assert of("2026-01-01", "2026-01-10", since="2026-01-08") == [850_000, 50_000, 800_000, 0]
-    # In euro: at the rate of the day it was finished; the rest is the rate on what was there before.
-    assert of("2026-01-07", "2026-01-08", currency="EUR") == [960_000, 120_000, 0, 840_000]
-    # Day by day: nothing until the prices gave 50 000 on the last day.
+    # A value of the unfinished flat gets the cost of the works too.
+    assert of("2026-01-06", "2026-01-08", moved=[("flat", "2026-01-07", 620_000)]) == [20_000, 20_000, 0, 0]
+    assert of("2026-01-01", "2026-01-10", since="2026-01-08") == [850_000, 50_000, 600_000, 200_000]
+    # In euro: at the rate of the day it was bought.
+    assert of("2026-01-01", "2026-01-07", currency="EUR") == [3_200_000, 0, 2_400_000, 800_000]
+    assert of("2026-01-07", "2026-01-08", currency="EUR") == [160_000, 160_000, 0, 0]
+    # Day by day: no step, and nothing gained until the prices gave 50 000 on the last day.
     inputs = wealth([asset("flat")], [(i, d, a) for i, d, a, _ in amounts.itertuples(index=False)])
-    assert gains(worth(inputs, "2026-01-10"), costs).tolist() == [0, 0, 0, 0, 0, 50_000]
+    nw = worth(bought_finished(inputs, costs), "2026-01-10")
+    assert nw.things.tolist() == [800_000] * 5 + [850_000] and gains(nw).tolist() == [0, 0, 0, 0, 0, 50_000]
+    assert inputs.amounts["amount"].tolist() == [600_000, 800_000, 850_000]  # the inputs are not changed
+
+
+@pytest.mark.parametrize("until", ["2026-01-07", "2026-01-08"])
+def test_a_flat_sold_before_the_works_ended_was_sold_unfinished(until):
+    rows = [("flat", "2026-01-05", 600_000, "stan deweloperski"), ("flat", "2026-01-08", 800_000, "z wykończeniem")]
+    inputs = wealth([asset("flat", until=until)], [row[:3] for row in rows])
+    found = bought_finished(inputs, finishing_costs(noted(*rows)))
+    assert found.finishing.empty and found.amounts["amount"].tolist() == [600_000, 800_000]
+
+
+def test_a_day_of_finishing_that_nobody_gave_is_told_apart():
+    rows = [("a", "2026-01-05", 600_000, "stan deweloperski"), ("a", "2026-01-06", 800_000, "z wykończeniem, bez daty"),
+            ("b", "2026-01-05", 600_000, "stan deweloperski"), ("b", "2026-01-06", 800_000, "z wykończeniem, kuchnia")]
+    assert finishing_costs(noted(*rows))[["item_id", "cost", "dated"]].values.tolist() == [
+        ["a", 200_000, False], ["b", 200_000, True]]
 
 
 def test_finishing_needs_both_amounts_in_order():
@@ -442,6 +461,21 @@ def test_load_wealth_and_its_version(tmp_path):
         conn.execute("UPDATE wealth_amounts SET date = '2026-01-04' WHERE item_id = 'loan'")
         conn.commit()
         assert len({before, filled, wealth_version(db)}) == 3 and wealth_version(db) == wealth_version(db)
+
+        # The notes alone tell what finishing a flat cost, so they change the figures and the version (D-174).
+        conn.executemany("INSERT INTO wealth_amounts (item_id, date, amount, row_no) VALUES ('flat', ?, ?, 1)",
+                         [("2026-01-08", 900_000)])
+        conn.commit()
+        plain, version = load_wealth(db), wealth_version(db)
+        conn.execute("UPDATE wealth_amounts SET note = CASE date WHEN '2026-01-05' THEN 'stan deweloperski' "
+                     "ELSE 'z wykończeniem' END WHERE item_id = 'flat'")
+        conn.commit()
+        found = load_wealth(db)
+        assert plain.finishing.empty and version != wealth_version(db)
+        assert plain.amounts.loc[plain.amounts["item_id"] == "flat", "amount"].tolist() == [800_000, 900_000]
+        assert found.finishing["cost"].tolist() == [100_000]
+        assert list(found.amounts.columns) == ["item_id", "date", "amount"]
+        assert found.amounts.loc[found.amounts["item_id"] == "flat", "amount"].tolist() == [900_000]
 
 
 def test_a_database_without_the_tables_gives_no_items(tmp_path):

@@ -7,7 +7,7 @@ was typed. It ends when the user closes the window, saves, or goes to another pa
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import streamlit as st
@@ -149,8 +149,8 @@ class DeveloperFlat:
     price: Decimal | None
     price_day: date | None
     finished: bool
-    value: Decimal | None  # of the whole flat once finished
-    value_day: date | None
+    value: Decimal | None  # the price and the cost of the works
+    value_day: date | None  # None: the user did not say when it was finished
 
 
 def market_input(kind: str, round_: int) -> str:
@@ -175,14 +175,13 @@ def developer_inputs(round_: int) -> DeveloperFlat:
                         key=f"asset_state_{round_}", help=G["wealth_state"]) == "finished"
     value, value_day = None, None
     if finished:
-        value, value_day = dated("Wartość z wykończeniem (całość)", "Od kiedy wykończone", "finished",
+        value, value_day = dated("Cena z wykończeniem (całość)", "Od kiedy wykończone (opcjonalnie)", "finished",
                                  "wealth_finished", "np. 800 000")
         cost = f" Na wykończenie wychodzi **{fmt_money(value - price, decimals=0)}**." \
             if price and value and value > price else ""
-        st.caption("Wpisz wartość całego gotowego mieszkania, np. cenę razem z kosztem wykończenia, a nie sam koszt "
-                   f"prac.{cost}")
+        st.caption(f"Wpisz cenę od dewelopera razem z kosztem wykończenia, a nie sam koszt prac.{cost}")
     else:
-        st.caption("Gdy je wykończysz, dopisz nową wartość całego mieszkania: „Zaktualizuj”, zakładka „Nowa wartość”, "
+        st.caption("Gdy je wykończysz, dopisz cenę razem z wykończeniem: „Zaktualizuj”, zakładka „Nowa wartość”, "
                    f"z zaznaczonym polem „{FINISHED_BOX}”.")
     return DeveloperFlat(price, price_day, finished, value, value_day)
 
@@ -197,12 +196,18 @@ def developer_amounts(flat: DeveloperFlat, since: date | None, round_: int) -> l
         raise ValueError("wpisz cenę od dewelopera i jej datę (albo „Mam od”)")
     amounts = [(day, flat.price, asset_files.SHELL_NOTE)]
     if flat.finished:
-        if not flat.value or flat.value_day is None:
-            raise ValueError("wpisz wartość z wykończeniem i od kiedy mieszkanie jest wykończone; jeśli nie jest, "
-                             "zaznacz „Stan deweloperski”")
-        if problem := finish_problem(flat.price, day, flat.value, flat.value_day):
+        if not flat.value:
+            raise ValueError("wpisz cenę z wykończeniem, a jeśli mieszkanie nie jest wykończone, zaznacz „Stan "
+                             "deweloperski”")
+        value_day, note = flat.value_day, asset_files.FINISHED_NOTE
+        if value_day is None:
+            value_day, note = day + timedelta(days=1), asset_files.UNDATED_NOTE
+        if problem := finish_problem(flat.price, day, flat.value, value_day):
             raise ValueError(problem)
-        amounts.append((flat.value_day, flat.value, asset_files.FINISHED_NOTE))
+        if value_day > date.today():
+            raise ValueError("cena od dewelopera jest z dzisiaj, a mieszkanie jest już wykończone; popraw jej datę "
+                             "albo zaznacz „Stan deweloperski”")
+        amounts.append((value_day, flat.value, note))
     return amounts
 
 

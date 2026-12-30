@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 
 from finance_analytics.portfolio.valuation import NO_RATES
-from finance_analytics.sources.assets import FINISHED_NOTE, SHELL_NOTE
+from finance_analytics.sources.assets import FINISHED_NOTE, SHELL_NOTE, UNDATED_NOTE
 
 if TYPE_CHECKING:
     from finance_analytics.portfolio.appraisal import Appraisal
@@ -44,6 +44,7 @@ GROUPS = {
 PORTFOLIO, DEBT = "portfolio", "debt"
 GROUP_ORDER = (PORTFOLIO, "property", "land", "car", "gold", "pension", "other", DEBT)
 
+FINISHING_COLUMNS = ["item_id", "shell_on", "shell", "finished_on", "finished", "cost", "dated"]
 DAILY_COLUMNS = ["date", "item_id", "name", "side", "kind", "group", "currency", "amount", "fx", "value_pln",
                  "carried"]
 
@@ -58,6 +59,8 @@ class WealthInputs:
     #                      `amounts` (D-170)
     amounts: pd.DataFrame  # item_id, date (datetime64), amount: the whole item, in its currency
     fx: pd.DataFrame  # currency, date (datetime64), mid: NBP rates of the items' currencies
+    finishing: pd.DataFrame = field(  # `finishing_costs` that `amounts` already have in them from the first day
+        default_factory=lambda: pd.DataFrame(columns=FINISHING_COLUMNS))
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,7 @@ class NetWorth:
     debts: pd.Series  # positive
     net: pd.Series  # assets - debts
     warnings: list[str] = field(default_factory=list)  # Polish
+    finishing: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=FINISHING_COLUMNS))  # of the inputs
 
     @property
     def things(self) -> pd.Series:
@@ -98,10 +102,10 @@ class Change:
 
     total: float
     valuations: float  # property, land, cars, gold… worth more or less while held; the rates of debts
-    traded: float  # things that appeared (+) or were sold (-), at their whole value
+    traded: float  # things that appeared (+) or were sold (-), at their whole value, less `finishing`
     repaid: float  # debt repaid (+)
     borrowed: float  # new debts and balances that grew (-)
-    finishing: float = 0.0  # money put into finishing flats (`finishing_costs`), so not in `valuations`
+    finishing: float = 0.0  # what finishing the flats that appeared cost (`finishing_costs`)
 
 
 # ------------------------------------------------------------------------------------------- load
@@ -122,19 +126,22 @@ def load_wealth(db_path: Path) -> WealthInputs:
         try:
             items = pd.read_sql_query(f"SELECT {', '.join(ITEM_COLUMNS)} FROM wealth_items ORDER BY rowid", conn)
             amounts = pd.read_sql_query(
-                f"SELECT {', '.join(AMOUNT_COLUMNS)} FROM wealth_amounts ORDER BY item_id, date", conn)
+                f"SELECT {', '.join(AMOUNT_COLUMNS)}, note FROM wealth_amounts ORDER BY item_id, date", conn)
             fx = pd.read_sql_query("SELECT currency, date, mid FROM fx_rates WHERE currency IN "
                                    "(SELECT currency FROM wealth_items) ORDER BY currency, date", conn)
         except (sqlite3.OperationalError, pd.errors.DatabaseError):
-            items, amounts = pd.DataFrame(columns=ITEM_COLUMNS), pd.DataFrame(columns=AMOUNT_COLUMNS)
+            items, amounts = pd.DataFrame(columns=ITEM_COLUMNS), pd.DataFrame(columns=[*AMOUNT_COLUMNS, "note"])
             fx = pd.DataFrame(columns=["currency", "date", "mid"])
     for frame, columns in ((items, ["since", "until"]), (amounts, ["date"]), (fx, ["date"])):
         for column in columns:
             frame[column] = pd.to_datetime(frame[column])
     for column in TEXT_COLUMNS:  # None, not NaN
         items[column] = items[column].astype(object).where(items[column].notna(), None)
-    return WealthInputs(items.astype(dict.fromkeys(NUMBER_COLUMNS, float)), amounts.astype({"amount": float}),
-                        fx.astype({"mid": float}))
+    amounts = amounts.astype({"amount": float})
+    assets = amounts["item_id"].isin(items.loc[items["side"] == "asset", "id"])
+    inputs = WealthInputs(items.astype(dict.fromkeys(NUMBER_COLUMNS, float)), amounts[AMOUNT_COLUMNS],
+                          fx.astype({"mid": float}))
+    return bought_finished(inputs, finishing_costs(amounts[assets]))
 
 
 def wealth_version(db_path: Path) -> tuple:
@@ -142,10 +149,12 @@ def wealth_version(db_path: Path) -> tuple:
     with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as conn:
         try:
             rows = [conn.execute(f"SELECT {', '.join(ITEM_COLUMNS)} FROM wealth_items ORDER BY rowid").fetchall(),
-                    conn.execute(f"SELECT {', '.join(AMOUNT_COLUMNS)} FROM wealth_amounts ORDER BY id").fetchall()]
+                    conn.execute(f"SELECT {', '.join([*AMOUNT_COLUMNS, 'note'])} FROM wealth_amounts "
+                                 "ORDER BY id").fetchall()]
         except sqlite3.OperationalError:
             return ()
-    # The content itself: a corrected date or share changes neither the number of rows nor their sum.
+    # The content itself: a corrected date or share changes neither the number of rows nor their sum. The notes too, as
+    # they tell what finishing a flat cost.
     return (len(rows[0]), len(rows[1]), hashlib.sha256(repr(rows).encode()).hexdigest())
 
 
@@ -267,7 +276,7 @@ def value_net_worth(inputs: WealthInputs, portfolio: pd.Series, end: date) -> Ne
         side = debts if items.at[row, "side"] == "debt" else assets
         side[at:at + len(days)] += amount * rate * items.at[row, "share"]
     return NetWorth(_daily(items, held, calendar), portfolio, pd.Series(assets, calendar), pd.Series(debts, calendar),
-                    pd.Series(assets - debts, calendar), warnings)
+                    pd.Series(assets - debts, calendar), warnings, inputs.finishing)
 
 
 def _daily(items: pd.DataFrame, held: list, calendar: pd.DatetimeIndex) -> pd.DataFrame:
@@ -295,7 +304,8 @@ def finishing_costs(amounts: pd.DataFrame) -> pd.DataFrame:
     """What finishing each flat bought from a developer cost: the value once finished less the developer's price, told
     by the notes of the two amounts. For the whole flat, in its currency; nothing for a flat with only one of them.
 
-    `amounts`: item_id, date, amount, note. The result: item_id, shell_on, shell, finished_on, finished, cost."""
+    `amounts`: item_id, date, amount, note. The result: FINISHING_COLUMNS; `dated`: `finished_on` is a day the user
+    gave, not one the app put there (D-174)."""
     rows = []
     for item_id, own in amounts.sort_values("date", kind="stable").groupby("item_id", sort=False):
         note = own["note"].fillna("").str.strip()
@@ -306,28 +316,31 @@ def finishing_costs(amounts: pd.DataFrame) -> pd.DataFrame:
         if len(finished) and finished["amount"].iloc[0] > shell["amount"].iloc[0]:
             before, after = shell.iloc[0], finished.iloc[0]
             rows.append((item_id, before["date"], before["amount"], after["date"], after["amount"],
-                         after["amount"] - before["amount"]))
-    return pd.DataFrame(rows, columns=["item_id", "shell_on", "shell", "finished_on", "finished", "cost"])
+                         after["amount"] - before["amount"], not note[after.name].startswith(UNDATED_NOTE)))
+    return pd.DataFrame(rows, columns=FINISHING_COLUMNS)
 
 
-def _finished(daily: pd.DataFrame, finishing: pd.DataFrame | None) -> list[tuple[pd.Timestamp, float]]:
-    """The user's share in PLN of each cost, on its day. A flat already finished on the first day it is held was bought
-    at its whole value, so its cost is no change."""
-    found = []
-    for flat in () if finishing is None else finishing.itertuples():
-        held = daily[daily["item_id"] == flat.item_id].set_index("date")
-        if flat.finished_on in held.index and held.index[0] < flat.finished_on:
-            day = held.loc[flat.finished_on]
-            if day["amount"]:
-                found.append((flat.finished_on, float(flat.cost * day["value_pln"] / day["amount"])))
-    return found
+def bought_finished(inputs: WealthInputs, finishing: pd.DataFrame) -> WealthInputs:
+    """The inputs with each flat bought from a developer as if it had been bought finished, for the price with the works
+    (D-174): every value from before the works ended has their cost in it, and the day they ended means nothing. A flat
+    sold by that day was sold unfinished."""
+    if finishing.empty:
+        return inputs
+    sold = finishing["item_id"].map(inputs.items.set_index("id")["until"])
+    finishing = finishing[~(sold <= finishing["finished_on"])]
+    amounts = inputs.amounts
+    for flat in finishing.itertuples(index=False):
+        own = amounts["item_id"] == flat.item_id
+        before = own & (amounts["date"] < flat.finished_on) & (amounts["amount"] > 0)
+        amounts = amounts.assign(amount=amounts["amount"].where(~before, amounts["amount"] + flat.cost))[
+            ~(own & (amounts["date"] == flat.finished_on))]
+    return replace(inputs, amounts=amounts, finishing=finishing)
 
 
-def gains(nw: NetWorth, finishing: pd.DataFrame | None = None) -> pd.Series:
+def gains(nw: NetWorth) -> pd.Series:
     """What the things typed in gained or lost since the first of them, on every day (D-171): how their values moved
-    while they were held, and what the rates did to the debts in other currencies. Money spent on them, on finishing
-    them or on the debts is no gain, and neither is the price of a thing sold. The difference between two days is
-    `Change.valuations`. `finishing`: `finishing_costs`."""
+    while they were held, and what the rates did to the debts in other currencies. Money spent on them or on the debts
+    is no gain, and neither is the price of a thing sold. The difference between two days is `Change.valuations`."""
     daily, calendar = nw.daily, nw.net.index
     by_day = np.zeros(len(calendar))
     if not daily.empty:
@@ -337,15 +350,12 @@ def gains(nw: NetWorth, finishing: pd.DataFrame | None = None) -> pd.Series:
         share = value / fx  # the user's part, in the currency of the item
         moved = np.where(debt[1:], share[:-1] * (fx[:-1] - fx[1:]), value[1:] - value[:-1])
         np.add.at(by_day, calendar.get_indexer(daily["date"])[1:][same], moved[same].astype(float))
-        for day, cost in _finished(daily, finishing):
-            by_day[calendar.get_loc(day)] -= cost
     return pd.Series(by_day.cumsum(), index=calendar)
 
 
-def explain_change(nw: NetWorth, start: pd.Timestamp, end: pd.Timestamp, finishing: pd.DataFrame | None = None
-                   ) -> Change:
+def explain_change(nw: NetWorth, start: pd.Timestamp, end: pd.Timestamp) -> Change:
     """Of `nw.things` less the debts, from the close of `start` to the close of `end`. A start before the first of them
-    measures from nothing, so the first ones count as bought and borrowed. `finishing`: `finishing_costs`."""
+    measures from nothing, so the first ones count as bought and borrowed."""
     if nw.net.empty:
         return Change(0.0, 0.0, 0.0, 0.0, 0.0)
     end = min(pd.Timestamp(end).normalize(), nw.net.index[-1])
@@ -365,12 +375,15 @@ def explain_change(nw: NetWorth, start: pd.Timestamp, end: pd.Timestamp, finishi
     appeared, gone = first & (day > start.to_datetime64()), last & (day < end.to_datetime64())
     # An asset is held without gaps, so its first and last day in the period say everything.
     traded = float(value[appeared & ~debt].sum() - value[gone & ~debt].sum())
+    # The works are a part of what a flat from a developer was bought for, told apart from the rest.
+    cost = dict(zip(nw.finishing["item_id"], nw.finishing["cost"], strict=True))
+    bought = daily[inside][appeared & (amount > 0)]
+    put_in = float((bought["item_id"].map(cost).astype(float) * bought["value_pln"] / bought["amount"]).sum())
     # A debt: what changed the balance, at the day's rate. What the rate did to the balance before is in `gains`.
     share = value / fx  # the user's part of the balance, in its currency
     step = same & debt[1:]
     paid = np.where(step & (amount[1:] != amount[:-1]), share[:-1] - share[1:], 0.0) * fx[1:]
     borrowed = float(paid[paid < 0].sum() - value[appeared & debt].sum())
-    gained = gains(nw, finishing)
+    gained = gains(nw)
     valuations = float(gained[end] - (gained[start] if start >= gained.index[0] else 0.0))
-    put_in = float(sum(cost for on, cost in _finished(daily, finishing) if start < on <= end))
-    return Change(total, valuations, traded, float(paid[paid > 0].sum()), borrowed, put_in)
+    return Change(total, valuations, traded - put_in, float(paid[paid > 0].sum()), borrowed, put_in)

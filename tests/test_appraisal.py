@@ -42,7 +42,10 @@ from finance_analytics.portfolio.net_worth import (
     ITEM_COLUMNS,
     NUMBER_COLUMNS,
     WealthInputs,
+    bought_finished,
     explain_change,
+    finishing_costs,
+    gains,
     load_wealth,
     value_net_worth,
     with_appraisals,
@@ -845,6 +848,25 @@ def test_the_four_parts_still_add_up():
     second = appraisals["median"].amount / 2
     assert whole.valuations == pytest.approx(100_000 + second * (1 - 11 / 13), abs=0.01)
     assert whole.traded == pytest.approx(400_000 - 500_000 + second * 11 / 13, abs=0.01)
+
+
+# ------------------------------------------------------------------------ a flat from a developer (D-174)
+
+
+def test_a_flat_from_a_developer_moves_from_the_first_day_with_the_works_in_its_price():
+    """Prices of 1100, 1200 and 1300 in August, September and October; 440 000 for the flat and 60 000 of works, which
+    ended on 15 September. Moved apart, the price would lose its 40 000 of growth on that day."""
+    rows = [("flat", "2026-08-20", 440_000, "stan deweloperski"), ("flat", "2026-09-15", 500_000, "z wykończeniem")]
+    amounts = pd.DataFrame(rows, columns=["item_id", "date", "amount", "note"]).astype({"date": "datetime64[ns]"})
+    inputs = bought_finished(wealth([flat(since="2026-08-20")], [row[:3] for row in rows]), finishing_costs(amounts))
+    a = appraise(next(inputs.items.itertuples(index=False)), inputs.amounts, prepare(RISING, TODAY), TODAY)
+    assert steps(a) == {"2026-08-01": 500_000, "2026-08-20": 500_000, "2026-09-01": 545_454.55,
+                        "2026-10-01": 590_909.09}
+    assert (a.basis, a.known, a.known_on) == ("known", 500_000, D("2026-08-20"))
+    nw = value_net_worth(with_appraisals(inputs, {"flat": a}), NOTHING.total, TODAY)
+    assert gains(nw).iloc[-1] == pytest.approx(90_909.09)
+    change = explain_change(nw, D("2026-08-01"), D(f"{TODAY}"))
+    assert (change.traded, change.finishing) == (pytest.approx(440_000), 60_000)
 
 
 # ------------------------------------------------------------------------ what belongs to a flat (D-170)

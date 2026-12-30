@@ -1348,7 +1348,7 @@ def test_offers_in_the_window_leave_it_open(settings, asked):
 # ------------------------------------------------------------------------------- a flat from a developer (D-159)
 BOUGHT, FINISHED = TODAY - timedelta(days=900), TODAY - timedelta(days=720)
 DEVELOPER = {"Rynek", "Cena od dewelopera (całość)", "Data tej ceny (opcjonalnie)", "Stan mieszkania"}
-AFTER = {"Wartość z wykończeniem (całość)", "Od kiedy wykończone"}
+AFTER = {"Cena z wykończeniem (całość)", "Od kiedy wykończone (opcjonalnie)"}
 
 
 def developer_flat(settings, method: str) -> AppTest:
@@ -1387,6 +1387,29 @@ def test_a_finished_flat_from_a_developer_gets_both_values(settings, method):
         assert listed(at).loc[FLAT, "Wartość (zł)"] == 900000
 
 
+def test_the_day_a_flat_was_finished_is_optional(settings):
+    """D-174: it changes nothing in the figures. An amount needs a day, and the page does not show one nobody gave."""
+    at = developer_flat(settings, "manual")
+    assert "Od kiedy wykończone (opcjonalnie)" in {d.label for d in at.date_input}
+    at.text_input(key="asset_finished_0").input("900000")
+    add_button(at).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert saved_amounts(settings) == [
+        (BOUGHT, Decimal(700000), "stan deweloperski"),
+        (BOUGHT + timedelta(days=1), Decimal(900000), "z wykończeniem, bez daty")]
+    assert listed(at).loc[FLAT, "Wartość (zł)"] == 900_000 and why(at)["Wykończenie"] == "200 000 zł"
+    assert "czyli 900 000 zł z wykończeniem minus 700 000 zł" in texts(at.caption).replace(NBSP, " ")
+
+
+def test_a_flat_priced_today_cannot_be_finished_yet(settings):
+    at = developer_flat(settings, "manual")
+    at.date_input(key="asset_developer_day_0").set_value(TODAY)
+    at.text_input(key="asset_finished_0").input("900000")
+    add_button(at).click().run()
+    assert "Cena od dewelopera jest z dzisiaj" in texts(at.error)
+    assert not assets.assets_file(settings.config_dir).exists()
+
+
 def test_the_page_tells_what_finishing_a_flat_cost(settings):
     """D-164: in the form, in a card of its own and in a sentence that does not depend on the period."""
     at = developer_flat(settings, "manual")
@@ -1402,6 +1425,28 @@ def test_the_page_tells_what_finishing_a_flat_cost(settings):
     assert told in texts(at.caption).replace(NBSP, " ")
     at.segmented_control(key="wealth_period").set_value("1M").run()  # long after: the card is empty, the line stays
     assert why(at)["Wykończenie"] == "0 zł" and told in texts(at.caption).replace(NBSP, " ")
+
+
+def test_a_flat_from_a_developer_counts_as_bought_finished(settings):
+    """D-174: the whole price moves from the day of the purchase, and the page says so."""
+    rows = [(COUNTY, "flat", month.date().isoformat(), 500_000 * 1.01 ** number, 50.0, AREA, 0)
+            for number, month in enumerate(pd.date_range(end=pd.Timestamp(TODAY), periods=36, freq="MS"))
+            for _ in range(100)]
+    with closing(connect(settings.db_path)) as conn, conn:
+        conn.executemany("INSERT INTO property_sales (county, kind, date, price, area, place, object) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        cache.record(conn, "rcn", f"{COUNTY}:flat", date(2018, 1, 1), TODAY)
+    at = developer_flat(settings, "auto")
+    at.text_input(key="asset_finished_0").input("900000")
+    at.date_input(key="asset_finished_day_0").set_value(TODAY - timedelta(days=300))
+    add_button(at).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    told = texts(at.markdown).replace(NBSP, " ")
+    assert "Podstawą jest cena razem z wykończeniem: 900 000 zł. Aplikacja liczy ją od " in told
+    # About 1 % a month for some 28 months, whatever the day it was finished: the last months wait for sales.
+    assert 900_000 * 1.01 ** 25 < listed(at).loc[FLAT, "Wartość (zł)"] < 900_000 * 1.01 ** 30
+    assert gain(at).startswith("+") and "tys." in gain(at)
+    assert why(at)["Wykończenie"] == "200 000 zł"
 
 
 def test_a_flat_finished_later_is_marked_in_the_window(settings):
@@ -1428,7 +1473,7 @@ def test_a_flat_finished_later_is_marked_in_the_window(settings):
 def test_an_unfinished_flat_needs_only_the_price_of_the_developer(settings):
     at = developer_flat(settings, "auto")
     at.radio(key="asset_state_0").set_value("shell").run()
-    assert not labels(at) & AFTER and "dopisz nową wartość całego mieszkania" in texts(at.caption)
+    assert not labels(at) & AFTER and "dopisz cenę razem z wykończeniem" in texts(at.caption)
     agreed = BOUGHT - timedelta(days=300)  # the price was agreed long before the flat was handed over
     at.date_input(key="asset_developer_day_0").set_value(agreed)
     add_button(at).click().run()

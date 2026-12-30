@@ -43,7 +43,7 @@ OFFERS_NOTE = ("Kliknięcie wyśle do Otomoto markę, model i rok, a aplikacja p
                "ofertami. Nic nie pobiera się samo.")
 ASKING_NOTE = ("To ceny, o jakie proszą sprzedający, zwykle wyższe od tych, za które auto się sprzedaje. Nie "
                "uwzględniają przebiegu ani stanu Twojego auta, więc popraw kwotę, jeśli trzeba.")
-FINISHED_BOX = "To wartość po wykończeniu"  # of a flat bought unfinished from a developer (D-164)
+FINISHED_BOX = "To cena od dewelopera razem z wykończeniem"  # of a flat bought unfinished (D-164, D-174)
 OFFERS_MARK = "Otomoto:"  # starts the note of an amount taken from offers
 # What the form says leaves the computer when an item is valued automatically.
 SENT = {
@@ -446,8 +446,8 @@ def known_problem(kind: str, prefix: str, suffix: str, known: Decimal | None, da
 
 
 def finish_problem(price: Decimal, price_day: date, value: Decimal, value_day: date) -> str | None:
-    """What cannot be right about the value of a finished flat next to the price it was bought for."""
+    """What cannot be right about the price with the works next to the price the flat was bought for."""
     if value < price:
-        return ("wartość z wykończeniem jest niższa od ceny od dewelopera; wpisz wartość całego mieszkania, a nie sam "
-                "koszt wykończenia")
+        return ("cena z wykończeniem jest niższa od ceny od dewelopera; wpisz obie razem, a nie sam koszt "
+                "wykończenia")
     return "data wykończenia musi być późniejsza niż data ceny od dewelopera" if value_day <= price_day else None

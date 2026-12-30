@@ -799,13 +799,14 @@ G: dict[str, str] = {
         "oznacza, że sprzedane były warte więcej niż kupione."
     ),
     "wealth_finishing": (
-        "Wartość z wykończeniem minus cena od dewelopera. Tyle wydałeś, jeśli jako wartość z wykończeniem wpisałeś "
-        "cenę razem z kosztem prac. To Twoje pieniądze, a nie wzrost ceny, więc nie ma ich w „Zmiana wycen”. Liczy "
-        "się w dniu, od którego mieszkanie jest wykończone."
+        "Cena z wykończeniem minus cena od dewelopera, czyli tyle wydałeś na wykończenie. To Twoje pieniądze, a nie "
+        "wzrost ceny, więc nie ma ich w „Zmiana wycen”. Liczą się od dnia zakupu, jakbyś od razu kupił gotowe "
+        "mieszkanie."
     ),
     "wealth_finish_box": (
-        "Zaznacz przy pierwszej kwocie po wykończeniu. Aplikacja pokaże wtedy, ile wydałeś na wykończenie: ta kwota "
-        "minus cena od dewelopera."
+        "Zaznacz, jeśli wpisujesz cenę od dewelopera razem z kosztem prac. Aplikacja policzy mieszkanie tak, jakbyś od "
+        "razu kupił je gotowe za tę kwotę. Dzień nic tu nie zmienia, możesz zostawić dzisiejszy. Wycenę "
+        "rzeczoznawcy zapisz osobno, z późniejszą datą i bez zaznaczenia."
     ),
     "wealth_repaid": (
         "O ile spadły salda długów wpisanych na tej stronie, czyli spłacony kapitał, bez odsetek."
@@ -924,9 +925,8 @@ G: dict[str, str] = {
     ),
     "wealth_known": (
         "Np. cena zakupu albo wycena rzeczoznawcy, za całość. Aplikacja przesuwa ją tak, jak zmieniały się ceny. "
-        "Tylko w ten sposób uwzględni stan i wiek Twojej rzeczy. Mieszkanie kupione do wykończenia: wpisz cenę zakupu "
-        "z jej datą, a po wykończeniu wpisz w „Zaktualizuj” nową wartość całego mieszkania. Koszt wykończenia nie musi "
-        "podnieść ceny o tyle samo."
+        "Tylko w ten sposób uwzględni stan i wiek Twojej rzeczy. Mieszkanie od dewelopera: zaznacz rynek "
+        "pierwotny, a formularz zapyta osobno o cenę i o wykończenie."
     ),
     "wealth_parking_place": (
         "Miejsce parkingowe należy do mieszkania, więc dolicza się do jego wartości przez cały czas, od kiedy je masz. "
@@ -952,8 +952,8 @@ G: dict[str, str] = {
         "wyliczeniach."
     ),
     "wealth_market": (
-        "Od kogo kupiłeś mieszkanie. Od dewelopera: podajesz cenę zakupu, a jeśli jest wykończone, także wartość po "
-        "wykończeniu. Z drugiej ręki: wystarczy jedna wartość."
+        "Od kogo kupiłeś mieszkanie. Od dewelopera: podajesz cenę zakupu, a jeśli jest wykończone, także cenę z "
+        "wykończeniem. Z drugiej ręki: wystarczy jedna wartość."
     ),
     "wealth_developer": (
         "Cena samego mieszkania w stanie deweloperskim, bez wykończenia. Jeśli garaż, miejsce parkingowe albo komórkę "
@@ -964,14 +964,15 @@ G: dict[str, str] = {
         "Puste: dzień z pola „Mam od”."
     ),
     "wealth_state": (
-        "Mieszkanie bez wykończenia dodasz z samą ceną od dewelopera. Wartość po wykończeniu dopiszesz później."
+        "Mieszkanie bez wykończenia dodasz z samą ceną od dewelopera. Cenę z wykończeniem dopiszesz później."
     ),
     "wealth_finished": (
-        "Cena od dewelopera razem z kosztem wykończenia, a jeśli masz wycenę rzeczoznawcy, to kwota z niej. Od tej "
-        "kwoty aplikacja liczy dalej, a wcześniejsza cena zostaje w historii."
+        "Cena od dewelopera razem z kosztem wykończenia. Aplikacja liczy mieszkanie tak, jakbyś od razu kupił je "
+        "gotowe za tę kwotę. Masz wycenę rzeczoznawcy? Dopisz ją potem w „Zaktualizuj” jako nową wartość."
     ),
     "wealth_finished_day": (
-        "Dzień, od którego obowiązuje wartość po wykończeniu. Wtedy na wykresie pojawi się skok."
+        "Możesz zostawić puste. Ten dzień zostaje tylko w historii kwot i niczego nie zmienia w wyliczeniach: koszt "
+        "prac liczy się od dnia zakupu, więc na wykresach nie ma skoku."
     ),
     "wealth_range": (
         "Wartość minus i plus typowa pomyłka, dla Twojego udziału. Szanse są mniej więcej pół na pół: w połowie "
