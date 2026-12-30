@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-30
+
 ### Changed
 
 - "Czy pobiłeś giełdę?" is one number again, without currencies: how much more or less your investments gave than the
@@ -574,6 +576,7 @@ XTB export are still assumptions (see *Known limitations*), so expect fixes befo
   `bond_series.yaml` for a new series.
 - Tax figures are estimates, not tax advice.
 
+[0.19.1]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.19.1
 [0.19.0]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.19.0
 [0.18.4]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.4
 [0.18.3]: https://github.com/MaciejWanat/finance-analytics/releases/tag/v0.18.3
