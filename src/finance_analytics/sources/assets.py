@@ -8,6 +8,8 @@ Two private files are the source of truth (D-002):
 An amount holds until the next one. Most kinds can instead be valued from public prices (`method: auto`, D-145,
 D-146): the amounts are then known values that move with the prices (gold ignores them: its price is a market price).
 
+A flat can have parking places and a storage room (D-170). They are not in its amounts: they are added to them.
+
 Validation problems become messages; nothing here raises on bad user data.
 """
 
@@ -32,7 +34,7 @@ from finance_analytics.sources.cash import parse_balance
 from finance_analytics.sources.manual_csv import NOT_UTF8, append_row, dialect, file_problem
 from finance_analytics.sources.places import PLACE_CODE, counties
 
-ASSETS_PARSER_VERSION = 5
+ASSETS_PARSER_VERSION = 6
 # How the notes of a flat's two amounts begin when it was bought from a developer (D-159): what finishing it cost is
 # the difference between them (D-164).
 SHELL_NOTE, FINISHED_NOTE = "stan deweloperski", "z wykończeniem"
@@ -56,6 +58,11 @@ HEADER = """\
 #   gold:     grams (of pure gold)
 #   car:      make, model, year (of production), yearly_loss (percent a year by age, 12 when left out)
 # A house, a plot and a car also need a known value in asset_values.csv.
+#
+# A flat can also have, added to its amounts in asset_values.csv (so leave them out there):
+#   parking, storage: the value of its parking places and of its storage room, in its currency; they never change
+#   parking_places:   with method: auto and instead of parking: how many places to value from sales in garage halls
+#   storage_area:     the size of the storage room in m2, only shown next to its value
 """
 
 AssetKind = Literal["flat", "house", "garage", "premises", "plot", "farmland", "car", "gold", "pension", "other"]
@@ -64,12 +71,18 @@ ASSET_KINDS: tuple[str, ...] = (
 )
 # The kinds that can be valued from public prices, with the fields each of them uses then.
 AUTO_FIELDS: dict[str, tuple[str, ...]] = {
-    "flat": ("county", "area", "place"), "garage": ("county",), "premises": ("county", "area"),
+    "flat": ("county", "area", "place", "parking_places"), "garage": ("county",), "premises": ("county", "area"),
     "house": ("county",), "plot": ("county",), "farmland": ("county", "area", "soil"),
     "gold": ("grams",), "car": ("make", "model", "year", "yearly_loss"),
 }
 AUTO_KINDS: tuple[str, ...] = tuple(AUTO_FIELDS)
-VALUATION_FIELDS = ("county", "place", "area", "soil", "grams", "make", "model", "year", "yearly_loss")
+VALUATION_FIELDS = ("county", "place", "area", "soil", "grams", "make", "model", "year", "yearly_loss",
+                    "parking_places")
+EXTRA_FIELDS = ("parking", "storage")  # amounts typed in for what belongs to a flat (D-170), whatever its method
+MAX_PARKING_PLACES = 10
+MAX_STORAGE_AREA = 100  # m2
+AREA_ALONE = "wpisz też wartość komórki albo wyczyść jej metraż: z samego metrażu aplikacja jej nie wyceni"
+MAX_EXTRA = Decimal(10) ** 12
 AUTO_AREA = {"flat": (10, 400), "premises": (5, 5000), "farmland": (100, 10_000_000)}  # m2
 KNOWN_REQUIRED = ("house", "plot", "car")  # no public median: the value the owner knows is the only start
 SOILS = ("good", "medium", "poor")
@@ -99,6 +112,14 @@ class AssetConfig(BaseModel):
     model: str | None = None
     year: int | None = None  # of production
     yearly_loss: Decimal | None = None  # percent; None: DEFAULT_YEARLY_LOSS
+    parking_places: int | None = None  # of a flat, valued from sales
+    parking: Decimal | None = None  # of a flat: the value of its places typed in, for any method
+    storage: Decimal | None = None  # of a flat: the value of its storage room
+    storage_area: Decimal | None = None  # m2, only shown: it is in no computation, so not in the database (D-172)
+
+    @property
+    def has_extras(self) -> bool:
+        return any(value is not None for value in (self.parking, self.storage, self.parking_places))
 
 
 class DebtConfig(BaseModel):
@@ -230,6 +251,9 @@ def _build(model: type[AssetConfig] | type[DebtConfig], values: dict) -> AssetCo
             values = {**values, key: str(values[key])}
         elif isinstance(values.get(key), str):
             values = {**values, key: values[key].strip() or None}
+    for key in (*EXTRA_FIELDS, "parking_places", "storage_area"):  # 0 says that there is none
+        if isinstance(values.get(key), (int, float, Decimal)) and values[key] == 0:
+            values = {**values, key: None}
     if isinstance(values.get("currency"), str):
         values = {**values, "currency": values["currency"].strip().upper()}
     if isinstance(values.get("name"), str):
@@ -249,9 +273,33 @@ def _build(model: type[AssetConfig] | type[DebtConfig], values: dict) -> AssetCo
         raise ValueError(f"udział {item.share}% musi być większy od 0 i nie większy niż 100")
     if isinstance(item, AssetConfig) and item.since and item.until and item.until < item.since:
         raise ValueError(f"data sprzedaży {item.until:%d.%m.%Y} jest przed datą nabycia {item.since:%d.%m.%Y}")
-    if isinstance(item, AssetConfig) and item.method == "auto":
-        _check_auto(item)
+    if isinstance(item, AssetConfig):
+        _check_extras(item)
+        if item.method == "auto":
+            _check_auto(item)
     return item
+
+
+def _check_extras(asset: AssetConfig) -> None:
+    if not asset.has_extras and asset.storage_area is None:
+        return
+    if asset.kind != "flat":
+        raise ValueError("miejsce parkingowe i komórkę można dopisać tylko do mieszkania")
+    if asset.storage_area is not None:
+        if not 0 < asset.storage_area <= MAX_STORAGE_AREA:
+            raise ValueError(f"metraż komórki musi być większy od zera i nie większy niż {MAX_STORAGE_AREA} m²")
+        if asset.storage is None:
+            raise ValueError(AREA_ALONE)
+    if any(value is not None and not 0 < value < MAX_EXTRA for value in (asset.parking, asset.storage)):
+        raise ValueError("wartość miejsca parkingowego i komórki musi być większa od zera i mniejsza niż bilion")
+    if asset.parking_places is None:
+        return
+    if asset.method != "auto":
+        raise ValueError("przy wartości wpisywanej samemu wpisz też wartość miejsca parkingowego, a nie liczbę miejsc")
+    if asset.parking is not None:
+        raise ValueError("podaj liczbę miejsc parkingowych albo ich wartość, nie obie naraz")
+    if not 0 < asset.parking_places <= MAX_PARKING_PLACES:
+        raise ValueError(f"liczba miejsc parkingowych musi być od 1 do {MAX_PARKING_PLACES}")
 
 
 def _check_auto(asset: AssetConfig) -> None:
@@ -310,7 +358,7 @@ def _plain(item: AssetConfig | DebtConfig) -> dict:
     if isinstance(item, AssetConfig):
         if item.method == "manual":
             del values["method"]
-        for key in VALUATION_FIELDS:
+        for key in (*VALUATION_FIELDS, *EXTRA_FIELDS, "storage_area"):
             if values[key] is None:
                 del values[key]
             elif isinstance(values[key], Decimal):
@@ -361,7 +409,9 @@ def add_asset(path: Path, name: str, kind: str, *, currency: str = "PLN", share:
               since: date | None = None, note: str = "", method: str = "manual", county: str | None = None,
               place: str | None = None, area: Decimal | None = None, soil: str | None = None,
               grams: Decimal | None = None, make: str | None = None, model: str | None = None,
-              year: int | None = None, yearly_loss: Decimal | None = None) -> AssetConfig:
+              year: int | None = None, yearly_loss: Decimal | None = None, parking_places: int | None = None,
+              parking: Decimal | None = None, storage: Decimal | None = None,
+              storage_area: Decimal | None = None) -> AssetConfig:
     """Append an asset; its id is the slug of the name, made unique with a number. ValueError (Polish) when invalid:
     an empty name or one already taken (case-insensitive, assets and debts together), an unknown kind or currency, a
     share outside (0, 100], a future `since`, or what `method="auto"` still needs. AssetsFileError when the existing
@@ -371,7 +421,8 @@ def add_asset(path: Path, name: str, kind: str, *, currency: str = "PLN", share:
                                  "currency": currency, "share": share, "since": since, "note": note.strip(),
                                  "method": method, "county": county, "place": place, "area": area, "soil": soil,
                                  "grams": grams, "make": make, "model": model, "year": year,
-                                 "yearly_loss": yearly_loss})
+                                 "yearly_loss": yearly_loss, "parking_places": parking_places, "parking": parking,
+                                 "storage": storage, "storage_area": storage_area})
     _check_change(items, asset, {"name", "since"})
     items.assets.append(asset)
     _save(path, items)

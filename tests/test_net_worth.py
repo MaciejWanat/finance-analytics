@@ -17,6 +17,7 @@ from finance_analytics.portfolio.net_worth import (
     WealthInputs,
     explain_change,
     finishing_costs,
+    gains,
     load_wealth,
     value_net_worth,
     wealth_version,
@@ -303,6 +304,9 @@ def test_the_cost_of_finishing_a_flat_is_money_put_in_and_not_a_gain():
     assert of("2026-01-01", "2026-01-10", since="2026-01-08") == [850_000, 50_000, 800_000, 0]
     # In euro: at the rate of the day it was finished; the rest is the rate on what was there before.
     assert of("2026-01-07", "2026-01-08", currency="EUR") == [960_000, 120_000, 0, 840_000]
+    # Day by day: nothing until the prices gave 50 000 on the last day.
+    inputs = wealth([asset("flat")], [(i, d, a) for i, d, a, _ in amounts.itertuples(index=False)])
+    assert gains(worth(inputs, "2026-01-10"), costs).tolist() == [0, 0, 0, 0, 0, 50_000]
 
 
 def test_finishing_needs_both_amounts_in_order():
@@ -320,6 +324,21 @@ def test_finishing_needs_both_amounts_in_order():
     assert costs(price, ("a", "2026-01-06", 710_000, " stan deweloperski "),
                  ("a", "2026-01-07", 900_000, "z wykończeniem"),
                  ("a", "2026-01-09", 950_000, "z wykończeniem")) == [190_000]
+
+
+def test_gains_day_by_day_leave_out_money_put_in_and_the_portfolio():
+    """D-171: a car bought for 50 000 loses 5 000 and is sold for 43 000; a loan of 1 000 EUR gets dearer by 0.1 zł
+    while it is 1 000 and by 0.2 zł once it is 400."""
+    inputs = wealth(
+        [asset("car", "car", since="2026-01-06", until="2026-01-09"), debt("loan", currency="EUR")],
+        [("car", "2026-01-06", 50_000), ("car", "2026-01-07", 45_000), ("car", "2026-01-09", 43_000),
+         ("loan", "2026-01-05", 1_000), ("loan", "2026-01-08", 400)],
+        [("EUR", "2026-01-05", 4.0), ("EUR", "2026-01-07", 4.1), ("EUR", "2026-01-09", 4.3)])
+    v = portfolio("2026-01-10", bank=[("bank-pln", "2026-01-03", 1_000), ("bank-pln", "2026-01-08", 9_000)])
+    found = gains(worth(inputs, "2026-01-10", v))
+    assert found.index[0] == D("2026-01-03")  # the calendar of the whole, before the first thing
+    assert found.round(2).tolist() == [0, 0, 0, 0, -5_100, -7_100, -7_180, -7_180]
+    assert gains(worth(wealth(), "2026-01-10", v)).tolist() == [0] * 8
 
 
 def test_only_items_only_a_portfolio_and_nothing_at_all():
@@ -375,10 +394,12 @@ def test_the_parts_add_up_over_random_periods():
             bank=[(a, d, rng.uniform(0, 50_000)) for a in BANKS for d in some(5)]) if rng.random() < 0.9 else NOTHING
         nw = worth(wealth(items, amounts, fx), end, v)
         assert nw.by_group().sum(axis=1).to_numpy() == pytest.approx(nw.net.to_numpy(), abs=0.001)
-        own = nw.things - nw.debts
+        own, gained = nw.things - nw.debts, gains(nw)
         for _ in range(8):
             start, middle, stop = (D(d) for d in some(3))
             whole = explain_change(nw, start, stop)
+            assert whole.valuations == pytest.approx(
+                gained.get(stop, 0.0) - gained.get(start, 0.0), abs=0.001)  # the tile and the card say the same
             assert parts(whole).sum() == pytest.approx(whole.total, abs=0.001)
             before, after = (own.get(day, 0.0) for day in (start, stop))  # nothing before the first day
             assert whole.total == pytest.approx(after - before, abs=0.001)

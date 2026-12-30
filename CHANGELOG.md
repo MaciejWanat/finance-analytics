@@ -6,6 +6,24 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- "Majątek": a flat can have a parking place and a storage room, added to its value. The app can value the parking place
+  itself, by the median of second-hand places in garage halls nearby, or you type the amount in. The storage room is a
+  constant amount that you type in, with its size if you like: too few are sold on their own to value it. The fields
+  are in "Dodaj" and, for a flat you already have, in "Zaktualizuj" on the tab "Parking i komórka". Click "Pobierz ceny"
+  once after choosing to value the parking place (D-170, D-171, D-172).
+- "Majątek": the tile "Wartość majątku" shows what your things gained or lost in the chosen period and how that changed
+  day by day, without the portfolio and without the money you spent on buying and finishing them. It replaces "Zmiana w
+  okresie" (D-171).
+
+### Changed
+
+- "Majątek": "Kupione i sprzedane" and "Wykończenie" have no "+" and are no longer green: it is money spent, not a gain
+  (D-171).
+- "Majątek": the button that saves in the window "Dodaj" says just "Dodaj", without a plus, and stands on the right
+  (D-171).
+
 ## [0.19.1] - 2026-12-30
 
 ### Changed

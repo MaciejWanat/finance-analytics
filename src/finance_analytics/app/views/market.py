@@ -168,8 +168,8 @@ else:
         helps={"last_yoy": G["inflation"], "estimated": G["cpi_estimated"]},
     )
 
-KINDS = {"flat": "Mieszkania", "garage": "Garaże", "premises": "Lokale użytkowe", "house": "Domy", "plot": "Działki",
-         "farmland": "Grunty rolne"}
+KINDS = {"flat": "Mieszkania", "garage": "Garaże", "parking": "Miejsca parkingowe", "premises": "Lokale użytkowe",
+         "house": "Domy", "plot": "Działki", "farmland": "Grunty rolne"}
 
 sales = reports.property_coverage(settings.db_path)
 if not sales.empty:

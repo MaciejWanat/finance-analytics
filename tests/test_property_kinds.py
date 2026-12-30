@@ -101,6 +101,35 @@ def test_plots_and_farmland_share_a_download_and_a_later_one_reads_all_again(con
     assert counted(conn) == {"farmland": 1, "plot": 12, "flat": SALES}
 
 
+def test_the_parking_places_of_a_flat_are_downloaded_only_when_asked_for(conn, settings):
+    auto_item(conn, "flat")
+    fake = Kinds()
+    update_property(conn, TODAY, clients=fake.clients)
+    assert fake.asked("sales") == [("sales", "02", "lokale", [("0264", "flat")])]
+    assert reports.wealth_without_prices(settings.db_path) == set()
+    with conn:
+        conn.execute("UPDATE wealth_items SET parking_places = 1")
+    assert reports.wealth_without_prices(settings.db_path) == {"flat"}
+    fake = Kinds()
+    report = update_property(conn, TODAY, clients=fake.clients)  # the same file again, with one more question
+    assert fake.asked("sales") == [("sales", "02", "lokale", [("0264", "flat"), ("0264", "parking")])]
+    assert not report.errors and set(counted(conn)) == {"flat", "parking"}
+    assert reports.wealth_without_prices(settings.db_path) == set()
+
+
+def test_a_failed_download_of_parking_places_names_them(conn):
+    auto_item(conn, "flat")
+    with conn:
+        conn.execute("UPDATE wealth_items SET parking_places = 1")
+
+    def failing(*args):
+        raise PropertyError("brak połączenia z serwerem")
+
+    report = update_property(conn, TODAY, clients=PropertyClients(
+        sales=failing, medians=lambda unit: [], country=lambda: [], name=lambda area: None))
+    assert "Rejestr cen (miejsca parkingowe): Wrocław" in report.errors
+
+
 def test_garages_shops_and_flats_come_from_one_file(conn):
     for kind in ("garage", "premises", "house"):
         auto_item(conn, kind)

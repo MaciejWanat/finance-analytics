@@ -1,8 +1,8 @@
 """Public prices for the automatic values of "Majątek" (D-145, D-146), kept in a market cache.
 
 Only the codes of a voivodeship, a county and its cadastral areas ever leave the computer:
-- RCN, the register of prices from notarial deeds (GUGiK): sales of flats, garages, commercial premises, houses and
-  undeveloped parcels, one file for a voivodeship (`market.register`);
+- RCN, the register of prices from notarial deeds (GUGiK): sales of flats, garages, places in garage halls, commercial
+  premises, houses and undeveloped parcels, one file for a voivodeship (`market.register`);
 - GUS Local Data Bank: quarterly median price of a m2 of a flat by county, yearly price of a hectare of arable land by
   voivodeship;
 - Eurostat: the indexes of existing dwellings (`prc_hpi_q`) and of used cars (`prc_hicp_minr`) in Poland.
@@ -71,7 +71,7 @@ LAND_PRICE_VARIABLES = {
 }
 
 LAND_KINDS = ("plot", "farmland")
-REGISTER_KINDS = ("flat", "garage", "premises", "house", *LAND_KINDS)
+REGISTER_KINDS = ("flat", "garage", "premises", "house", *LAND_KINDS)  # of items; "parking" belongs to a flat
 MOVED_BY_FLATS = ("garage", "premises", "house", "plot")  # their index is the one of the county's flats
 log = logging.getLogger(__name__)
 
@@ -192,10 +192,11 @@ def _merge(found: dict, key, until: date | None) -> None:
     found[key] = _latest(until, found.get(key, until))
 
 
-def _auto_items(conn: sqlite3.Connection, kind: str) -> list[tuple[str | None, date | None]]:
-    """(county, day sold) of every automatically valued item of a kind."""
+def _auto_items(conn: sqlite3.Connection, kind: str, also: str = "1") -> list[tuple[str | None, date | None]]:
+    """(county, day sold) of every automatically valued item of a kind; `also`: one more condition, in SQL."""
     rows = conn.execute(
-        "SELECT county, until FROM wealth_items WHERE side = 'asset' AND method = 'auto' AND kind = ?", (kind,)
+        f"SELECT county, until FROM wealth_items WHERE side = 'asset' AND method = 'auto' AND kind = ? AND {also}",
+        (kind,),
     ).fetchall()
     return [(county, date.fromisoformat(until) if until else None) for county, until in rows]
 
@@ -210,6 +211,9 @@ def needed_property(conn: sqlite3.Connection) -> list[Needed]:
             _merge(found, (county, kind), until)
             if kind in MOVED_BY_FLATS:
                 _merge(found, (county, "flat"), until)
+    for county, until in _auto_items(conn, "flat", "parking_places IS NOT NULL"):
+        if county:
+            _merge(found, (county, "parking"), until)
     return [Needed(county, kind, until) for (county, kind), until in sorted(found.items())]
 
 
@@ -458,8 +462,8 @@ def _failed(conn: sqlite3.Connection, source: str, key: str, label: str, error: 
     report.errors[label] = str(error)
 
 
-_REGISTER_LABELS = {"flat": "", "garage": " (garaże)", "premises": " (lokale użytkowe)", "house": " (domy)",
-                    "land": " (działki i grunty)"}
+_REGISTER_LABELS = {"flat": "", "garage": " (garaże)", "parking": " (miejsca parkingowe)",
+                    "premises": " (lokale użytkowe)", "house": " (domy)", "land": " (działki i grunty)"}
 
 
 def _update_sales(conn: sqlite3.Connection, file: _File, today: date, clients: PropertyClients,

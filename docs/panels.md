@@ -170,12 +170,14 @@ Profiled times are about 1.5–2× the real ones.
   (`ui/wealth_add.py`, `ui/wealth_update.py`, `ui/wealth_forms.py`) and the editable table (`ui/saved_rows.py`); `resources/places.csv` for counties and communes.
 - **Computed once per data version:** the valued history (`_history`); the estimates of automatic items (`_appraisals`),
   keyed by the downloaded prices (`appraisal_version`, the gold price among them), the items and amounts
-  (`wealth_version`) and the day; the net worth day by day (`_net_worth`), whose key has all of these and the live
-  quotes.
+  (`wealth_version`) and the day, with the parking places of flats that are valued from sales (D-170); the net worth
+  day by day (`_net_worth`), whose key has all of these and the live quotes.
 - **Computed on every redraw:** the parts of the change of the things and debts typed in over "Okres"
-  (`explain_change`, D-163) with the cost of finishing flats (`finishing_costs`, D-164), the parts per day (`by_group`), tiles, both charts (the things without the portfolio only
-  when there is a portfolio too, D-162), tables and the sentences of "Jak powstały wyceny". One small query tells which
-  items wait for prices (`wealth_without_prices`); those of GUS and Eurostat count for flats, and for what flats move,
+  (`explain_change`, D-163) with the cost of finishing flats (`finishing_costs`, D-164), their gain day by day for the
+  tile "Wartość majątku" (`gains`, D-171), the parts per day (`by_group`), tiles, both charts (the things without the portfolio only
+  when there is a portfolio too, D-162), tables, the captions about parking places and storage rooms (`extras_note`, D-170)
+  and the sentences of "Jak powstały wyceny". One small query tells which items wait for prices
+  (`wealth_without_prices`), a flat also for those of its parking place; those of GUS and Eurostat count for flats, and for what flats move,
   only when the estimate has no value or misses something (D-165).
 - **Sent to the browser:** the whole page on each run.
 - **Sent out:** on "Pobierz ceny" (in both network modes, D-031): `market.update.update_property_prices`, which asks the

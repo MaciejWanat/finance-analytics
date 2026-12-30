@@ -1,7 +1,7 @@
 """Net worth, day by day: the portfolio plus the other assets minus debts (R-022, D-143, D-144).
 
-`load_wealth` reads SQLite; `value_net_worth` and `explain_change` are pure functions of their inputs. Everything is
-in PLN and counts only the user's share of an item.
+`load_wealth` reads SQLite; `value_net_worth`, `gains` and `explain_change` are pure functions of their inputs.
+Everything is in PLN and counts only the user's share of an item.
 
 Which days an item is held, and what it is worth on them:
 - an asset from `since` (or its first amount) to the day before `until`; an amount dated on `until` is the price it was
@@ -12,7 +12,8 @@ Which days an item is held, and what it is worth on them:
   on or before the day, or the first one before it (as `valuation._fx_table`).
 
 An item valued from public prices (D-145, D-146) follows the same rules: `with_appraisals` puts the amounts worked out
-in `appraisal.py` in place of the ones typed in.
+in `appraisal.py` in place of the ones typed in. It also adds the parking places and the storage room of a flat, which
+are in none of its amounts (D-170).
 """
 
 from __future__ import annotations
@@ -52,7 +53,9 @@ class WealthInputs:
     items: pd.DataFrame  # id, side ('asset' | 'debt'), name, kind (None for a debt), currency, share (0-1],
     #                      since, until (datetime64, NaT when not set), linked_id (a debt's asset or None),
     #                      method ('manual' | 'auto') and what the automatic valuation needs, None or NaN when not
-    #                      set: county, place (codes), area (m2), soil, grams, make, model, year, yearly_loss
+    #                      set: county, place (codes), area (m2), soil, grams, make, model, year, yearly_loss,
+    #                      parking_places; of a flat also parking and storage: amounts in its currency, on top of
+    #                      `amounts` (D-170)
     amounts: pd.DataFrame  # item_id, date (datetime64), amount: the whole item, in its currency
     fx: pd.DataFrame  # currency, date (datetime64), mid: NBP rates of the items' currencies
 
@@ -104,9 +107,12 @@ class Change:
 # ------------------------------------------------------------------------------------------- load
 
 ITEM_COLUMNS = ["id", "side", "name", "kind", "currency", "share", "since", "until", "linked_id", "method", "county",
-                "place", "area", "soil", "grams", "make", "model", "year", "yearly_loss"]
+                "place", "area", "soil", "grams", "make", "model", "year", "yearly_loss", "parking_places", "parking",
+                "storage"]
 TEXT_COLUMNS = ["kind", "linked_id", "county", "place", "soil", "make", "model"]
-NUMBER_COLUMNS = ["share", "area", "grams", "year", "yearly_loss"]
+TYPED_EXTRAS = ["parking", "storage"]
+EXTRA_COLUMNS = ["parking_places", *TYPED_EXTRAS]
+NUMBER_COLUMNS = ["share", "area", "grams", "year", "yearly_loss", *EXTRA_COLUMNS]
 AMOUNT_COLUMNS = ["item_id", "date", "amount"]
 
 
@@ -144,14 +150,46 @@ def wealth_version(db_path: Path) -> tuple:
 
 
 def with_appraisals(inputs: WealthInputs, appraisals: Mapping[str, Appraisal]) -> WealthInputs:
-    """The inputs with the appraised amounts of the items that have them. An item that could not be valued keeps the
-    amounts typed in, so it is not dropped from the net worth without a word."""
+    """The inputs with the appraised amounts of the items that have them, and with what belongs to a flat added to each
+    of its amounts. An item that could not be valued keeps the amounts typed in, so it is not dropped from the net worth
+    without a word."""
     valued = {item_id: a.steps for item_id, a in appraisals.items() if not a.steps.empty}
-    if not valued:
+    items = inputs.items[inputs.items[EXTRA_COLUMNS].notna().any(axis=1)]
+    if not valued and items.empty:
         return inputs
-    kept = inputs.amounts[~inputs.amounts["item_id"].isin(list(valued))]
-    steps = [frame.assign(item_id=item_id)[AMOUNT_COLUMNS] for item_id, frame in valued.items()]
-    return replace(inputs, amounts=pd.concat([kept, *steps] if len(kept) else steps, ignore_index=True))
+    parking = {item_id: a.parking.steps for item_id, a in appraisals.items() if a.parking is not None}
+    amounts = _replaced(inputs.amounts, valued)
+    own = _by_day(amounts, "item_id", "amount")
+    return replace(inputs, amounts=_replaced(amounts, {
+        item.id: _with_extras(own[item.id], typed_extras(item), parking.get(item.id))
+        for item in items.itertuples(index=False) if item.id in own}))
+
+
+def _replaced(amounts: pd.DataFrame, by_item: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """`amounts` with other ones (date, amount) for these items."""
+    if not by_item:
+        return amounts
+    kept = amounts[~amounts["item_id"].isin(list(by_item))]
+    steps = [frame.assign(item_id=item_id)[AMOUNT_COLUMNS] for item_id, frame in by_item.items()]
+    return pd.concat([kept, *steps] if len(kept) else steps, ignore_index=True)
+
+
+def typed_extras(item) -> float:
+    """The amounts typed in for the parking places and the storage room of a flat, 0 without any."""
+    return sum(float(value) for value in (item.parking, item.storage) if pd.notna(value))
+
+
+def _with_extras(own: tuple[np.ndarray, np.ndarray], typed: float, parking: pd.DataFrame | None) -> pd.DataFrame:
+    """The amounts of a flat with what belongs to it: `typed` on every day, `parking` as its prices moved. The first day
+    stays the one of the flat. An amount of 0 says that nothing is left, so nothing is added to it."""
+    days, amounts = own
+    more = np.full(len(days), typed)
+    if parking is not None and not parking.empty:
+        steps = _days(parking["date"]), parking["amount"].to_numpy(dtype=float)
+        every = np.union1d(days, steps[0][steps[0] > days[0]])
+        days, amounts, more = every, _on_days(own, every), typed + _on_days(steps, every)
+    dates = pd.DatetimeIndex(days.astype("datetime64[D]").astype("datetime64[ns]"))
+    return pd.DataFrame({"date": dates, "amount": np.where(amounts > 0, amounts + more, amounts)})
 
 
 # ------------------------------------------------------------------------------------------ value
@@ -272,16 +310,36 @@ def finishing_costs(amounts: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["item_id", "shell_on", "shell", "finished_on", "finished", "cost"])
 
 
-def _finished_in(daily: pd.DataFrame, finishing: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> float:
-    """The user's share in PLN of the costs whose day is in the period. A flat already finished on the first day it is
-    held was bought at its whole value, so its cost is no change."""
-    total = 0.0
-    for flat in finishing[(finishing["finished_on"] > start) & (finishing["finished_on"] <= end)].itertuples():
+def _finished(daily: pd.DataFrame, finishing: pd.DataFrame | None) -> list[tuple[pd.Timestamp, float]]:
+    """The user's share in PLN of each cost, on its day. A flat already finished on the first day it is held was bought
+    at its whole value, so its cost is no change."""
+    found = []
+    for flat in () if finishing is None else finishing.itertuples():
         held = daily[daily["item_id"] == flat.item_id].set_index("date")
         if flat.finished_on in held.index and held.index[0] < flat.finished_on:
             day = held.loc[flat.finished_on]
-            total += flat.cost * day["value_pln"] / day["amount"] if day["amount"] else 0.0
-    return float(total)
+            if day["amount"]:
+                found.append((flat.finished_on, float(flat.cost * day["value_pln"] / day["amount"])))
+    return found
+
+
+def gains(nw: NetWorth, finishing: pd.DataFrame | None = None) -> pd.Series:
+    """What the things typed in gained or lost since the first of them, on every day (D-171): how their values moved
+    while they were held, and what the rates did to the debts in other currencies. Money spent on them, on finishing
+    them or on the debts is no gain, and neither is the price of a thing sold. The difference between two days is
+    `Change.valuations`. `finishing`: `finishing_costs`."""
+    daily, calendar = nw.daily, nw.net.index
+    by_day = np.zeros(len(calendar))
+    if not daily.empty:
+        item, value, fx = (daily[column].to_numpy() for column in ("item_id", "value_pln", "fx"))
+        debt = (daily["side"] == "debt").to_numpy()
+        same = item[1:] == item[:-1]  # the row before is the same item the day before
+        share = value / fx  # the user's part, in the currency of the item
+        moved = np.where(debt[1:], share[:-1] * (fx[:-1] - fx[1:]), value[1:] - value[:-1])
+        np.add.at(by_day, calendar.get_indexer(daily["date"])[1:][same], moved[same].astype(float))
+        for day, cost in _finished(daily, finishing):
+            by_day[calendar.get_loc(day)] -= cost
+    return pd.Series(by_day.cumsum(), index=calendar)
 
 
 def explain_change(nw: NetWorth, start: pd.Timestamp, end: pd.Timestamp, finishing: pd.DataFrame | None = None
@@ -306,13 +364,13 @@ def explain_change(nw: NetWorth, start: pd.Timestamp, end: pd.Timestamp, finishi
     first, last = np.append(True, ~same), np.append(~same, True)  # of each item in the period
     appeared, gone = first & (day > start.to_datetime64()), last & (day < end.to_datetime64())
     # An asset is held without gaps, so its first and last day in the period say everything.
-    valuations = float(value[last & ~debt].sum() - value[first & ~debt].sum())
     traded = float(value[appeared & ~debt].sum() - value[gone & ~debt].sum())
-    # A debt: what changed the balance at the day's rate, and what the rate did to the balance before.
+    # A debt: what changed the balance, at the day's rate. What the rate did to the balance before is in `gains`.
     share = value / fx  # the user's part of the balance, in its currency
     step = same & debt[1:]
     paid = np.where(step & (amount[1:] != amount[:-1]), share[:-1] - share[1:], 0.0) * fx[1:]
-    valuations -= float((share[:-1] * (fx[1:] - fx[:-1]))[step].sum())
     borrowed = float(paid[paid < 0].sum() - value[appeared & debt].sum())
-    put_in = 0.0 if finishing is None else _finished_in(daily, finishing, start, end)
-    return Change(total, valuations - put_in, traded, float(paid[paid > 0].sum()), borrowed, put_in)
+    gained = gains(nw, finishing)
+    valuations = float(gained[end] - (gained[start] if start >= gained.index[0] else 0.0))
+    put_in = float(sum(cost for on, cost in _finished(daily, finishing) if start < on <= end))
+    return Change(total, valuations, traded, float(paid[paid > 0].sum()), borrowed, put_in)

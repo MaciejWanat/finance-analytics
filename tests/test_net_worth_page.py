@@ -29,7 +29,7 @@ from finance_analytics.sources.places import communes
 from finance_analytics.sources.sync import sync, wealth_changed
 
 PAGE = str(APP_DIR / "views" / "net_worth.py")
-TILES = ["Majątek netto", "Aktywa", "Długi", "Zmiana w okresie"]
+TILES = ["Majątek netto", "Aktywa", "Długi", "Wartość majątku"]
 THINGS, WHY = "Majątek bez portfela w czasie", "Skąd ta zmiana"
 CARDS = ["Kupione i sprzedane", "Wykończenie", "Zmiana wycen", "Spłacone długi", "Nowe długi"]
 NBSP = "\xa0"
@@ -76,6 +76,12 @@ def button(at: AppTest, label: str):
     return next(b for b in at.button if b.label == label)
 
 
+def add_button(at: AppTest):
+    """The button that ends a form of the window "Dodaj"; the one on the page has the same label."""
+    (found,) = (b for b in at.button if b.key and b.key.startswith("wealth_add_save_"))
+    return found
+
+
 def texts(elements) -> str:
     return " ".join(str(e.value) for e in elements)
 
@@ -113,13 +119,13 @@ def test_empty_then_add_a_flat_and_its_loan_through_the_forms(settings):
 
     choose(at, "flat", "manual")
     at.text_input(key="asset_name_0").input("Mieszkanie")
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert any("Wpisz wartość" in e.value for e in at.error)
     assert not assets.assets_file(settings.config_dir).exists()  # nothing half saved
 
     assert at.text_input(key="asset_name_0").value == "Mieszkanie"  # nothing typed is lost
     at.text_input(key="asset_value_0").input("800000")
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     (flat,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
     assert flat.kind == "flat"
@@ -130,7 +136,7 @@ def test_empty_then_add_a_flat_and_its_loan_through_the_forms(settings):
     at.text_input(key="debt_name_1").input("Kredyt")
     at.selectbox(key="debt_linked_1").set_value(flat.id)
     at.text_input(key="debt_balance_1").input("500000")
-    button(at, "Dodaj dług").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     (loan,) = assets.load_items(assets.assets_file(settings.config_dir)).debts
     assert loan.asset_id == flat.id
@@ -144,7 +150,7 @@ def test_empty_then_add_a_flat_and_its_loan_through_the_forms(settings):
 def test_a_portfolio_without_items(settings):
     add_portfolio(settings)
     at = run()
-    assert [m.label for m in at.metric] == TILES
+    assert [m.label for m in at.metric] == TILES[:3]  # nothing typed in here has gained or lost
     assert list(listed(at).index) == ["Portfel"]
     assert WHY not in [s.value for s in at.subheader]  # nothing typed in here
 
@@ -212,7 +218,7 @@ def test_the_change_counts_only_what_was_typed_in_here(settings):
     append_snapshot(cash_file(settings.manual_dir), account, TODAY - timedelta(days=5), Decimal("110000"))
     sync(settings)
     at = run()
-    assert why(at) == {"Zmiana wycen": "+30 000 zł", "Kupione i sprzedane": "+800 000 zł",
+    assert why(at) == {"Zmiana wycen": "+30 000 zł", "Kupione i sprzedane": "800 000 zł",
                        "Spłacone długi": "+10 000 zł", "Nowe długi": "−500 000 zł", "Razem": "+340 000 zł"}
     assert why(run(wealth_period="1M")) == {
         "Zmiana wycen": "+30 000 zł", "Kupione i sprzedane": "0 zł", "Spłacone długi": "+10 000 zł",
@@ -225,7 +231,53 @@ def test_the_change_without_debts_has_two_cards(settings):
     car = assets.add_asset(assets.assets_file(settings.config_dir), "Auto", "car")
     assets.append_amount(assets.values_file(settings.manual_dir), car.id, TODAY, Decimal("50000"))
     sync(settings)
-    assert why(run()) == {"Zmiana wycen": "0 zł", "Kupione i sprzedane": "+50 000 zł", "Razem": "+50 000 zł"}
+    assert why(run()) == {"Zmiana wycen": "0 zł", "Kupione i sprzedane": "50 000 zł", "Razem": "+50 000 zł"}
+
+
+def test_money_spent_has_a_colour_of_its_own_and_no_plus(settings):
+    """D-171: only a gain is green."""
+    from ui.theme import TOKENS
+
+    add_flat_with_loan(settings, age=400, balance_age=400)
+    flat = assets.load_items(assets.assets_file(settings.config_dir)).assets[0]
+    assets.append_amount(assets.values_file(settings.manual_dir), flat.id, TODAY - timedelta(days=10),
+                         Decimal("830000"))
+    sync(settings)
+    bought, valued, *_ = (e.proto.body.replace(NBSP, " ") for e in run().get("html")
+                          if "font-size:1.6rem" in e.proto.body)
+    assert f"color:{TOKENS['light'].spent}" in bought and ">800 000 zł<" in bought
+    assert f"color:{TOKENS['light'].good}" in valued and ">+30 000 zł<" in valued
+
+
+def gain(at: AppTest) -> str:
+    return next(m.value for m in at.metric if m.label == "Wartość majątku").replace(NBSP, " ")
+
+
+def test_the_tile_of_the_gain_leaves_out_the_portfolio_and_the_money_spent(settings):
+    """D-171: the same amount as "Zmiana wycen" in every period."""
+    add_portfolio(settings)
+    add_flat_with_loan(settings, age=400, balance_age=400)
+    items, values = assets.assets_file(settings.config_dir), assets.values_file(settings.manual_dir)
+    flat = assets.load_items(items).assets[0]
+    assets.append_amount(values, flat.id, TODAY - timedelta(days=60), Decimal("850000"))
+    assets.append_amount(values, flat.id, TODAY - timedelta(days=10), Decimal("830000"))
+    car = assets.add_asset(items, "Auto", "car")
+    assets.append_amount(values, car.id, TODAY - timedelta(days=5), Decimal("50000"))
+    account = reports.bank_accounts(settings.db_path)["id"][0]
+    append_snapshot(cash_file(settings.manual_dir), account, TODAY - timedelta(days=5), Decimal("110000"))
+    sync(settings)
+    at = run()
+    assert gain(at) == "+30 000 zł" and why(at)["Zmiana wycen"] == "+30 000 zł"
+    at = run(wealth_period="1M")
+    assert gain(at) == "−20 000 zł" and why(at)["Zmiana wycen"] == "−20 000 zł"
+    assert why(at)["Kupione i sprzedane"] == "50 000 zł"
+
+
+def test_the_tile_of_the_gain_on_the_first_day(settings):
+    car = assets.add_asset(assets.assets_file(settings.config_dir), "Auto", "car")
+    assets.append_amount(assets.values_file(settings.manual_dir), car.id, TODAY, Decimal("50000"))
+    sync(settings)
+    assert gain(run()) == "–"  # one day says nothing yet
 
 
 def test_the_chart_of_things_only_where_it_says_something_new(settings):
@@ -341,7 +393,7 @@ def test_a_broken_items_file_shows_a_message(settings):
     choose(at, "plot")
     at.text_input(key="asset_name_0").input("Działka")
     at.text_input(key="asset_value_0").input("1000")
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception
     assert at.error  # the file is not overwritten
     assert assets.assets_file(settings.config_dir).read_text(encoding="utf-8") == "assets: [\n"
@@ -370,6 +422,7 @@ def test_the_demo_items(settings):
     told = texts(at.markdown)
     assert "g czystego złota razy cena NBP" in told and "ceny aut używanych" in told and "12% rocznie" in told
     assert "Mediana (cena środkowa) garaży" in told
+    assert "miejsc w halach garażowych" in told and "Komórka lokatorska (4 m²): **12" in told  # of the first
     assert "z publicznych cen" in texts(at.caption) and "z cen sprzedaży:" not in texts(at.caption)
     assert "Samochód (sprzedany)" in texts(at.caption)
 
@@ -432,14 +485,14 @@ def add_through_the_form(at: AppTest) -> None:
     at.text_input(key="asset_name_0").input(FLAT)
     at.number_input(key="asset_area_flat_0").set_value(50.0)
     at.date_input(key="asset_since_0").set_value(TODAY - timedelta(days=400))
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
 
 
 def test_an_automatic_flat_through_the_form_waits_for_prices(settings):
     at = run()
     choose(at, "flat")
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert any("Wybierz miasto" in e.value for e in at.error)
     assert "tylko kod powiatu i rodzaj nieruchomości" in texts(at.caption)
     assert not any(b.label == "Pobierz ceny" for b in at.button)
@@ -618,12 +671,12 @@ def test_adding_each_kind_to_be_valued_automatically(settings, kind):
     expected = fill(at, kind)
     required = kind in ("house", "plot", "car")
     if required:
-        button(at, "Dodaj składnik").click().run()
+        add_button(at).click().run()
         assert any("Wpisz wartość, którą znasz" in e.value for e in at.error)
         assert not assets.assets_file(settings.config_dir).exists()
         at.text_input(key="asset_known_0").input("100000")
         at.date_input(key="asset_known_day_0").set_value(TODAY - timedelta(days=200))
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     (item,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
     assert (item.kind, item.method) == (kind, "auto")
@@ -738,7 +791,7 @@ def test_a_new_car_can_start_from_the_offers(settings, asked):
     assert at.date_input(key="asset_known_day_0").value == TODAY
     assert not assets.assets_file(settings.config_dir).exists()
 
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     (item,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
     (saved,) = assets.read_amounts(assets.values_file(settings.manual_dir), {item.id}).amounts
@@ -753,7 +806,7 @@ def test_the_offers_of_another_model_do_not_stay(settings, asked):
     button(at, "Sprawdź ceny ofert").click().run()
     at.text_input(key="asset_model_car_0").input("Model Y")
     at.text_input(key="asset_known_0").input("30000")
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     (item,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
     (saved,) = assets.read_amounts(assets.values_file(settings.manual_dir), {item.id}).amounts
     assert (item.model, saved.amount, saved.note) == ("Model Y", Decimal("30000.0"), "")
@@ -865,7 +918,7 @@ def test_a_known_value_older_than_all_prices_before_any_download(settings):
     at.date_input(key="asset_since_0").set_value(date(1965, 5, 1))
     at.text_input(key="asset_known_0").input("1000")
     at.date_input(key="asset_known_day_0").set_value(date(1965, 5, 1))
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, at.exception
     at = run()
     assert button(at, "Pobierz ceny") and button(at, "Zaktualizuj")
@@ -898,11 +951,11 @@ def amounts_of(settings, item_id: str) -> list[tuple]:
     return [(a.day, a.amount) for a in found]
 
 
-@pytest.mark.parametrize(("kind", "method", "fields", "save"), [
-    ("house", "manual", {"asset_name_0": "Nowe", "asset_value_0": "900000"}, "Dodaj składnik"),
-    ("house", "auto", {"asset_name_0": "Nowe", "asset_known_0": "900000"}, "Dodaj składnik"),
-    ("debt", None, {"debt_name_0": "Nowe", "debt_balance_0": "900000"}, "Dodaj dług")])
-def test_nothing_is_added_while_the_amounts_cannot_be_written(settings, locked_values, kind, method, fields, save):
+@pytest.mark.parametrize(("kind", "method", "fields"), [
+    ("house", "manual", {"asset_name_0": "Nowe", "asset_value_0": "900000"}),
+    ("house", "auto", {"asset_name_0": "Nowe", "asset_known_0": "900000"}),
+    ("debt", None, {"debt_name_0": "Nowe", "debt_balance_0": "900000"})])
+def test_nothing_is_added_while_the_amounts_cannot_be_written(settings, locked_values, kind, method, fields):
     at = run()
     choose(at, kind, method)
     if method == "auto":
@@ -911,12 +964,12 @@ def test_nothing_is_added_while_the_amounts_cannot_be_written(settings, locked_v
         at.date_input(key="asset_known_day_0").set_value(TODAY - timedelta(days=50))
     for key, text in fields.items():
         at.text_input(key=key).input(text)
-    button(at, save).click().run()
+    add_button(at).click().run()
     assert not at.exception and "nie można teraz zapisać" in texts(at.error)
     assert names(settings) == ["Zegar"] and dialog_open(at)
 
     locked_values()  # closed in the spreadsheet: the same click again
-    button(at, save).click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     assert names(settings) == ["Zegar", "Nowe"] and amounts_of(settings, "nowe")[0][1] == 900_000
 
@@ -1135,11 +1188,14 @@ BY_HAND = {"Nazwa", "Twój udział (%)", "Waluta", "Mam od (opcjonalnie)", "Wart
 COUNTY_FIELD, DAY = "Miasto lub powiat", "Z jakiego dnia jest ta wartość"
 OPTIONAL = {"Znasz wartość? (opcjonalnie, całość)", DAY}
 REQUIRED = {"Znana wartość (całość)", DAY}
+PARKING, STORAGE = "Wartość miejsca parkingowego", "Wartość komórki lokatorskiej"
+STORAGE_SIZE = "Metraż komórki (m², opcjonalnie)"
 
 
 @pytest.mark.parametrize(("kind", "title", "automatic"), [
     ("flat", "Dodaj mieszkanie",
-     {COUNTY_FIELD, "Metraż (m²)", "Dzielnica lub okolica (opcjonalnie)", "Rynek", *OPTIONAL}),
+     {COUNTY_FIELD, "Metraż (m²)", "Dzielnica lub okolica (opcjonalnie)", "Rynek", "Miejsce parkingowe", STORAGE,
+      STORAGE_SIZE, *OPTIONAL}),
     ("house", "Dodaj dom", {COUNTY_FIELD, *REQUIRED}),
     ("garage", "Dodaj garaż", {COUNTY_FIELD, *OPTIONAL}),
     ("premises", "Dodaj lokal", {COUNTY_FIELD, "Metraż (m²)", *OPTIONAL}),
@@ -1159,7 +1215,8 @@ def test_every_type_opens_its_own_form(settings, kind, title, automatic):
     if automatic:
         assert labels(at) == COMMON | automatic
         at.radio(key=f"asset_method_{kind}_0").set_value("manual").run()
-        assert labels(at) == BY_HAND | {"Jak wyceniać"} | ({"Rynek"} if kind == "flat" else set())
+        of_a_flat = {"Rynek", PARKING, STORAGE, STORAGE_SIZE} if kind == "flat" else set()
+        assert labels(at) == BY_HAND | {"Jak wyceniać"} | of_a_flat
     elif kind == "debt":
         assert labels(at) == {"Nazwa długu", "Na co jest ten dług", "Waluta", "Twój udział (%)",
                               "Saldo do spłaty (całość)", "Data salda"}
@@ -1228,17 +1285,17 @@ def test_amounts_are_grouped_and_saved_exactly(settings):
     at.text_input(key="asset_name_0").input("Obraz")
     at.text_input(key="asset_value_0").input("1234567,89").run()
     assert at.text_input(key="asset_value_0").value == "1 234 567,89"
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     assert not dialog_open(at) and "Dodano składnik „Obraz”" in texts(at.success)
     (saved,) = assets.read_amounts(assets.values_file(settings.manual_dir), {"obraz"}).amounts
     assert saved.amount == Decimal("1234567.89")
 
 
-@pytest.mark.parametrize(("kind", "method", "field", "save"), [
-    ("other", None, "asset_value_0", "Dodaj składnik"), ("house", "auto", "asset_known_0", "Dodaj składnik"),
-    ("garage", "auto", "asset_known_0", "Dodaj składnik"), ("debt", None, "debt_balance_0", "Dodaj dług")])
-def test_a_wrong_amount_stops_the_save_and_keeps_what_was_typed(settings, kind, method, field, save):
+@pytest.mark.parametrize(("kind", "method", "field"), [
+    ("other", None, "asset_value_0"), ("house", "auto", "asset_known_0"),
+    ("garage", "auto", "asset_known_0"), ("debt", None, "debt_balance_0")])
+def test_a_wrong_amount_stops_the_save_and_keeps_what_was_typed(settings, kind, method, field):
     at = run()
     choose(at, kind, method)
     if method:
@@ -1247,7 +1304,7 @@ def test_a_wrong_amount_stops_the_save_and_keeps_what_was_typed(settings, kind, 
     name = "debt_name_0" if kind == "debt" else "asset_name_0"
     at.text_input(key=name).input("Coś")
     at.text_input(key=field).input("700.000")
-    button(at, save).click().run()
+    add_button(at).click().run()
     assert not at.exception and "Niejednoznaczny zapis" in texts(at.error)
     assert dialog_open(at) and not assets.assets_file(settings.config_dir).exists()
     assert (at.text_input(key=name).value, at.text_input(key=field).value) == ("Coś", "700.000")
@@ -1284,7 +1341,7 @@ def test_offers_in_the_window_leave_it_open(settings, asked):
     assert not at.exception and dialog_open(at) and asked == [CAR]
     assert (at.text_input(key="asset_make_car_0").value, at.number_input(key="asset_year_car_0").value) == (
         "Skoda Marka", 2019)
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.error and not dialog_open(at)
 
 
@@ -1321,7 +1378,7 @@ def test_a_finished_flat_from_a_developer_gets_both_values(settings, method):
     assert not labels(at) & {"Znasz wartość? (opcjonalnie, całość)", "Wartość dzisiaj (całość)"}
     at.text_input(key="asset_finished_0").input("900000")
     at.date_input(key="asset_finished_day_0").set_value(FINISHED)
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     assert not dialog_open(at)
     assert saved_amounts(settings) == [(BOUGHT, Decimal(700000), "stan deweloperski"),
@@ -1337,9 +1394,9 @@ def test_the_page_tells_what_finishing_a_flat_cost(settings):
     at.text_input(key="asset_finished_0").input("900000").run()
     assert "Na wykończenie wychodzi **200\xa0000\xa0zł**" in texts(at.caption)
     at.date_input(key="asset_finished_day_0").set_value(FINISHED)
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
-    assert why(at) == {"Kupione i sprzedane": "+700 000 zł", "Wykończenie": "+200 000 zł", "Zmiana wycen": "0 zł",
+    assert why(at) == {"Kupione i sprzedane": "700 000 zł", "Wykończenie": "200 000 zł", "Zmiana wycen": "0 zł",
                        "Razem": "+900 000 zł"}
     told = f"wykończenie: **200 000 zł**, czyli 900 000 zł z wykończeniem ({FINISHED:%d.%m.%Y}) minus 700 000 zł"
     assert told in texts(at.caption).replace(NBSP, " ")
@@ -1363,7 +1420,7 @@ def test_a_flat_finished_later_is_marked_in_the_window(settings):
     button(at, "Zapisz wartość").click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     assert saved_amounts(settings)[-1] == (TODAY, Decimal(950000), "z wykończeniem, faktury")
-    assert why(at)["Wykończenie"] == "+250 000 zł"
+    assert why(at)["Wykończenie"] == "250 000 zł"
     update(at, flat.id)  # asked once
     assert not [c for c in at.checkbox if c.key.startswith("amount_finished")]
 
@@ -1374,7 +1431,7 @@ def test_an_unfinished_flat_needs_only_the_price_of_the_developer(settings):
     assert not labels(at) & AFTER and "dopisz nową wartość całego mieszkania" in texts(at.caption)
     agreed = BOUGHT - timedelta(days=300)  # the price was agreed long before the flat was handed over
     at.date_input(key="asset_developer_day_0").set_value(agreed)
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     assert saved_amounts(settings) == [(agreed, Decimal(700000), "stan deweloperski")]
 
@@ -1389,7 +1446,7 @@ def test_what_cannot_be_right_about_a_finished_flat_is_told_before_anything_is_s
     at = developer_flat(settings, "auto")
     at.text_input(key="asset_finished_0").input(value)
     at.date_input(key="asset_finished_day_0").set_value(day)
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and told in texts(at.error)
     assert dialog_open(at) and not assets.assets_file(settings.config_dir).exists()
     assert at.text_input(key="asset_developer_0").value == "700 000,00"
@@ -1399,7 +1456,7 @@ def test_the_price_of_the_developer_is_required(settings):
     at = developer_flat(settings, "auto")
     at.text_input(key="asset_developer_0").input("")
     at.radio(key="asset_state_0").set_value("shell").run()
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert "Wpisz cenę od dewelopera" in texts(at.error) and not assets.assets_file(settings.config_dir).exists()
 
 
@@ -1407,11 +1464,192 @@ def test_a_flat_by_hand_without_any_date_is_not_saved(settings):
     at = developer_flat(settings, "manual")
     at.date_input(key="asset_since_0").set_value(None)
     at.radio(key="asset_state_0").set_value("shell").run()
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert "i jej datę" in texts(at.error) and not assets.assets_file(settings.config_dir).exists()
 
 
 # ------------------------------------------------------------------------------------ the window "Zaktualizuj" (D-158)
+# ------------------------------------------------------------- a parking place and a storage room (D-170)
+
+
+def add_places(settings) -> None:
+    """Fifty made-up places in garage halls, all for 40 000 zł."""
+    rows = [(COUNTY, "parking", (TODAY - timedelta(days=100 + number)).isoformat(), 40_000, None, DISTRICT, 0)
+            for number in range(50)]
+    with closing(connect(settings.db_path)) as conn, conn:
+        conn.executemany("INSERT INTO property_sales (county, kind, date, price, area, place, object) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        cache.record(conn, "rcn", f"{COUNTY}:parking", date(2018, 1, 1), TODAY)
+
+
+SAVE_EXTRAS = "Zapisz parking i komórkę"
+
+
+def the_flat(settings) -> assets.AssetConfig:
+    (flat,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
+    return flat
+
+
+def test_a_flat_by_hand_with_a_parking_place_and_a_storage_room(settings):
+    at = run()
+    choose(at, "flat", "manual")
+    at.text_input(key="asset_name_0").input(FLAT)
+    at.text_input(key="asset_value_0").input("500000")
+    at.text_input(key="asset_parking_0").input("45000")
+    at.text_input(key="asset_storage_0").input("12 000")
+    add_button(at).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    flat = the_flat(settings)
+    assert (flat.parking, flat.storage, flat.parking_places) == (45_000, 12_000, None)
+    assert saved_amounts(settings)[0][1] == 500_000  # the amount of the flat alone
+    assert listed(at).loc[FLAT, "Wartość (zł)"] == 557_000
+    note = f"{FLAT}: w wartości jest też miejsce parkingowe 45 000 zł i komórka lokatorska 12 000 zł."
+    assert note in texts(at.caption).replace(NBSP, " ")
+
+    update(at, flat.id)
+    assert "Kwota dotyczy samego mieszkania" in texts(at.caption)
+    key = f"{flat.id}_1"
+    assert at.text_input(key=f"change_parking_{key}").value == "45 000,00"
+    at.text_input(key=f"change_parking_{key}").input("")
+    at.text_input(key=f"change_storage_{key}").input("15000")
+    button(at, SAVE_EXTRAS).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert (the_flat(settings).parking, the_flat(settings).storage) == (None, 15_000)
+    assert listed(at).loc[FLAT, "Wartość (zł)"] == 515_000
+
+
+def test_a_parking_place_valued_from_sales(settings):
+    add_sales(settings)
+    add_places(settings)
+    at = run()
+    choose(at, "flat")
+    assert not {"Ile miejsc", PARKING} & labels(at)  # nothing asked about a place nobody has
+    at.selectbox(key="asset_county_0").set_value(COUNTY).run()
+    at.selectbox(key="asset_parking_way_0").set_value("auto").run()
+    assert "Ile miejsc" in labels(at) and PARKING not in labels(at)
+    at.number_input(key="asset_parking_places_0").set_value(2)
+    at.text_input(key="asset_storage_0").input("12000")
+    add_through_the_form(at)
+    flat = the_flat(settings)
+    assert (flat.parking_places, flat.parking, flat.storage) == (2, None, 12_000)
+
+    row, told, notes = listed(at).loc[FLAT], texts(at.markdown), texts(at.caption)
+    assert row["Status"] == "aktualne" and row["Zwykle między"] != "–"
+    assert "2 miejsca parkingowe" in told.replace(NBSP, " ") and "halach garażowych, razy 2" in told
+    assert "Komórka lokatorska: **12" in told and "Razem z mieszkaniem: **" in told
+    whole = re.search(r"Razem z mieszkaniem: \*\*([0-9,]+)", told)[1].replace(",", ".")
+    assert float(whole) * 1000 == pytest.approx(row["Wartość (zł)"], abs=60)
+    assert "miejsce parkingowe" in notes and "komórka lokatorska" in notes
+
+    update(at, flat.id)
+    key = f"{flat.id}_1"
+    assert at.selectbox(key=f"change_parking_way_{key}").value == "auto"
+    assert at.number_input(key=f"change_parking_places_{key}").value == 2
+    button(at, SAVE_EXTRAS).click().run()
+    assert "Nic się nie zmieniło" in texts(at.info)
+    at.selectbox(key=f"change_parking_way_{key}").set_value("typed").run()
+    button(at, SAVE_EXTRAS).click().run()
+    assert "Wpisz wartość miejsca parkingowego" in texts(at.error)
+    at.text_input(key=f"change_parking_{key}").input("70000")
+    button(at, SAVE_EXTRAS).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert (the_flat(settings).parking_places, the_flat(settings).parking) == (None, 70_000)
+    assert listed(at).loc[FLAT, "Wartość (zł)"] < row["Wartość (zł)"]  # 70 000 for both and not 80 000
+
+
+def test_a_parking_place_and_a_storage_room_are_added_to_a_flat_already_there(settings):
+    """D-171: in a tab of their own, next to the other things a flat can have changed."""
+    add_flat_with_loan(settings)
+    at = update(run(), "mieszkanie")
+    assert "Parking i komórka" in tabs(at)
+    at.text_input(key="change_parking_mieszkanie_0").input("45000")
+    at.text_input(key="change_storage_mieszkanie_0").input("dużo")
+    button(at, SAVE_EXTRAS).click().run()
+    assert "Wpisz kwotę" in texts(at.error) and not the_flat(settings).has_extras
+    at.text_input(key="change_storage_mieszkanie_0").input("12000")
+    button(at, SAVE_EXTRAS).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert not dialog_open(at) and "Zapisano parking i komórkę" in texts(at.success)
+    assert listed(at).loc["Mieszkanie", "Wartość (zł)"] == 857_000
+    assert gain(at) == "0 zł"  # they count from the first day of the flat, so nothing was gained
+
+
+def test_other_data_of_a_flat_leave_its_parking_place_alone(settings):
+    add_sales(settings)
+    add_places(settings)
+    flat_id = add_auto_flat(settings)
+    assets.update_item(assets.assets_file(settings.config_dir), flat_id, parking_places=2, storage=Decimal(9000))
+    at = update(run(), flat_id)
+    at.text_input(key=f"change_name_{flat_id}_0").input("Nowa nazwa")
+    button(at, "Zapisz dane").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert (the_flat(settings).name, the_flat(settings).parking_places) == ("Nowa nazwa", 2)
+
+    # By hand there are no sales to value it from: it goes, and the form says so before.
+    update(at, flat_id)
+    at.radio(key=f"change_method_{flat_id}_1").set_value("manual").run()
+    assert "przestanie się doliczać" in texts(at.caption)
+    button(at, "Zapisz dane").click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert (the_flat(settings).parking_places, the_flat(settings).storage) == (None, 9000)
+
+
+def test_a_parking_place_waits_for_its_prices(settings):
+    add_sales(settings)
+    flat_id = add_auto_flat(settings)
+    alone = listed(run()).loc[FLAT, "Wartość (zł)"]
+    assets.update_item(assets.assets_file(settings.config_dir), flat_id, parking_places=1)
+    at = run()
+    assert listed(at).loc[FLAT, "Wartość (zł)"] == alone and listed(at).loc[FLAT, "Status"] == "ceny do pobrania"
+    assert "nie jest doliczone" in texts(at.caption) and "Pobierz ceny" in {b.label for b in at.button}
+    assert "Miejsca parkingowego nie doliczono" in texts(at.markdown)
+
+
+def test_a_wrong_amount_of_a_storage_room_stops_the_save(settings):
+    at = run()
+    choose(at, "flat", "manual")
+    at.text_input(key="asset_name_0").input(FLAT)
+    at.text_input(key="asset_value_0").input("500000")
+    at.text_input(key="asset_storage_0").input("dużo")
+    add_button(at).click().run()
+    assert "Wpisz kwotę" in texts(at.error) and dialog_open(at)
+    assert not assets.assets_file(settings.config_dir).exists()
+
+
+def test_the_size_of_a_storage_room(settings):
+    """D-172: shown next to its value, which it does not change; it can be emptied again."""
+    add_sales(settings)
+    at = run()
+    choose(at, "flat")
+    at.text_input(key="asset_storage_0").input("12000")
+    at.number_input(key="asset_storage_area_0").set_value(4.0)
+    add_through_the_form(at)
+    assert (the_flat(settings).storage, the_flat(settings).storage_area) == (12_000, 4)
+    told, value = texts(at.markdown).replace(NBSP, " "), listed(at).loc[FLAT, "Wartość (zł)"]
+    assert "Komórka lokatorska (4 m²): **12 000 zł** (3 000 zł za m²), kwota wpisana i stała" in told
+    assert "komórka lokatorska (4 m²) 12 000 zł" in texts(at.caption).replace(NBSP, " ")
+
+    update(at, the_flat(settings).id)
+    key = f"{the_flat(settings).id}_1"
+    assert at.number_input(key=f"change_storage_area_{key}").value == 4
+    at.text_input(key=f"change_storage_{key}").input("")
+    button(at, SAVE_EXTRAS).click().run()
+    assert "Wpisz też wartość komórki" in texts(at.error) and dialog_open(at)
+    assert the_flat(settings).storage == 12_000
+    at.text_input(key=f"change_storage_{key}").input("12000")
+    at.number_input(key=f"change_storage_area_{key}").set_value(None)
+    button(at, SAVE_EXTRAS).click().run()
+    assert not at.exception and not at.error, [e.value for e in at.error]
+    assert the_flat(settings).storage_area is None and listed(at).loc[FLAT, "Wartość (zł)"] == value
+    assert "m²)" not in texts(at.caption)
+
+
+def test_other_kinds_are_not_asked_about_parking(settings):
+    at = run()
+    choose(at, "house")
+    assert not {"Miejsce parkingowe", PARKING, STORAGE} & labels(at)
+
+
 def tabs(at: AppTest) -> list[str]:
     return [tab.label for tab in at.tabs]
 
@@ -1430,7 +1668,7 @@ def test_the_window_has_everything_about_the_chosen_item(settings):
     assert dialog_open(at) and at.session_state["dialog_open"]
     assert at.selectbox(key="wealth_update_item").value is None and not tabs(at)
     at.selectbox(key="wealth_update_item").set_value("mieszkanie").run()
-    assert tabs(at) == ["Nowa wartość", "Historia kwot", "Dane", "Usuń"]
+    assert tabs(at) == ["Nowa wartość", "Historia kwot", "Parking i komórka", "Dane", "Usuń"]
     at.selectbox(key="wealth_update_item").set_value("kredyt").run()
     assert tabs(at) == ["Nowe saldo", "Historia kwot", "Dane", "Usuń"]
     assert "500 000" in texts(at.caption).replace("\xa0", " ")  # the last balance
@@ -1567,7 +1805,7 @@ def test_a_failed_download_of_areas_is_tried_once_and_does_not_block_saving(sett
     assert area_calls.made == [(RURAL, False), (RURAL, True)]
     at.text_input(key="asset_known_0").input("")
     at.date_input(key="asset_since_0").set_value(TODAY)
-    button(at, "Dodaj składnik").click().run()
+    add_button(at).click().run()
     assert not at.exception and not at.error, [e.value for e in at.error]
     (flat,) = assets.load_items(assets.assets_file(settings.config_dir)).assets
     assert (flat.county, flat.place) == (RURAL, None)

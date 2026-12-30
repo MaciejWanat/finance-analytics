@@ -1,8 +1,9 @@
 """Synthetic property prices of one county for the demo (made-up values, never copied from the register).
 
 The demo county is Łódź (TERYT 1061), voivodeship 10. Prices rise smoothly from about 5 000 zł per m2 in 2018 to about
-8 500 zł now for flats; garages, premises, houses and plots follow the same trend from their own level. Flats of a
-smaller size cost more per m2, four districts differ by up to about 20 %, and each sale has a log-normal spread.
+8 500 zł now for flats; garages, premises, houses, plots and parking places follow the same trend from their own level.
+Flats of a smaller size cost more per m2, four districts differ by up to about 20 %, and each sale has a log-normal
+spread.
 Everything comes from fixed seeds, so the same call always writes the same rows.
 """
 
@@ -65,6 +66,8 @@ OTHER_KINDS = {
               "missing_area": 1.0, "noise": 0.3, "pairs": True},
     "plot": {"per_month": (10, 15), "price_2018": 180.0, "per_m2": True, "area": (1000.0, 0.5, 200.0, 10000.0),
              "missing_area": 0.0, "noise": 0.2, "pairs": True},
+    "parking": {"per_month": (15, 30), "price_2018": 21000.0, "per_m2": False, "area": None,
+                "missing_area": 1.0, "noise": 0.3, "pairs": False},
 }
 # (source, key, first day) of every download the demo replaces; the demo needs none of them.
 FETCH_LOG = [
@@ -73,6 +76,7 @@ FETCH_LOG = [
     ("rcn", f"{COUNTY}:premises", START),
     ("rcn", f"{COUNTY}:house", START),
     ("rcn", f"{COUNTY}:plot", START),
+    ("rcn", f"{COUNTY}:parking", START),
     ("gus_bdl", COUNTY, EUROSTAT_START),
     ("gus_bdl", f"farmland:{VOIVODESHIP}", EUROSTAT_START),
     ("eurostat", "dwellings", EUROSTAT_START),

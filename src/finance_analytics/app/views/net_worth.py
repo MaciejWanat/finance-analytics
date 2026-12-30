@@ -3,13 +3,12 @@ can instead be valued from public sale prices, each with a range and a confidenc
 
 A full run only (no timer). The valuation, the estimates and the net worth are cached per data version, items, prices
 and live quotes (`ui.data.load_net_worth`); the change of the period and the figures below are computed on every run.
-The tiles, the second chart and the shares count everything; the first chart and "Skąd ta zmiana" only what was typed in
-here (D-162, D-163).
+The first three tiles, the second chart and the shares count everything; the tile "Wartość majątku", the first chart and
+"Skąd ta zmiana" only what was typed in here (D-162, D-163, D-171).
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import date
 
 import pandas as pd
@@ -38,8 +37,8 @@ from ui.wealth_update import edit_buttons, edit_window
 from finance_analytics import reports
 from finance_analytics.config import get_settings
 from finance_analytics.market.update import update_property_prices
-from finance_analytics.portfolio.appraisal import Appraisal
-from finance_analytics.portfolio.net_worth import explain_change, finishing_costs
+from finance_analytics.portfolio.appraisal import Appraisal, whole_range
+from finance_analytics.portfolio.net_worth import explain_change, finishing_costs, gains, typed_extras
 from finance_analytics.sources import assets as asset_files
 from finance_analytics.sources.places import counties, place_label
 from finance_analytics.sources.sync import wealth_changed
@@ -127,11 +126,13 @@ def rounded(*amounts: float) -> tuple[list[str], str]:
     return [fmt_number(amount / 1e3) for amount in amounts], "tys."
 
 
-def value_range(estimate: Appraisal, share: float) -> str | None:
-    """The user's part of low-high, rounded: "545-735 tys."."""
-    if estimate.low is None:
+def value_range(estimate: Appraisal, share: float, extras: float | None = None) -> str | None:
+    """The user's part of low-high, rounded: "545-735 tys.". Of the thing itself, or of a flat with what belongs to it,
+    when `extras`, the amounts typed in for that, are given."""
+    ends = (estimate.low, estimate.high) if extras is None else whole_range(estimate, extras)
+    if ends is None or ends[0] is None:
         return None
-    (low, high), unit = rounded(estimate.low * share, estimate.high * share)
+    (low, high), unit = rounded(ends[0] * share, ends[1] * share)
     return f"{low}-{high} {unit}"
 
 
@@ -154,7 +155,66 @@ def explanation(asset: asset_files.AssetConfig, estimate: Appraisal) -> str:
     else:
         text = known_text(asset, estimate, whole) if estimate.basis == "known" else median_text(asset, estimate, whole)
         text += f" {error_text(asset, estimate)}"
-    return f"{text} {estimate.problem}" if estimate.problem else text
+    if estimate.problem:
+        text += f" {estimate.problem}"
+    return f"{text} {extras_text(asset, estimate)}" if asset.has_extras else text
+
+
+def parking_today(asset: asset_files.AssetConfig, estimate: Appraisal | None) -> float | None:
+    """What the parking places of a flat are worth, typed in or from sales; None without any, or without a value."""
+    if asset.parking is not None:
+        return float(asset.parking)
+    parking = estimate.parking if estimate else None
+    return None if parking is None or parking.steps.empty else whole_today(parking)
+
+
+def storage_label(asset: asset_files.AssetConfig, name: str) -> str:
+    """`name` with the size of the room, when it is known."""
+    size = asset.storage_area
+    return name if size is None else f"{name} ({fmt_number(float(size), 0 if size % 1 == 0 else 2)} m²)"
+
+
+def extras_text(asset: asset_files.AssetConfig, estimate: Appraisal) -> str:
+    """What was added to the value of a flat, and where each amount comes from (D-170)."""
+    parking, worth, said = estimate.parking, parking_today(asset, estimate), []
+    if asset.parking is not None:
+        said.append(f"Miejsce parkingowe: **{fmt_money(worth, decimals=0)}**, kwota wpisana i stała.")
+    elif parking is not None and worth is None:
+        said.append(f"Miejsca parkingowego nie doliczono. {parking.problem}")
+    elif parking is not None:
+        place = counties()[asset.county].name
+        if parking.place:
+            place += f", {place_label(parking.place, area_names(settings, asset.county))}"
+        count = asset.parking_places
+        what, one = "Miejsce parkingowe", ""
+        if count > 1:
+            what = plural(count, "miejsce parkingowe", "miejsca parkingowe", "miejsc parkingowych")
+            one = f", razy {count}"
+        told = (f"{what}: **{fmt_money_compact(worth)}**. To mediana (cena środkowa) miejsc w halach garażowych{one}: "
+                f"{plural(parking.compared, 'sprzedaż', 'sprzedaże', 'sprzedaży')} z ostatnich 12 miesięcy, {place}.")
+        if parking.error is not None:
+            told += (" W połowie przypadków prawdziwa cena różniła się od wyliczonej o mniej niż "
+                     f"{fmt_pct(parking.error, 0, signed=False)}.")
+        said.append(told)
+    if asset.storage is not None:
+        per_metre = "" if asset.storage_area is None else \
+            f" ({fmt_money(asset.storage / asset.storage_area, decimals=0)} za m²)"
+        said.append(f"{storage_label(asset, 'Komórka lokatorska')}: **{fmt_money(asset.storage, decimals=0)}**"
+                    f"{per_metre}, kwota wpisana i stała, bo takich sprzedaży jest za mało, żeby ją wycenić.")
+    whole = whole_today(estimate) + (worth or 0.0) + float(asset.storage or 0)
+    return " ".join([*said, f"Razem z mieszkaniem: **{fmt_money_compact(whole)}**."])
+
+
+def extras_note(asset: asset_files.AssetConfig, estimate: Appraisal | None) -> str:
+    """Under the table: how much of the value of a flat is its parking place and its storage room."""
+    worth = parking_today(asset, estimate)
+    parts = [f"{what} {fmt_money_compact(amount, asset.currency)}" for what, amount in (
+        ("miejsce parkingowe", worth),
+        (storage_label(asset, "komórka lokatorska"), asset.storage and float(asset.storage))) if amount]
+    missing = asset.parking_places is not None and worth is None
+    text = f"{asset.name}: w wartości {'(za całość) ' if asset.share < 100 else ''}jest też {' i '.join(parts)}." \
+        if parts else f"{asset.name}:"
+    return f"{text} Miejsce parkingowe nie jest doliczone, bo nie ma jeszcze jego ceny." if missing else text
 
 
 def known_text(asset: asset_files.AssetConfig, estimate: Appraisal, whole: str) -> str:
@@ -360,23 +420,34 @@ def over(series: pd.Series) -> float | None:
     return float(series.iloc[-1] - series.asof(start)) if end > start else None
 
 
-change = over(nw.net)
-since_start = nw.net - nw.net.asof(start)
-change_tile = tile("Zmiana w okresie", since_start, "–" if change is None else signed(change), None,
-                   G["wealth_change"], water=True, note="Zmiana majątku netto od początku wybranego okresu.")
-base = float(nw.net.asof(start))
-# A percentage of a tiny or negative base would say nothing.
-if change and round(change) and base > 0 and abs(change / base) <= 10:
-    change_tile = replace(change_tile, delta=fmt_pct(change / base), delta_color="normal")
+wealth = reports.wealth_items(settings.db_path)
+amounts = reports.wealth_amounts(settings.db_path)
+finishing = finishing_costs(amounts[amounts["side"] == "asset"])
+own = nw.daily.loc[nw.daily["side"] == "asset", "date"]
+
+
+def gain_tile() -> Kpi:
+    """What the things typed in here gained or lost in the period: the amount of "Zmiana wycen", day by day (D-171)."""
+    gained = gains(nw, finishing)
+    gained = (gained - gained.asof(start)).round(0) + 0.0
+    return tile("Wartość majątku", gained[gained.index >= own.min()],
+                signed(gained.iloc[-1]) if end > start else "–", None, G["wealth_gain"], water=True,
+                note="Zysk albo strata od początku wybranego okresu na rzeczach wpisanych na tej stronie, bez "
+                "portfela. Pieniądze wydane na zakup i wykończenie nie są zyskiem, więc się tu nie liczą.")
+
+
 kpi_row([
-    tile("Majątek netto", nw.net, fmt_money_compact(float(nw.net.iloc[-1])), change, G["wealth_net"]),
+    tile("Majątek netto", nw.net, fmt_money_compact(float(nw.net.iloc[-1])), over(nw.net), G["wealth_net"]),
     tile("Aktywa", nw.assets, fmt_money_compact(float(nw.assets.iloc[-1])), over(nw.assets), G["wealth_assets"]),
     tile("Długi", nw.debts, fmt_money_compact(float(nw.debts.iloc[-1])), over(nw.debts), G["wealth_debts"],
          debt=True),
-    change_tile,
+    *([gain_tile()] if len(own) else []),
 ])
 latest = nw.daily[nw.daily["date"] == end].set_index("item_id")["value_pln"]
-estimated = sum(float(latest[i]) for i, e in estimates.items() if i in latest.index and not e.steps.empty)
+typed = {a.id: typed_extras(a) for a in items.assets}  # for what belongs to a flat; 0 for anything else
+shares = {a.id: float(a.share) / 100 for a in items.assets}
+estimated = sum(float(latest[i]) - typed[i] * shares[i] for i, e in estimates.items()
+                if i in latest.index and not e.steps.empty)
 if estimated:
     st.caption(f"W tym wartości oszacowane z publicznych cen: {fmt_money_compact(estimated)}, czyli "
                f"{fmt_pct(estimated / float(nw.assets.iloc[-1]), 0, signed=False)} aktywów.",
@@ -427,14 +498,13 @@ def why_it_changed() -> None:
     first = nw.daily["date"].min()
     # A period that reaches the first thing measures from the day before it, so that thing counts as bought.
     since = start if start > first else first - pd.Timedelta(days=1)
-    finishing = finishing_costs(amounts[amounts["side"] == "asset"])
     change = explain_change(nw, since, end, finishing)
     owing = bool((nw.daily["side"] == "debt").any())
     section("Skąd ta zmiana", f"Tylko rzeczy {'i długi ' if owing else ''}wpisane na tej stronie, bez inwestycji i "
             f"gotówki. Od {fmt_date(max(start, first))} do dziś.", help=G["wealth_why"])
-    shown = [Part("Kupione i sprzedane", change.traded, G["wealth_traded"])]
+    shown = [Part("Kupione i sprzedane", change.traded, G["wealth_traded"], spent=True)]
     if len(finishing):
-        shown.append(Part("Wykończenie", change.finishing, G["wealth_finishing"]))
+        shown.append(Part("Wykończenie", change.finishing, G["wealth_finishing"], spent=True))
     shown.append(Part("Zmiana wycen", change.valuations, G["wealth_valuations"]))
     if owing:
         shown += [Part("Spłacone długi", change.repaid, G["wealth_repaid"]),
@@ -465,9 +535,6 @@ def first_amounts_note() -> None:
     st.caption(f":material/info: {text}")
 
 
-wealth = reports.wealth_items(settings.db_path)
-amounts = reports.wealth_amounts(settings.db_path)
-own = nw.daily.loc[nw.daily["side"] == "asset", "date"]
 both_charts = len(own) > 0 and not v.total.empty  # without a portfolio the chart of the whole shows the same
 if both_charts:
     things_over_time(own.min())
@@ -523,7 +590,7 @@ for item in wealth[~wealth["id"].isin(sold["id"])].itertuples(index=False):
     if estimate is not None:
         reach = estimate.prices_to
         if not estimate.steps.empty and value is not None:
-            between = value_range(estimate, float(item.share))
+            between = value_range(estimate, float(item.share), typed[item.id])
             confidence = CONFIDENCE_LABELS[estimate.confidence]
             if reach is not None:
                 source = source_label(item.kind, estimate)
@@ -580,6 +647,10 @@ table(
 if not sold.empty:
     st.caption("Sprzedane (poza tabelą): "
                + ", ".join(f"{s.name} ({fmt_date(s.until)})" for s in sold.itertuples(index=False)) + ".")
+gone = set(sold["id"])
+for flat in items.assets:
+    if flat.has_extras and flat.id in latest.index and flat.id not in gone:
+        st.caption(f":material/garage: {extras_note(flat, estimates.get(flat.id))}")
 if stale:
     st.warning(f"Warto wpisać nową kwotę: {', '.join(stale)}. Wartość rzeczy odświeżaj co rok, a saldo długu co "
                f"{STALE_DEBT_DAYS} dni.", icon=":material/schedule:")

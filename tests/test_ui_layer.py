@@ -754,11 +754,42 @@ def test_change_parts_show_signed_amounts_and_dashes_when_unknown():
 
     at = AppTest.from_function(page).run()
     assert not at.exception, at.exception
+    assert [">+100" in at.get("html")[0].proto.body, ">−30" in at.get("html")[1].proto.body] == [True, True]
     assert [c.value.rsplit("**", 2)[1] for c in at.caption] == [f"+70{NBSP}zł", "–"]
     assert len(at.columns) == 3
     # The amounts stand at the bottom, so a label that wraps does not push its own below the others.
     cards = [next(iter(column.children.values())).proto.flex_container for column in at.columns]
     assert {card.Justify.Name(card.justify) for card in cards} == {"SPACE_BETWEEN"}
+
+
+def test_money_spent_is_neither_green_nor_red():
+    """D-171: no "+", a colour of its own, and a minus only when more was sold than bought."""
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from ui.components import Part, change_parts
+
+        change_parts([Part(name, amount, "a", spent=True) for name, amount in (("a", 700.0), ("b", -50.0), ("c", 0.0))],
+                     650.0, total_label="Razem")
+
+    at = AppTest.from_function(page).run()
+    assert not at.exception, at.exception
+    spent, back, nothing = (e.proto.body for e in at.get("html"))
+    tokens = TOKENS["light"]
+    assert f"color:{tokens.spent}" in spent and f">700{NBSP}zł<" in spent
+    assert f"color:{tokens.spent}" in back and f">−50{NBSP}zł<" in back
+    assert f"color:{tokens.ink_primary}" in nothing
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_colour_of_money_spent_can_be_read(mode):
+    def luminance(color: str) -> float:
+        parts = [int(color[i: i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in parts)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    darker, lighter = sorted(map(luminance, (TOKENS[mode].spent, TOKENS[mode].surface)))
+    assert (lighter + 0.05) / (darker + 0.05) >= 4.5
 
 
 def test_five_parts_go_in_two_rows():

@@ -14,11 +14,12 @@ import yaml
 # Automatic items (method auto) are valued from public prices and keep only what the user typed: the purchase
 # price of the flat, the car and the plot as their known values; the gold has no amounts at all (its grams are
 # valued at the NBP price of the day), and the garage and the second flat are valued from the median alone.
+# The first flat has a parking place, valued from sales, and a storage room with a value typed in.
 # The PPK stays by hand.
 DEMO_ASSETS = [
     {"id": "flat-main", "name": "Mieszkanie", "kind": "flat", "currency": "PLN", "share": 100,
      "since": date(2021, 3, 1), "note": "demo", "method": "auto", "county": "1061", "place": "106105_9",
-     "area": 72},
+     "area": 72, "parking_places": 1, "storage": 12000, "storage_area": 4},
     {"id": "flat-small", "name": "Drugie mieszkanie", "kind": "flat", "currency": "PLN", "share": 100,
      "since": date(2024, 6, 1), "note": "demo: wycena tylko z cen", "method": "auto", "county": "1061",
      "place": "106104_9", "area": 38},

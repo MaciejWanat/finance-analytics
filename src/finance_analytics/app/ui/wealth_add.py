@@ -28,6 +28,7 @@ from ui.wealth_forms import (
     ask_offers,
     close_window,
     county_input,
+    extras_inputs,
     finish_problem,
     known_from_offers,
     known_inputs,
@@ -135,8 +136,9 @@ def since_input(column, label: str, round_: int) -> date | None:
                              key=f"asset_since_{round_}", help=G["wealth_since"])
 
 
-def save_button(label: str, round_: int) -> bool:
-    return st.button(label, type="primary", icon=":material/add:", key=f"wealth_add_save_{round_}")
+def save_button(round_: int) -> bool:
+    """The last step of a form, drawn on the right. No plus: it looks like one more field to add (D-171)."""
+    return st.button("Dodaj", type="primary", key=f"wealth_add_save_{round_}")
 
 
 # ------------------------------------------------------------------------------------------ a flat from a developer
@@ -218,13 +220,14 @@ def auto_asset_form(settings: Settings, kind: str, round_: int) -> None:
     developer = developer_inputs(round_) if market_input(kind, round_) == "primary" else None
     if kind != "gold" and developer is None:
         known, day = known_inputs(kind, "asset", str(round_))
+    extras, extras_problem = extras_inputs("auto", "asset", str(round_)) if kind == "flat" else ({}, None)
     if kind == "car":
         found = known_from_offers(f"asset_{round_}", values)
     st.caption(SENT.get(kind, SENT["county"]))
-    with st.container(horizontal=True):
-        submitted = save_button("Dodaj składnik", round_)
+    with st.container(horizontal=True, horizontal_alignment="distribute" if kind == "car" else "right"):
         if kind == "car":
             asking = offers_button(f"asset_{round_}")
+        submitted = save_button(round_)
     if asking:
         ask_offers(f"asset_{round_}", values["make"], values["model"], values["year"])
     if not submitted:
@@ -234,6 +237,7 @@ def auto_asset_form(settings: Settings, kind: str, round_: int) -> None:
         problem = "wpisz, od kiedy to masz („Mam od”)"
     if not problem and kind != "gold" and developer is None:
         problem = known_problem(kind, "asset", str(round_), known, day)
+    problem = problem or extras_problem
     if problem:
         show_error(problem)
         return
@@ -241,7 +245,8 @@ def auto_asset_form(settings: Settings, kind: str, round_: int) -> None:
     try:
         if developer:
             amounts = developer_amounts(developer, since, round_)
-        item = asset_files.add_asset(items_path, name, kind, share=share, since=since, method="auto", **values)
+        item = asset_files.add_asset(items_path, name, kind, share=share, since=since, method="auto", **values,
+                                     **extras)
     except ValueError as exc:
         show_error(exc)
         return
@@ -272,19 +277,23 @@ def manual_asset_form(settings: Settings, kind: str, round_: int) -> None:
         developer = developer_inputs(round_)
     else:
         value, day = dated_amount("Wartość dzisiaj (całość)", "Data wartości", field, f"asset_day_{round_}")
+    extras, extras_problem = extras_inputs("manual", "asset", str(round_)) if kind == "flat" else ({}, None)
     st.caption("Wpisz wartość całej rzeczy, nie swojej części: udział aplikacja policzy sama. Bez daty „mam od” "
                "rzecz pojawi się na wykresie dopiero od dnia wpisanej wartości.")
-    if not save_button("Dodaj składnik", round_):
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        submitted = save_button(round_)
+    if not submitted:
         return
     problem = save_problem(settings)
     if not problem and developer is None:
         problem = money_error(field) or ("wpisz wartość i jej datę" if value is None or day is None else None)
+    problem = problem or extras_problem
     if problem:
         show_error(problem)
         return
     try:
         amounts = developer_amounts(developer, since, round_) if developer else [(day, value, "")]
-        item = asset_files.add_asset(items_path, name, kind, currency=currency, share=share, since=since)
+        item = asset_files.add_asset(items_path, name, kind, currency=currency, share=share, since=since, **extras)
     except ValueError as exc:
         show_error(exc)
         return
@@ -308,7 +317,9 @@ def debt_form(settings: Settings, items: asset_files.ItemsResult, round_: int) -
     share = share_input(right, f"debt_share_{round_}")
     field = f"debt_balance_{round_}"
     balance, day = dated_amount("Saldo do spłaty (całość)", "Data salda", field, f"debt_day_{round_}")
-    if not save_button("Dodaj dług", round_):
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        submitted = save_button(round_)
+    if not submitted:
         return
     problem = save_problem(settings) or money_error(field)
     if not problem and (balance is None or day is None):

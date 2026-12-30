@@ -247,10 +247,12 @@ class Part:
     label: str
     amount: float | None  # signed, PLN; None: nothing to tell yet, shown as "–"
     help: str  # ui/glossary.py
+    spent: bool = False  # money put in, not a gain: a colour of its own and no "+" (D-171)
 
 
 def change_parts(parts: Sequence[Part], total: float | None, *, total_label: str, key: str = "") -> None:
-    """Where a change came from: one column per part with its signed whole złoty, then the sum they add up to.
+    """Where a change came from: one column per part with its whole złoty, signed and green or red unless it is money
+    spent, then the sum they add up to.
 
     The amounts stand at the bottom of the cards, in one line also when a label wraps. They are rounded together
     (`whole_parts`), so the columns add up to the sum shown under them. `key`: needed for a second one on a page."""
@@ -262,8 +264,8 @@ def change_parts(parts: Sequence[Part], total: float | None, *, total_label: str
     for column, part, amount in zip(columns[: len(parts)], parts, amounts, strict=True):
         with column.container(border=True, height="stretch", gap="small", vertical_alignment="distribute"):
             st.markdown(part.label, help=part.help)
-            tone = "good" if amount and amount > 0 else "bad" if amount and amount < 0 else "neutral"
-            st.html(answer_html(fmt_money(amount, decimals=0, signed=True), tone, current_mode()))
+            tone = "neutral" if not amount else "spent" if part.spent else "good" if amount > 0 else "bad"
+            st.html(answer_html(fmt_money(amount, decimals=0, signed=not part.spent), tone, current_mode()))
     shown = fmt_money(round(total) if known else None, decimals=0, signed=True)
     st.caption(f"{total_label}: **{shown}**.")
 
@@ -384,9 +386,10 @@ class Answer:
 
 
 def answer_html(answer: str, tone: str, mode: str, sub: str | None = None) -> str:
-    """The answer in large type, green for a gain and red for a loss, with an optional smaller line under it."""
+    """The answer in large type, green for a gain, red for a loss and cream for money spent, with an optional smaller
+    line under it."""
     tokens = TOKENS[mode]
-    color = {"good": tokens.good, "bad": tokens.bad}.get(tone, tokens.ink_primary)
+    color = {"good": tokens.good, "bad": tokens.bad, "spent": tokens.spent}.get(tone, tokens.ink_primary)
     under = (f'<div style="font-size:0.875rem;color:{tokens.ink_secondary};font-variant-numeric:tabular-nums">'
              f"{html.escape(sub)}</div>") if sub else ""
     return (f'<div style="font-size:1.6rem;font-weight:600;line-height:1.3;color:{color};'

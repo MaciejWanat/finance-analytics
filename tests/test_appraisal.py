@@ -26,6 +26,7 @@ from finance_analytics.portfolio.appraisal import (
     appraise,
     appraise_all,
     appraise_gold,
+    appraise_parking,
     car_market,
     confidence,
     farmland_index,
@@ -35,6 +36,7 @@ from finance_analytics.portfolio.appraisal import (
     median_level,
     prepare,
     resale_misses,
+    whole_range,
 )
 from finance_analytics.portfolio.net_worth import (
     ITEM_COLUMNS,
@@ -845,6 +847,70 @@ def test_the_four_parts_still_add_up():
     assert whole.traded == pytest.approx(400_000 - 500_000 + second * 11 / 13, abs=0.01)
 
 
+# ------------------------------------------------------------------------ what belongs to a flat (D-170)
+
+
+def with_places(sales, *known, **item) -> tuple[WealthInputs, Appraisal]:
+    """A flat in a county with these places in garage halls, and its appraisal."""
+    inputs = wealth([flat(since="2026-08-20", **item)], [("flat", *pair) for pair in known])
+    row, market = next(inputs.items.itertuples(index=False)), prepare(RISING, TODAY)
+    halls = prepare(county(sales), TODAY, "parking", market.index, market.last)
+    return inputs, replace(appraise(row, inputs.amounts, market, TODAY), parking=appraise_parking(row, halls, TODAY))
+
+
+def test_parking_places_cost_the_median_of_places_in_halls_and_move_with_flats():
+    inputs, a = with_places(whole("2026-10-10", 39_000, 15), ("2026-08-20", 440_000), parking_places=2, storage=10_000)
+    assert (a.parking.basis, a.parking.compared, a.parking.unit_price) == ("median", 15, pytest.approx(39_000))
+    assert steps(a.parking) == {"2026-08-01": 66_000, "2026-09-01": 72_000, "2026-10-01": 78_000}
+    assert a.amount == 520_000 and a.known == 440_000  # the flat alone, whatever belongs to it
+    total = with_appraisals(inputs, {"flat": a}).amounts.set_index("date")["amount"]
+    assert {f"{day:%m-%d}": round(amount, 2) for day, amount in total.items()} == {
+        "08-01": 516_000, "08-20": 516_000, "09-01": 562_000, "10-01": 608_000}
+    assert inputs.amounts["amount"].tolist() == [440_000]  # the inputs are not changed
+
+
+def test_places_near_the_flat_come_first():
+    sales = whole("2026-10-10", 60_000, 15) + [(D("2026-10-10"), 30_000, np.nan, "126104_9.0031", 0)] * 15
+    _, near = with_places(sales, parking_places=1, place=AREA)
+    _, anywhere = with_places(sales, parking_places=1)
+    assert (near.parking.place, near.parking.amount) == (AREA, pytest.approx(60_000))
+    assert (anywhere.parking.place, anywhere.parking.amount) == (None, pytest.approx(45_000))
+
+
+def test_too_few_places_leave_the_flat_and_the_typed_amounts():
+    inputs, a = with_places(whole("2026-10-10", 39_000, 14), ("2026-08-20", 440_000), parking_places=1, storage=10_000)
+    assert a.parking.steps.empty and "halach garażowych" in a.parking.problem and ASK not in a.parking.problem
+    assert with_appraisals(inputs, {"flat": a}).amounts["amount"].iloc[-1] == 530_000
+    assert whole_range(replace(a, error=0.1), 10_000) == (pytest.approx(478_000), pytest.approx(582_000))
+
+
+def test_the_range_of_a_flat_with_its_parking_place_and_storage_room():
+    _, a = with_places(whole("2026-10-10", 40_000, 15), ("2026-08-20", 440_000), parking_places=1)
+    a = replace(a, error=0.1, parking=replace(a.parking, error=0.25))
+    assert whole_range(a, 10_000) == (pytest.approx(468_000 + 40_000), pytest.approx(572_000 + 60_000))
+    unmeasured = replace(a, parking=replace(a.parking, error=None))
+    assert whole_range(unmeasured) == (pytest.approx(468_000 + 40_000), pytest.approx(572_000 + 40_000))
+    assert whole_range(replace(a, error=None), 10_000) is None
+
+
+def test_typed_extras_are_added_to_every_amount_of_a_flat_by_hand():
+    inputs = wealth([flat(method="manual", since="2026-01-01", until="2026-10-01", share=0.5, parking=30_000,
+                          storage=10_000), flat("gone", method="manual", since="2026-01-01", until="2026-10-01",
+                                                storage=5_000), flat("empty", method="manual", storage=5_000),
+                     flat("other", method="manual")],
+                    [("flat", "2026-02-01", 400_000), ("flat", "2026-06-01", 450_000), ("flat", "2026-10-01", 500_000),
+                     ("gone", "2026-02-01", 100_000), ("gone", "2026-10-01", 0), ("other", "2026-02-01", 7_000)])
+    nw = value_net_worth(with_appraisals(inputs, {}), NOTHING.total, TODAY)
+    daily = nw.daily.set_index(["item_id", "date"])["value_pln"]
+    assert daily["flat", D("2026-01-01")] == daily["flat", D("2026-05-31")] == 220_000
+    assert daily["flat", D("2026-06-01")] == 245_000
+    assert daily["flat", D("2026-09-30")] == 270_000 and daily["flat"].index[-1] == D("2026-09-30")
+    assert nw.daily.set_index(["item_id", "date"])["carried"]["flat"].sum() == 31  # still before the first amount
+    assert set(daily["gone"]) == {105_000}  # 0 on the day of the sale is no price, with extras neither
+    assert set(daily["other"]) == {7_000}
+    assert "empty" not in daily.index and len(nw.warnings) == 1  # a storage room alone does not make a flat
+
+
 # ----------------------------------------------------------------------------------------- loader
 
 
@@ -890,6 +956,7 @@ def test_every_kind_from_the_database(tmp_path):
     db = tmp_path / "finance.db"
     items = [
         {"id": "flat", "kind": "flat", "area": 50}, {"id": "garage", "kind": "garage"},
+        {"id": "parked", "kind": "flat", "area": 50, "parking_places": 2, "storage": 5_000},
         {"id": "premises", "kind": "premises", "area": 120}, {"id": "house", "kind": "house"},
         {"id": "plot", "kind": "plot", "area": 800}, {"id": "empty", "kind": "plot"},
         {"id": "field", "kind": "farmland", "area": 20_000},
@@ -901,6 +968,7 @@ def test_every_kind_from_the_database(tmp_path):
     with closing(sqlite3.connect(db)) as conn:
         migrate(conn)
         sales = {"flat": RISING.sales, "garage": county(whole("2026-10-10", 30_000, 15)).sales,
+                 "parking": county(whole("2026-10-10", 20_000, 15)).sales,
                  "premises": county(whole("2026-10-10", 800_000, 15, area=100.0)).sales,
                  "farmland": county(fields("2026-10-10", 60_000, 15)).sales}
         for kind, rows in sales.items():
@@ -926,11 +994,12 @@ def test_every_kind_from_the_database(tmp_path):
     inputs = load_wealth(db)
     found = appraise_all(db, inputs, TODAY)
     assert {item_id: a.amount and round(a.amount) for item_id, a in found.items()} == {
-        "flat": 67_708, "garage": 30_000, "premises": 960_000, "house": 520_000, "plot": 130_000, "empty": None,
-        "field": 120_000, "poor": 150_000, "gold": 4_300, "car": 63_360, "pension": None}
+        "flat": 67_708, "garage": 30_000, "parked": 67_708, "premises": 960_000, "house": 520_000, "plot": 130_000,
+        "empty": None, "field": 120_000, "poor": 150_000, "gold": 4_300, "car": 63_360, "pension": None}
     assert found["pension"].problem == appraisal.NOT_AUTOMATIC
     nw = value_net_worth(with_appraisals(inputs, found), NOTHING.total, TODAY)
-    assert nw.net.iloc[-1] == pytest.approx(sum(a.amount or 0 for a in found.values()))
+    assert found["flat"].parking is None and found["parked"].parking.amount == pytest.approx(40_000)
+    assert nw.net.iloc[-1] == pytest.approx(sum(a.amount or 0 for a in found.values()) + 45_000)
     assert len(nw.warnings) == 3  # the plot without a value, the pension and the house by hand
 
 

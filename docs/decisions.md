@@ -1597,6 +1597,8 @@ Public data sources:
     | Flat | median, same area and size ±25 % | 14 % | 28 % | same |
     | Flat | known value | 20–23 % | 32–40 % | two cities, about 9 000 pairs; many renovated in between, the second price mostly above the forecast |
     | Garage | median price | 22–26 % | 55–56 % | two cities, 42 and 111 sales |
+    | Place in a garage hall (checked 2026-12-30, D-170) | median price | 25–32 % | 50–68 % | seven cities, 7 159 sales |
+    | Storage room (checked 2026-12-30, D-170; not used) | median price | 46–80 % | 94–416 % | the same cities, 1 to 143 sales in each |
     | Commercial premises | median per m² | 19–25 % | 47–61 % | two cities, 58 and 65 sales |
     | House | known value | 24 % | 48 % | one city, 154 pairs, buildings of every kind |
     | Building plot | median per m² | 36–59 % | 72–208 % | four counties |
@@ -1851,7 +1853,7 @@ Public data sources:
 - **Testing:** the split, its levels and the unchanged level of the app in `tests/test_diagnostics.py`; the tiles and the line under them in `tests/test_ui_layer.py`; in the browser on the demo.
 
 ### D-143 "Majątek": net worth on its own page
-- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built in four steps (D-148, D-149, D-150); the forms that add refined by D-156, a second chart added by D-162; the split of the change superseded by D-163
+- **Date:** 2026-12-23 · **Status:** Accepted (R-022); built in four steps (D-148, D-149, D-150); the forms that add refined by D-156, a second chart added by D-162; the split of the change superseded by D-163; the tile "Zmiana w okresie" by D-171
 - **Context:** the user wants one page with everything they own, property above all. Agreed in an interview (`/grill-me`). A flat worth many times the portfolio would hide every investment result if it entered the existing pages.
 - **Decision:**
   - **Net worth** = the value of the whole portfolio (XTB, bonds, bank cash) + property, land, cars, physical gold, PPK/PPE/OFE and "Inne" − debts. Every item and every debt has the user's share in %, 100 by default, and only that share counts.
@@ -2031,7 +2033,7 @@ Public data sources:
 - **Testing:** made-up pages, answers with random parts broken, and a test that nothing but the forms calls the download (`tests/test_offers.py`); the clicks on the page (`tests/test_net_worth_page.py`).
 
 ### D-156 "Majątek": a window that adds, with a form for each type, and an amount field with grouped thousands
-- **Date:** 2026-12-24 · **Status:** Accepted by the user (R-022; refines the layout of D-143 and where the forms of D-155 stand; the forms left on the page moved to a window, and the button below the figures, by D-158)
+- **Date:** 2026-12-24 · **Status:** Accepted by the user (R-022; refines the layout of D-143 and where the forms of D-155 stand; the forms left on the page moved to a window, and the button below the figures, by D-158); the button that saves changed by D-171
 - **Context:** the user did not notice that the form for a flat could also add a car: the kind was hidden in a list. Amounts showed as "1234567,89", which is hard to read.
 - **Decision:**
   - **One button "Dodaj"** at the top of the page, also when the page is empty, opens a window. It first shows the ten kinds and "Kredyt lub pożyczka" as buttons, then only the fields of the chosen one; "Zmień typ" goes back. The two blocks that added items and debts leave the page. Defaults, checks, notes about what is sent and the order of writing the files stay as they were.
@@ -2057,7 +2059,7 @@ Public data sources:
 - **Testing:** fake servers (`tests/test_property_market.py`); the form online, offline, after a failure and during another update (`tests/test_net_worth_page.py`).
 
 ### D-158 "Majątek": a second window, "Zaktualizuj", for everything about an item already there
-- **Date:** 2026-12-24 · **Status:** Accepted by the user (R-022; refines the layout of D-143 and D-156, and where the forms of D-155 stand)
+- **Date:** 2026-12-24 · **Status:** Accepted by the user (R-022; refines the layout of D-143 and D-156, and where the forms of D-155 stand); a tab for flats added by D-171
 - **Context:** below the figures stood four blocks: "Zapisz nową wartość", "Ceny ofert auta", "Zapisane wartości" and "Zmień lub usuń składnik". The user could not tell what "Zapisz nową wartość" was for, since it listed only things already entered, nor which block to use for what.
 - **Decision:**
   - **A button "Zaktualizuj" next to "Dodaj"**, shown once there is an item or a debt, opens a window. The user chooses the item first, then sees four tabs about it alone: "Nowa wartość" ("Nowe saldo" for a debt), "Historia kwot", "Dane" and "Usuń". The page keeps only figures.
@@ -2129,7 +2131,7 @@ Public data sources:
 - **Testing:** the sum and both parts of the change by hand, for every pair of days; the page with a portfolio, without one and without debts (`tests/test_net_worth.py`, `tests/test_net_worth_page.py`).
 
 ### D-163 "Majątek": "Skąd ta zmiana" counts only what was typed in on the page
-- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; supersedes the four parts of D-143 and the split in the sentence of D-162); a part for finishing a flat added by D-164
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; supersedes the four parts of D-143 and the split in the sentence of D-162); a part for finishing a flat added by D-164; the colour of what was bought and sold changed by D-171
 - **Context:** the four parts explained the change of the whole net worth: the result of the investments, valuations, debt repaid, and money saved or spent. The last one mixed a flat that appeared with deposits and bank balances, so its amount matched nothing the user knew. The user wants only the things from this page there, no cash and no investments.
 - **Decision:**
   - **The change of the things typed in, after the debts typed in**, split into "Zmiana wycen", "Kupione i sprzedane" (at the whole value), "Spłacone długi" and "Nowe długi". Without any debt only the first two are shown. They add up exactly.
@@ -2140,7 +2142,7 @@ Public data sources:
 - **Testing:** each part by hand (a loan, a car bought and sold, shares, a debt in euro, a balance carried back), random periods that add up, and the page with a bank account that must not count (`tests/test_net_worth.py`, `tests/test_net_worth_page.py`).
 
 ### D-164 "Majątek": what finishing a flat cost
-- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; builds on the two amounts of D-159, adds a part to D-163)
+- **Date:** 2026-12-24 · **Status:** Requested by the user (R-022; builds on the two amounts of D-159, adds a part to D-163); the colour of its card changed by D-171
 - **Context:** the user enters the developer's price and the value with the finish, and wants to see how much went into finishing. Until now that money raised "Zmiana wycen", as if the flat had gained it.
 - **Decision:**
   - **The cost** = the value once finished − the developer's price, both from `asset_values.csv`, told by the beginning of their notes ("stan deweloperski", "z wykończeniem"). The last such price and the first such value after it count; one of them alone, or a value below the price, gives nothing.
@@ -2236,3 +2238,61 @@ Public data sources:
   - "Tak" can stand over less money than a fund on the S&P 500 bought for złoty would have left, and "Nie" over more: that comparison, with the dollar, is on "Co by było, gdyby…" and "Porównanie".
   - A fund's currency is the one it is quoted in (D-059), so an unhedged fund on US shares quoted in euro gains from a dearer dollar here through its price.
 - **Testing:** by hand: a currency gain alone, a result ahead of the index only by the rate, the index itself with a deposit and a move of the dollar, over hours and within a day (`tests/test_benchmark.py`); the S&P 500's result worked out day by day from the deposits, closes and the currency return, a move of the dollar that leaves the gap in place, and amounts that add up in every period, with no badges (`tests/test_portfolio_view.py`).
+
+### D-170 "Majątek": the parking place and the storage room of a flat
+- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; adds to the flats of D-144, D-145 and D-156); the fields in "Zaktualizuj" moved to a tab of their own by D-171; the size of a storage room added by D-172
+- **Context:** a flat is often owned together with a place in the garage hall and a storage room. The value of a flat from public prices leaves both out: a place sold in the same deed rules that deed out (D-160). The user asked for fields for both, valued by the app if it can do it, and constant otherwise.
+- **Decision:**
+  - **A flat can have a parking place and a storage room**, in "Dodaj" and on "Dane" of "Zaktualizuj". They are a part of the flat, not items of their own: one row, one share, one day of purchase and sale.
+  - **The parking place can be valued**, for a flat valued automatically: "Mam, wyceń z cen sprzedaży" and how many (1 to 10). A place in a garage hall is sold as a share of the hall, so the app takes second-hand sales of garages in shares of at most 1/5, at 1 000 to 500 000 zł: the median of the last 12 months in the flat's area or district when it has 15 sales, else in the county. Over time it moves with the county's index of flats.
+  - **Or typed in**: "Mam, wpiszę wartość", and the only way for a flat valued by hand. A typed amount is constant until the user changes it.
+  - **The storage room is only typed in** and constant. It cannot be valued: see the measurements below.
+  - **Amounts in `asset_values.csv` are of the flat alone** (a known value, the price, a sale). The two extras are added to every day on which the flat is worth something. The forms say so, and to leave the fields empty when the amount already covers them.
+  - **In `assets.yaml`:** `parking_places` (a number, only with `method: auto`) or `parking` (an amount), and `storage` (an amount), in the currency of the flat. Not both of the first two.
+  - **The page** names the two amounts under the table and explains them in "Jak powstały wyceny". The usual range adds the range of the parking place to the one of the flat, as both can miss the same way; typed amounts have none. "Pewność" is the one of the flat, by far the larger part. Typed amounts do not count as "oszacowane z publicznych cen".
+  - **Without enough sales** the parking place is not added, and the page says so and asks for an amount.
+- **Measured** on second-hand sales of 12 months (to 2026-10-01) in the public register, read 2026-12-30:
+
+  | City | Places sold | Median | Typical error | One in five above |
+  |---|---|---|---|---|
+  | Warszawa | 3 505 | 48 000 zł | 27 % | 58 % |
+  | Wrocław | 1 111 | 38 000 zł | 32 % | 61 % |
+  | Kraków | 1 097 | 53 500 zł | 31 % | 68 % |
+  | Poznań | 974 | 37 000 zł | 32 % | 62 % |
+  | Gdańsk and Gdynia | 308 | 40 700 zł | 26 % | 63 % |
+  | Łódź | 164 | 40 000 zł | 25 % | 50 % |
+
+  - **Storage rooms:** units under 15 m² of the function "inna" had 1 to 143 sales a year in a city, a typical error of 46 to 80 % and one in five beyond 94 to 416 %. Flats with an attached room of 1 to 10 m² were not dearer per m² (−10 to +3 %), so their prices do not tell the value of the room either.
+- **Checked on the real register, 2026-12-30,** with a made-up flat with two places, in a data folder of its own: one place 39 100 zł in Łódź (155 sales, typical error 25 %), 55 200 zł in Kraków (1 047, 28 %), 38 000 zł in Poznań (962, 32 %). The download with the flats took 30 to 42 s.
+- **Alternatives:**
+  - Items of their own: possible before, with the kind "Garaż" or "Inne", and still possible. But "Garaż" is the median of whole garages, 1.4 to 2.4 times the price of a place in a hall.
+  - Only shares written as 1/N: a slightly smaller error, 20 to 29 %, but far fewer counties with 15 sales (2 instead of 7 in dolnośląskie, 2 instead of 6 in śląskie). Shares of 1/2 to 1/4 are garages of two to four owners.
+  - A share of the flat's value, or a price per m² of the storage room: nothing in the register supports a figure.
+- **Consequences:**
+  - A single place can differ from the median by a third. The register does not tell a place on a car lift, or one behind another car, from an ordinary one.
+  - A flat that starts to have its parking place valued needs "Pobierz ceny" once, as the register was read without places. Nothing new is sent: they are in the same file as the flats.
+  - Migration 0022 recreates the two tables of items and amounts, which are rebuilt from the files.
+- **Testing:** the file (`tests/test_assets.py`); shares, prices and a county without garages (`tests/test_register.py`); planning and what waits for prices (`tests/test_property_kinds.py`); the median, the number of places, ranges and days (`tests/test_appraisal.py`); both windows, the texts, a wrong amount and a parking place still without prices (`tests/test_net_worth_page.py`). In the browser on demo data, light and dark, wide and narrow.
+
+### D-171 "Majątek": money spent does not look like a gain, and a tile with the gain alone
+- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; supersedes the tile "Zmiana w okresie" of D-143, the colours of two cards of D-163 and D-164, the button of the forms of D-156, and where D-170 put the fields in "Zaktualizuj")
+- **Context:** four remarks from use. The plus on "Dodaj składnik" read as "add one more field", not as "save". An amount with a "+" in green on "Kupione i sprzedane" looked like a profit, although it is money spent. "Zmiana w okresie" mixed the portfolio, savings and purchases, so it answered no question the user has. The parking place and the storage room of a flat already there were hard to find among its other data.
+- **Decision:**
+  - **The button of the forms that add** says "Dodaj", without an icon, on the right. For a car "Sprawdź ceny ofert" stays on the left of the same row. The button on the page that opens the window keeps its plus: there it does mean adding.
+  - **"Kupione i sprzedane" and "Wykończenie"** have no "+" and a colour of their own, a cream yellow (`Tokens.spent`; a dark ochre in light mode, to be readable). A minus stays, when more was sold than bought. "Zmiana wycen" and the two cards of debts keep green and red; for the debts the user was asked and chose so.
+  - **The tile "Wartość majątku"** replaces "Zmiana w okresie": the gain or loss of the things typed in on the page over "Okres", without the portfolio and without the money spent on buying and finishing, with its line day by day. It is the amount of "Zmiana wycen", in every period. Without such things there are three tiles.
+  - **One computation for both** (`net_worth.gains`): how the values moved day by day while the things were held, and what the rates did to debts in other currencies, less the cost of finishing on its day. `explain_change` takes the difference of two days from it.
+  - **"Parking i komórka"** is a tab of its own in "Zaktualizuj", only for a flat, with its own button. "Dane" no longer has these fields; it says so when switching to values by hand would drop a parking place valued from sales.
+- **Alternatives:** the tile with today's value and the gain as its badge: the user asked for the gain alone, and today's value is in the sentence under the tiles. The change of the value with purchases in it: the step of a purchase would hide every gain, as in the chart below.
+- **Consequences:** the percentage of the old tile is gone; the change of the whole in złoty is still under "Majątek netto". Payments into PPK and gold bought later count as a gain, as in "Zmiana wycen": the page knows only what a thing is worth.
+- **Testing:** the gain day by day by hand, and against the card over random periods (`tests/test_net_worth.py`); the tile, the cards, the buttons and the new tab (`tests/test_net_worth_page.py`); the colour, its contrast in both modes and the missing plus (`tests/test_ui_layer.py`). In the browser on demo data, light and dark, wide and narrow.
+
+### D-172 "Majątek": the size of a storage room
+- **Date:** 2026-12-30 · **Status:** Requested by the user (R-022; adds to D-170)
+- **Context:** a storage room has a size, and the user wants to note it. A size could also have made a value possible, so it was measured again, this time per m².
+- **Decision:**
+  - **An optional field "Metraż komórki (m²)"** next to its value, in "Dodaj" and on "Parking i komórka". It is shown with the value, under the table and in "Jak powstały wyceny", there with the price per m².
+  - **It changes no figure**, so it stays in `assets.yaml` (`storage_area`) and is not in the database. It needs a value: a size alone would add nothing, and the form says so.
+  - **The value stays typed in and constant.** Second-hand rooms of 1 to 15 m² in the register extracts of D-170, each against the median per m² of the others: half miss by more than 38 to 54 % and one in five by more than 72 to 272 % over 12 months, 28 to 152 sales in each of five extracts (one more has a single sale). Better than the median of whole rooms (55 to 87 %), still far from a parking place (25 to 32 %).
+- **Alternatives:** the value worked out from the size and a price per m² that the user types: two numbers to look up instead of one.
+- **Testing:** the file and its limits (`tests/test_assets.py`), both windows, the texts and emptying the field (`tests/test_net_worth_page.py`).

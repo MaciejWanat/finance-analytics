@@ -428,6 +428,58 @@ def test_what_each_kind_needs(paths, kind, changes, message):
     assert not path.exists()
 
 
+# ------------------------------------------------------------------------ what belongs to a flat (D-170)
+
+
+def test_the_extras_of_a_flat_round_trip_and_are_synced(settings, paths):
+    path, _ = paths
+    by_hand = files.add_asset(path, "Kawalerka", "flat", currency="EUR", parking=Decimal("9000.50"),
+                              storage=Decimal(2000), storage_area=Decimal("3.5"))
+    auto = add_auto(path, parking_places=2, storage=Decimal(12000))
+    plain = files.add_asset(path, "Trzecie", "flat")
+    assert files.load_items(path).assets == [by_hand, auto, plain] and files.load_items(path).errors == []
+    assert [a.has_extras for a in (by_hand, auto, plain)] == [True, True, False]
+    text = path.read_text(encoding="utf-8").split("assets:\n- ", 1)[1]
+    assert "parking: 9000.5\n" in text and "parking_places: 2\n" in text and text.count("storage:") == 2
+    assert text.count("storage_area: 3.5\n") == 1 and text.count("storage_area") == 1
+    assert sync(settings).errors == []
+    assert query(settings, "SELECT parking_places, parking, storage FROM wealth_items ORDER BY rowid") == [
+        (None, 9000.5, 2000.0), (2, None, 12000.0), (None, None, None)]
+
+
+def test_no_extras_are_written_as_0(paths):
+    path, _ = paths
+    flat = add_auto(path, parking_places=0, parking=Decimal(0), storage=Decimal(0), storage_area=Decimal(0))
+    assert not flat.has_extras and "storage" not in path.read_text(encoding="utf-8").split("assets:\n- ", 1)[1]
+
+
+@pytest.mark.parametrize(("changes", "message"), [
+    ({"parking": Decimal(-1)}, "większa od zera"),
+    ({"storage": Decimal(-1)}, "większa od zera"),
+    ({"storage": Decimal(10) ** 12}, "mniejsza niż bilion"),
+    ({"storage": Decimal("NaN")}, "storage"),
+    ({"storage": Decimal(1), "storage_area": Decimal(-1)}, "metraż komórki musi być większy od zera"),
+    ({"storage": Decimal(1), "storage_area": Decimal(101)}, "nie większy niż 100"),
+    ({"storage_area": Decimal(4)}, "wpisz też wartość komórki"),
+    ({"parking_places": 11}, "od 1 do 10"),
+    ({"parking_places": -1}, "od 1 do 10"),
+    ({"parking_places": 1, "parking": Decimal(1)}, "nie obie naraz"),
+    ({"parking_places": 1, "method": "manual"}, "wpisz też wartość"),
+])
+def test_what_cannot_be_right_about_the_extras(paths, changes, message):
+    path, _ = paths
+    with pytest.raises(ValueError, match=message):
+        add_auto(path, **changes)
+    assert not path.exists()
+
+
+def test_only_a_flat_has_extras(paths):
+    path, _ = paths
+    for extra in ({"parking": Decimal(1)}, {"storage": Decimal(1)}, {"storage_area": Decimal(1)}):
+        with pytest.raises(ValueError, match="tylko do mieszkania"):
+            files.add_asset(path, "Dom", "house", **extra)
+
+
 def test_amounts_go_under_their_own_columns(tmp_path):
     """A file edited by hand may have its columns in any order, and more of them."""
     path = tmp_path / "asset_values.csv"

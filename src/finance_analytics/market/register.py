@@ -52,6 +52,7 @@ LAND_M2_ABOVE = 20.0
 LAND_SAMPLE = 10  # parcels needed to tell the unit
 
 DEED, MARKET, SELLER = "tran_lokalny_id_iip", "tran_rodzaj_rynku", "tran_sprzedajacy"
+PART_SOLD = "nier_udzial"
 SECOND_HAND, PRIVATE = "rynekWtorny", "osobaFizyczna"
 # A private seller stands for a second-hand sale only where the marked sales of the county do not contradict it.
 PRIVATE_CHECKED = 30
@@ -82,13 +83,15 @@ class Sale(NamedTuple):
 
 @dataclass(frozen=True)
 class Query:
-    """One kind of question to the register; all of them ask for free-market sales of a whole property."""
+    """One kind of question to the register; all of them ask for free-market sales of a whole property, or of places in
+    a garage hall."""
 
     layer: str
     conditions: tuple[tuple[str, tuple[str, ...]], ...]  # (column, any of these values)
     object_field: str
     area_field: str | None
     price_fields: tuple[str, ...]  # of the property itself; else the price of a deed about this one thing
+    part: float | None = None  # sold as a part of a unit, at most this large; None: only whole things
     single_only: bool = False  # keep only deeds about one thing: the price of others is for several
     unit: bool = False  # a unit in a building: second-hand only, and known by more than its id
 
@@ -102,6 +105,10 @@ def _units(*functions: str) -> Query:
 QUERIES = {
     "flat": _units("mieszkalna"),
     "garage": _units("garaz"),
+    # A place in a garage hall is sold as a part of the hall: "1/120", or "1250/79489" where the areas are the parts.
+    # A half or a third is a garage for two or three, not a place (D-170).
+    "parking": Query("lokale", (("lok_funkcja", ("garaz",)),), "lok_id_lokalu", None,
+                     ("lok_cena_brutto", "nier_cena_brutto"), part=0.2, unit=True),
     "premises": _units("handlowoUslugowa", "biurowa"),
     "house": Query(
         "budynki", (("nier_rodzaj", ("nieruchomoscGruntowaZabudowana",)), ("bud_rodzaj", ("mieszkalny",))),
@@ -113,7 +120,7 @@ QUERIES = {
         "dzi_id_dzialki", "dzi_pow_ewid", ("dzi_cena_brutto", "nier_cena_brutto"), single_only=True,
     ),
 }
-_WHOLE_ON_FREE_MARKET = (("tran_rodzaj_trans", ("wolnyRynek",)), ("nier_udzial", ("1/1",)))
+_FREE_MARKET, _WHOLE = ("tran_rodzaj_trans", ("wolnyRynek",)), (PART_SOLD, ("1/1",))
 _COLUMNS = {
     "lokale": {MARKET, SELLER, "lok_nr_kond", "lok_liczba_izb"},
     "budynki": set(),
@@ -134,6 +141,7 @@ class _Limits:
 LIMITS = {
     "flat": _Limits(area=(10, 400), unit=(500, 100_000)),
     "garage": _Limits(price=(1_000, 500_000)),
+    "parking": _Limits(price=(1_000, 500_000)),
     "premises": _Limits(area=(5, 5_000), unit=(300, 100_000)),
     "house": _Limits(price=(30_000, 20_000_000)),
     "plot": _Limits(area=(200, 10_000), unit=(1, 20_000)),
@@ -301,8 +309,7 @@ def fetch_sales(voivodeship: str, layer: str, wanted: Iterable[tuple[str, str]],
     if any(not COUNTY_CODE.fullmatch(county) or county[:2] != voivodeship for county, _ in wanted):
         raise PropertyError("nieprawidłowy kod powiatu")
     queries = [QUERIES[query] for _, query in wanted]
-    columns = _COLUMNS[layer] | {"teryt", "dok_data", DEED, "tran_cena_brutto"} | {
-        name for name, _ in _WHOLE_ON_FREE_MARKET} | {
+    columns = _COLUMNS[layer] | {"teryt", "dok_data", DEED, "tran_cena_brutto", _FREE_MARKET[0], PART_SOLD} | {
         name for q in queries for name in (*dict(q.conditions), q.object_field, q.area_field, *q.price_fields) if name}
     url = FILE_URL.format(voivodeship=voivodeship, layer=layer)
     try:
@@ -349,15 +356,26 @@ def _second_hand(rows: pa.Table) -> pa.Table:
 
 def _sales(rows: pa.Table, kind: str) -> list[Sale]:
     """The sales of one county that answer the query `kind`."""
+    import pyarrow as pa
+
     query, found = QUERIES[kind], rows
-    for column, values in (*_WHOLE_ON_FREE_MARKET, *query.conditions):
+    for column, values in (_FREE_MARKET, *query.conditions, *([] if query.part else [_WHOLE])):
         found = _where(found, column, values)
+    if query.part:
+        places = [0 < _fraction(sold) <= query.part for sold in found[PART_SOLD].to_pylist()]
+        found = found.filter(pa.array(places, pa.bool_()))  # the type for a county without any
     # The price of a deed is the one of a flat only when nothing else was sold with it, a place in a garage neither.
     # A house stays one with its shed, so there only houses count, and only parcels among parcels.
     things = Counter((rows if query.unit else found)[DEED].to_pylist())
     if query.unit:
         found = _second_hand(found)
     return sales_from_rows((row for batch in found.to_batches(BATCH) for row in batch.to_pylist()), kind, things)
+
+
+def _fraction(sold: str | None) -> float:
+    """'1/4' -> 0.25; 0 for anything else."""
+    parts = re.fullmatch(r"([0-9]+)\s*/\s*([0-9]+)", (sold or "").strip())
+    return int(parts[1]) / int(parts[2]) if parts and int(parts[2]) else 0.0
 
 
 def _positive(value: float | None) -> float | None:
@@ -377,8 +395,8 @@ def _object(property_id: str, row: dict, query: Query) -> int:
     """A hash that tells the same property sold again; 0: unknown.
 
     The id of a unit names only its building, so the size, floor and rooms are part of what makes it the same one. An id
-    without a cadastral area ('7') is one that many have."""
-    if not _place(property_id):
+    without a cadastral area ('7') is one that many have, and the one of a garage hall is shared by all its places."""
+    if query.part or not _place(property_id):
         return 0
     known = [property_id]
     if query.unit:

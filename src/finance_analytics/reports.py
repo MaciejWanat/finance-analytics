@@ -417,7 +417,8 @@ def wealth_without_prices(db_path: Path, lacking: Collection[str] = ()) -> set[s
 
     `lacking`: items the prices so far do not value, or not for all the time. The form of a flat downloads only the
     register, so for these the medians of GUS and the index of Eurostat count as well (D-165)."""
-    items = _query(db_path, "SELECT id, kind, county, since FROM wealth_items WHERE side = 'asset' AND method = 'auto'")
+    items = _query(db_path, "SELECT id, kind, county, since, parking_places FROM wealth_items "
+                            "WHERE side = 'asset' AND method = 'auto'")
     read = {(r.source, r.key): r.date_from for r in
             _query(db_path, "SELECT source, key, date_from FROM fetch_log WHERE date_from <= date_to").itertuples()}
     first_gold = GOLD_FIRST_DAY.isoformat()
@@ -433,7 +434,10 @@ def wealth_without_prices(db_path: Path, lacking: Collection[str] = ()) -> set[s
     def missing(item) -> bool:
         if item.kind == "gold":
             return read.get((GOLD_SOURCE, GOLD_KEY), "9999") > max(item.since or first_gold, first_gold)
-        return any(key not in read for key in needed(item.kind, item.county, item.id in lacking))
+        keys = needed(item.kind, item.county, item.id in lacking)
+        if item.kind == "flat" and pd.notna(item.parking_places):
+            keys.append(("rcn", f"{item.county}:parking"))
+        return any(key not in read for key in keys)
 
     return {item.id for item in items.itertuples(index=False) if missing(item)}
 

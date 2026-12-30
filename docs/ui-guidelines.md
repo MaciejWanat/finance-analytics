@@ -91,6 +91,7 @@ Load the `dataviz` skill before designing a new chart form.
 - Amounts `12 345,67 zł`; compact in tiles `463,5 tys. zł`, `1,24 mln zł`; other currencies keep their ISO code (`99,00 USD`).
 - Percentages from fractions: `+3,4%`. A sign only where direction matters (results, changes), not for shares.
 - Gains are green and losses red, via `signed=` in `table` and `delta` in `Kpi`. Colour is never the only signal: the sign or arrow is always there too.
+- Money the user spent is not a gain: no "+", and `Tokens.spent` instead of green (`Part(spent=True)` in `change_parts`, D-171).
 - Dates `16.11.2026`; timestamps in tables `2026-11-16 14:30` (sortable); say when a time is UTC.
 - Copy:
   - write in sentence case and as short statements;
@@ -101,6 +102,7 @@ Load the `dataviz` skill before designing a new chart form.
   - Add new terms there first; a test checks that every `G["…"]` used by a page exists.
   - Explain in plain Polish, one or two sentences, and say what the number means for the user, not just how it is computed.
 - Material icons (`:material/name:`) for headings of cards, empty states and buttons. Emoji are not used.
+- A plus only on a button that opens something new to add. A button that ends a form which adds has no icon and stands on the right (D-171).
 
 ## 6. States
 

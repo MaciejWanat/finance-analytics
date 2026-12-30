@@ -381,6 +381,7 @@ def test_prices_of_the_map_service_stay_until_the_files_replace_them(conn, setti
     conn.execute("PRAGMA user_version = 20")
     conn.commit()
     migrate(conn)
+    add_item(conn, county="0264")  # 0022 makes the table of items anew; the sync fills it
     assert stored(conn) == SALES and days(conn) is None and cache.coverage(conn, "gus_bdl", "0264")
     assert reports.wealth_without_prices(settings.db_path) == {"flat"}
     report = update_property(conn, TODAY, clients=Fake(flats=0).clients)

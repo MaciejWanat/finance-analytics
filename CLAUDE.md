@@ -77,13 +77,14 @@ report, never from memory.
   - `config.py`: where the app lives (checkout or installed package) and the data directory layout (D-065).
   - `preferences.py`: `config/settings.yaml` (`network`, `live_source`, `poll_seconds`, `stream_seconds`, `inbox_dir`, `today_tile`,
     `period`, the goal of "Co by było, gdyby…", `tax_losses` and `tax_other` per tax year).
-  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0021_*.sql`, version in `PRAGMA user_version`.
+  - `db/`: plain `sqlite3`. Numbered migrations `db/migrations/0001..0022_*.sql`, version in `PRAGMA user_version`.
   - `sources/`: files → projection tables. Contents:
     - `xtb/schema.py` and `xtb/parser.py` for the export;
     - `accounts.py` for `accounts.yaml` (XTB, bonds and bank accounts);
     - `bonds.py` for `manual/bonds.csv`, `config/bond_series.yaml` and the shipped series files (D-026);
     - `cash.py` for `manual/cash_balances.csv` (bank balances, D-027);
-    - `assets.py` for `config/assets.yaml` and `manual/asset_values.csv` (items, values and debts of "Majątek", D-144);
+    - `assets.py` for `config/assets.yaml` and `manual/asset_values.csv` (items, values and debts of "Majątek", D-144; the parking
+      place and storage room of a flat, D-170);
     - `places.py`: counties and communes with their TERYT codes, from `resources/places.csv` (D-149);
     - `instruments.py`: asset class of an instrument (D-040, crypto D-118), its US twin (D-113) and its model class (D-116): rules plus
       `config/instruments.yaml` overrides;
@@ -128,9 +129,9 @@ report, never from memory.
     - `attribution.py`: the PLN return split into prices × currencies × other (D-023).
     - `slicing.py`: a filtered part of the portfolio (asset classes, instruments) with its own flows (D-085).
     - `dividends.py`: dividends in PLN at NBP D-1 and the PIT-38 estimate (D-024).
-    - `net_worth.py`: "Majątek": the net worth of each day (investments, bank accounts, assets and debts, each at its share), and where the change of the things and debts typed in came from, without the portfolio (D-143, D-163).
+    - `net_worth.py`: "Majątek": the net worth of each day (investments, bank accounts, assets and debts, each at its share), and where the change of the things and debts typed in came from, without the portfolio (D-143, D-163), and their gain day by day (D-171).
     - `appraisal.py`: what property, land, gold and cars are worth by public prices, one table of rules per kind, and the measured
-      error of that (D-145 to D-147, D-149, D-150).
+      error of that (D-145 to D-147, D-149, D-150); the parking places of a flat too (D-170).
     - `inflation.py`: price level from CPI, real returns, value in today's złoty (D-025).
     - `bonds.py`: treasury bonds: interest periods, rates, daily value, coupons, early redemption (D-026).
     - `scenarios.py`: "Co by było, gdyby…" section A: the same flows in other investments, per account (D-099, D-105).
@@ -154,7 +155,8 @@ report, never from memory.
     - `portfolio_view.py`: the figures of Portfel, computed apart from drawing them and kept until something in their key
       changes (D-111): a new input must join `_view_key`;
     - `wealth_add.py`: the window "Dodaj" of "Majątek": the types, then a form for each (D-156), for a flat also its market (D-159);
-    - `wealth_update.py`: the window "Zaktualizuj": a new value, the amounts so far, the data and the removal of one item
+    - `wealth_update.py`: the window "Zaktualizuj": a new value, the amounts so far, of a flat its parking place and storage
+      room (D-171), the data and the removal of one item
       or debt (D-158); `wealth_forms.py`: the fields, car offers and saving both windows share (D-146, D-157);
     - `money.py`: `money_input`, the amount field that groups thousands (D-156);
     - `saved_rows.py`: the editable table of a CSV file kept by hand (Gotówka, Majątek), built from the file, never

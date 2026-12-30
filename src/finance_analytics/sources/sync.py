@@ -530,14 +530,16 @@ def _write_wealth(conn, settings: Settings, result: SyncResult) -> None:
         "until": a.until and a.until.isoformat(), "linked_id": None, "note": a.note or None, "method": a.method,
         "county": a.county, "place": a.place, "area": _float(a.area), "soil": a.soil, "grams": _float(a.grams),
         "make": a.make, "model": a.model, "year": a.year, "yearly_loss": _yearly_loss(a),
+        "parking_places": a.parking_places, "parking": _float(a.parking), "storage": _float(a.storage),
     } for a in items.assets]
-    unused = dict.fromkeys(("kind", "since", "until", *asset_files.VALUATION_FIELDS))  # a debt is never valued
+    # A debt is never valued.
+    unused = dict.fromkeys(("kind", "since", "until", *asset_files.VALUATION_FIELDS, *asset_files.EXTRA_FIELDS))
     rows += [{
         **unused, "id": d.id, "side": "debt", "name": d.name, "currency": d.currency, "share": float(d.share / 100),
         "linked_id": d.asset_id, "note": d.note or None, "method": "manual",
     } for d in items.debts]
     columns = ("id", "side", "name", "kind", "currency", "share", "since", "until", "linked_id", "note", "method",
-               *asset_files.VALUATION_FIELDS)
+               *asset_files.VALUATION_FIELDS, *asset_files.EXTRA_FIELDS)
     conn.executemany(
         f"INSERT INTO wealth_items ({', '.join(columns)}) VALUES ({', '.join(f':{c}' for c in columns)})",
         rows,

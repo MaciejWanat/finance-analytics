@@ -13,6 +13,9 @@ valuation); the newest one on or before the day counts, and before the first one
 any, the level is the only anchor. Gold needs none of this: grams times the price of the day (`appraise_gold`).
 Everything above the loader is a pure function of its inputs.
 
+The parking places of a flat are appraised next to it (`Appraisal.parking`, D-170), as a kind of their own: the median
+of places in garage halls. Its storage room is not: the register has too few of them, at prices too far apart.
+
 Months are whole numbers since 1970, days too: the maths is done on numpy arrays.
 """
 
@@ -20,7 +23,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import cache, cached_property
 from pathlib import Path
@@ -33,7 +36,7 @@ from finance_analytics.portfolio.net_worth import WealthInputs
 from finance_analytics.portfolio.scenarios import GOLD_TICKER
 from finance_analytics.sources.places import commune_of
 
-RULES = 2  # bump when the results change, so UI caches are not reused
+RULES = 3  # bump when the results change, so UI caches are not reused
 
 HECTARE = 10_000.0  # m2
 MIN_SIMILAR = 15  # sales behind a median
@@ -80,6 +83,7 @@ class Kind:
     months: int = 12  # of sales behind a median
     trusted: float = np.inf  # a median with a larger typical error is not used
     too_wrong: str = ""  # what to say then
+    ask: str = ASK  # what the owner can do without a median
 
     def units(self, area):
         """How many times its price per unit something of this area (m2) costs."""
@@ -89,6 +93,8 @@ class Kind:
 KINDS = {
     "flat": Kind("Za mało sprzedaży podobnych mieszkań w tym powiecie, żeby policzyć medianę.", similar=0.25),
     "garage": Kind("Za mało sprzedanych garaży w tym powiecie, żeby policzyć medianę.", per=None),
+    "parking": Kind("Za mało sprzedanych miejsc w halach garażowych w tym powiecie, żeby policzyć medianę.", per=None,
+                    ask="Wpisz wartość miejsca parkingowego, jeśli ją znasz."),
     "premises": Kind("Za mało sprzedaży podobnych lokali w tym powiecie, żeby policzyć medianę.", similar=0.5),
     "house": Kind("Rejestr cen rzadko podaje metraż domów, więc nie ma z czym porównać tego domu.", median=False),
     "plot": Kind("Ceny działek różnią się za bardzo, żeby policzyć wartość tej jednej z innych sprzedaży.",
@@ -134,7 +140,7 @@ class Appraisal:
     prices_to: pd.Timestamp | None  # the last day of the last month of that source; for gold the day of its last price
     compared: int  # similar sales behind a median; 0 for a known value and for the published medians of GUS
     unit_price: float | None  # PLN of the median today, None for a known value: per m2; of farmland per hectare; of a
-    #                           garage the whole one; of gold the price of a gram
+    #                           garage or a parking place the whole one; of gold the price of a gram
     place: str | None  # the place the median is really from; None: the whole county
     error: float | None  # half of the checked sales were further than this fraction from their estimate
     error_wide: float | None  # one in five was further than this
@@ -143,6 +149,7 @@ class Appraisal:
     problem: str | None  # Polish: why there is no value, or what is missing in it
     known: float | None = None  # the owner's value behind the newest amount, and its day; None for a median
     known_on: pd.Timestamp | None = None
+    parking: Appraisal | None = None  # of all the parking places of a flat; not in any figure above
 
     @property
     def amount(self) -> float | None:
@@ -156,6 +163,18 @@ class Appraisal:
     @property
     def high(self) -> float | None:
         return None if self.amount is None or self.error is None else self.amount * (1 + self.error)
+
+
+def whole_range(estimate: Appraisal, typed: float = 0.0) -> tuple[float, float] | None:
+    """The usual range of a flat with what belongs to it. The estimates of the flat and of its parking places can miss
+    the same way, so their ranges add up; a part without a measured error and the amounts `typed` in count as they are.
+    None when the error of the flat itself is not known."""
+    if estimate.low is None or estimate.high is None:
+        return None
+    parking = estimate.parking
+    more = parking.amount if parking is not None and parking.amount is not None else 0.0
+    low, high = (more, more) if parking is None or parking.low is None else (parking.low, parking.high)
+    return estimate.low + low + typed, estimate.high + high + typed
 
 
 @dataclass(frozen=True)
@@ -631,7 +650,7 @@ def _no_anchor(item_id: str, market: Market, area: float, too_wrong: bool) -> Ap
     if rules.median and rules.per and not area > 0:
         problem = NO_AREA
     else:
-        problem = f"{rules.too_wrong if too_wrong else rules.no_level} {ASK}"
+        problem = f"{rules.too_wrong if too_wrong else rules.no_level} {rules.ask}"
     return _unvalued(item_id, problem, **({} if index is STILL else _newest_prices(index)))
 
 
@@ -730,7 +749,18 @@ def appraise_all(db_path: Path, inputs: WealthInputs, today: date) -> dict[str, 
         else:
             soil = item.soil if item.kind == "farmland" else None
             found[item.id] = appraise(item, amounts, market(item.kind, item.county, soil), today)
+            if item.kind == "flat" and pd.notna(item.parking_places):
+                parking = appraise_parking(item, market("parking", item.county, None), today)
+                found[item.id] = replace(found[item.id], parking=parking)
     return found
+
+
+def appraise_parking(item, market: Market, today: date) -> Appraisal:
+    """All the parking places of a flat, held as long as it is: the median of one, the amounts of the flat say nothing
+    about them."""
+    nothing_known = pd.DataFrame({"date": pd.DatetimeIndex([]), "amount": np.array([], dtype=float)})
+    one = appraise(item, nothing_known, market, today)
+    return replace(one, steps=one.steps.assign(amount=one.steps["amount"] * item.parking_places))
 
 
 def car_market(item, amounts: pd.DataFrame, prices: pd.Series, today: date) -> Market:

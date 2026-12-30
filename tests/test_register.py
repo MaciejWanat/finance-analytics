@@ -187,6 +187,28 @@ def test_garages_need_no_size():
     assert sales[0].object == 0 != sales[1].object  # without a size it cannot be told from its neighbours
 
 
+def test_places_in_a_garage_hall_are_sold_as_small_parts_of_it():
+    """D-170: the id and the size are those of the hall, so neither tells one place from another."""
+    place = {"lok_funkcja": "garaz", "lok_id_lokalu": "146512_8.1114.110_BUD.9_LOK", "lok_pow_uzyt": 900}
+    sold = {1: "1/120", 2: "1250/79489", 3: "1/5", 4: " 2 / 60 "}
+    others = {5: "1/1", 6: "1/2", 7: "1/4", 8: None, 9: "", 10: "-/-", 11: "1/0", 12: "0/80", 13: "12/80 cz."}
+    rows = [flat(n, **place, nier_udzial=part, lok_cena_brutto=40000 + n) for n, part in (sold | others).items()]
+    rows += [flat(20, **place, nier_udzial="1/80", tran_rodzaj_rynku="rynekPierwotny"),
+             flat(21, nier_udzial="1/80")]  # a part of a flat
+    sales = fetch(rows, "parking")
+    assert [(s.price, s.area, s.object, s.kind) for s in sales] == [(40000 + n, None, 0, "parking") for n in sold]
+    assert {s.place for s in sales} == {"146512_8.1114"}
+    assert [s.price for s in fetch(rows, "garage")] == [40005]
+    assert fetch([flat(1)], "parking") == []
+
+
+def test_the_price_of_a_place_sold_with_a_flat():
+    place = {"lok_funkcja": "garaz", "nier_udzial": "1/80", "tran_lokalny_id_iip": "deal-1"}
+    both = [flat(1), flat(2, **place, lok_cena_brutto=None, tran_cena_brutto=540000)]
+    assert fetch(both, "parking") == []  # only the price of the whole deed is known
+    assert [s.price for s in fetch([flat(1), flat(2, **place, lok_cena_brutto=40000)], "parking")] == [40000]
+
+
 def test_premises_are_shops_or_offices_with_a_price_per_m2():
     sales = fetch([
         flat(1, lok_funkcja="handlowoUslugowa", lok_pow_uzyt=80), flat(2, lok_funkcja="biurowa"),

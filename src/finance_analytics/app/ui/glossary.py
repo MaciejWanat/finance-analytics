@@ -777,15 +777,16 @@ G: dict[str, str] = {
         "Ile jeszcze jesteś winien: salda kredytów i pożyczek w Twoim udziale. Wzrost długu jest pokazany na "
         "czerwono, spłata na zielono."
     ),
-    "wealth_change": (
-        "O ile zmienił się majątek netto od początku wybranego okresu. Liczy się tu wszystko, także portfel i gotówka, "
-        "oraz pieniądze, które odłożyłeś albo wydałeś, więc to nie jest zysk. Procent liczony od majątku netto z "
-        "początku okresu."
+    "wealth_gain": (
+        "Zysk (+) albo strata (−) w wybranym okresie na rzeczach, które wpisujesz na tej stronie, bez portfela: o ile "
+        "zmieniły się ich wyceny, odkąd je masz. Pieniądze wydane na zakup i wykończenie się nie liczą. To ta sama "
+        "kwota co „Zmiana wycen” niżej."
     ),
     "wealth_why": (
         "Z czego wzięła się zmiana wartości tego, co wpisujesz na tej stronie. Bez akcji, obligacji i kont bankowych: "
-        "wynik inwestycji jest na stronie Portfel. Dlatego suma jest inna niż w kafelku „Zmiana w okresie”, który "
-        "liczy wszystko."
+        "wynik inwestycji jest na stronie Portfel. Dlatego suma jest inna niż zmiana w kafelku „Majątek netto”, który "
+        "liczy wszystko. Na zielono i czerwono są zyski i straty oraz długi, a pieniądze wydane na zakup i wykończenie "
+        "mają osobny kolor."
     ),
     "wealth_valuations": (
         "O ile więcej (+) albo mniej (−) są warte rzeczy, odkąd je masz: mieszkania, ziemia, samochody, złoto. Liczy "
@@ -794,7 +795,8 @@ G: dict[str, str] = {
     ),
     "wealth_traded": (
         "Rzeczy, które przybyły w tym okresie, minus te, które sprzedałeś. Każda liczy się całą swoją wartością: "
-        "kupiona z pierwszego dnia, w którym ją masz, a sprzedana z ostatniego. To nie jest zysk ani strata."
+        "kupiona z pierwszego dnia, w którym ją masz, a sprzedana z ostatniego. To nie jest zysk ani strata. Minus "
+        "oznacza, że sprzedane były warte więcej niż kupione."
     ),
     "wealth_finishing": (
         "Wartość z wykończeniem minus cena od dewelopera. Tyle wydałeś, jeśli jako wartość z wykończeniem wpisałeś "
@@ -838,8 +840,8 @@ G: dict[str, str] = {
         "wybierasz, co to jest."
     ),
     "wealth_update": (
-        "Nowa wartość rzeczy albo nowe saldo kredytu, a także poprawki, dzień sprzedaży i usuwanie. Wybierasz, czego "
-        "dotyczy zmiana."
+        "Nowa wartość rzeczy albo nowe saldo kredytu, miejsce parkingowe i komórka mieszkania, a także poprawki, dzień "
+        "sprzedaży i usuwanie. Wybierasz, czego dotyczy zmiana."
     ),
     "wealth_kind": (
         "Rodzaj składnika. Od niego zależy, do której części majątku należy."
@@ -926,13 +928,36 @@ G: dict[str, str] = {
         "z jej datą, a po wykończeniu wpisz w „Zaktualizuj” nową wartość całego mieszkania. Koszt wykończenia nie musi "
         "podnieść ceny o tyle samo."
     ),
+    "wealth_extras": (
+        "Miejsce parkingowe i komórka lokatorska należą do mieszkania, więc doliczają się do jego wartości przez cały "
+        "czas, od kiedy je masz. Garaż, który chcesz widzieć jako osobną rzecz, dodaj przyciskiem „Dodaj” jako „Garaż”."
+    ),
+    "wealth_parking_way": (
+        "Wycena z cen sprzedaży to mediana (cena środkowa) miejsc w halach garażowych sprzedanych w ostatnim roku w "
+        "tej okolicy, a gdy jest ich za mało, w całym powiecie. Zmienia się razem z cenami mieszkań. Zamknięty garaż "
+        "bywa dwa razy droższy: wpisz wtedy jego wartość albo dodaj go osobno."
+    ),
+    "wealth_parking_places": "Ile miejsc parkingowych należy do mieszkania. Cena jednego jest mnożona przez tę liczbę.",
+    "wealth_parking": (
+        "Ile są warte wszystkie Twoje miejsca parkingowe razem, w walucie mieszkania. Kwota jest stała: zmieni się "
+        "dopiero, gdy wpiszesz inną."
+    ),
+    "wealth_storage": (
+        "Ile jest warta komórka lokatorska, w walucie mieszkania. Aplikacja jej nie wycenia: komórki rzadko sprzedaje "
+        "się osobno, a ich ceny różnią się za bardzo, także w przeliczeniu na metr. Kwota jest stała: zmieni się "
+        "dopiero, gdy wpiszesz inną."
+    ),
+    "wealth_storage_area": (
+        "Ile metrów ma komórka. Możesz zostawić puste: metraż widać przy jej wartości, ale niczego nie zmienia w "
+        "wyliczeniach."
+    ),
     "wealth_market": (
         "Od kogo kupiłeś mieszkanie. Od dewelopera: podajesz cenę zakupu, a jeśli jest wykończone, także wartość po "
         "wykończeniu. Z drugiej ręki: wystarczy jedna wartość."
     ),
     "wealth_developer": (
-        "Cena samego mieszkania w stanie deweloperskim, bez wykończenia. Jeśli garaż dodajesz osobno, nie wliczaj go "
-        "tutaj."
+        "Cena samego mieszkania w stanie deweloperskim, bez wykończenia. Jeśli garaż, miejsce parkingowe albo komórkę "
+        "podajesz osobno, nie wliczaj ich tutaj."
     ),
     "wealth_developer_day": (
         "Kiedy ustalono tę cenę, np. dzień umowy z deweloperem. Od tego dnia aplikacja przesuwa ją razem z cenami. "
