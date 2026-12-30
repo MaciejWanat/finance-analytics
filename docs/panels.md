@@ -82,7 +82,7 @@ Profiled times are about 1.5–2× the real ones.
   vector maths over the saved moments). Switched off it costs nothing but the two checks of the full run.
 - **Computed once per data version:** the valuation of the whole history (`_history`); the CPI factor
   (`portfolio_view.price_level`); the closes of the S&P 500 for "Czy pobiłeś giełdę?"
-  (`ui.data._index_closes`, D-166: in dollars, the rate comes from the valuation); per filter, the filtered part of the history with its flows
+  (`ui.data._index_closes`, D-169: in dollars, no rate is applied); per filter, the filtered part of the history with its flows
   (`ui.data._sliced_history`, 2 entries, D-135); the US session of every day (`today._sessions`); per filter, the currency gains and daily sources of every day but
   the last (`portfolio_view.gains_history`), and per filter and "Po inflacji" the cost, the cost in the instrument's
   currency and the 90-day trends of the holdings (`portfolio_view.positions_history`), D-111. "Alokacja dziś"
@@ -100,22 +100,22 @@ Profiled times are about 1.5–2× the real ones.
   - `headline()` (`portfolio_view.compute_headline`): live valuation (`apply_live`, cached per live key, 2 entries);
     `total`, flows, TWR, underwater and "Dzisiaj" over the whole history, the last day of the currency gains and of the
     breakdown by source (`Gains.with_last_day`, D-088); the S&P 500 up to now
-    (`ui.data.load_index_to_now`, D-167: its closes, then a few single quotes from `intraday_quotes`) and the two shadow
-    portfolios of the period in it (`benchmark.against_index`, D-166: `compare` twice, vector maths): in PLN for the answer,
-    and with the portfolio's currency mix (`fx_daily` from the same `daily_sources`, D-090) for its part "wybór". Every tile but "Wartość portfela", and the "Wynik" chart, use the
+    (`ui.data.load_index_to_now`, D-167: its closes, then a few single quotes from `intraday_quotes`) and the shadow
+    portfolio of the period in it (`benchmark.against_index`, D-169: `compare` once, vector maths) with the portfolio's
+    currency mix (`fx_daily` from the same `daily_sources`, D-090). Every tile but "Wartość portfela", and the "Wynik" chart, use the
     investments (D-102, D-103): `slicing.without_accounts` drops the bank accounts (a filter of a few thousand rows)
     and TWR, XIRR, the currency gains, the sources and "Dzisiaj" run on them instead of on the whole; the whole valuation's
     total stays for "Wartość portfela" and the "Wartość" chart; the result is measured from
     `returns.opening_capital` (D-126) and ends at `ui.data.period_end` (1D: with the tile's day, D-124); the 5-minute and hourly rows are split by account
     (one `isin` each); in 1D instead its 5-minute version (`benchmark.day_against_index`, from the
-    saved quotes of the S&P 500 and the dollar, in the same read of `intraday_quotes` as the portfolio's, D-091) and the currency
+    saved quotes of the S&P 500, in the same read of `intraday_quotes` as the portfolio's, D-091) and the currency
     tile from the 5-minute rows (one group-by); "Rocznie od początku" (D-095): one XIRR from the first day to
     today (two with the CPI factor), its earlier points cached per data version (`xirr_history`: every day of
     a period up to a year, else every week, without the first month, D-139; solved together, up to ~8 ms on the demo,
     D-135); eight sparklines (`ui.data.daily_trend`: every weekday up to a year, else every week, D-139; plain
     dicts, drawn on every run); one main chart, written to JSON once per view (`live_chart.ReadyFigure`)
     (D-092): "Wynik" (`charts.result_chart`) or "Wartość" (`charts.area_total`, in 1D `charts.intraday_chart`), with
-    the S&P 500 line when its switch is on (the portfolio less the tile's gap, D-166), and each line's return since the period start in the hover (the
+    the S&P 500 line when its switch is on (the portfolio less the tile's gap, D-169), and each line's return since the period start in the hover (the
     TWR index already computed for the tile, the shadow's `growth`). With the
     page's filter on, the part's valuation is cached per live key and filter (`_sliced`, 2 entries): the live quotes put
     on the kept part of the history (`slicing.slice_live`, ~5 ms, D-135). Only on a day with a trade, whose flows follow

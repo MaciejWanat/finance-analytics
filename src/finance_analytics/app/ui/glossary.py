@@ -94,30 +94,25 @@ G: dict[str, str] = {
         "TWR. Inwestycje to rachunki XTB i obligacje, bez kont bankowych."
     ),
     "beat_market": (
-        "Sprawdza, czy masz dziś więcej pieniędzy, niż gdybyś każdą wpłatę na inwestycje przeznaczał na indeks S&P 500 "
-        "(500 największych spółek z USA, z reinwestowanymi dywidendami). Na początku okresu masz w indeksie tyle, ile "
-        "był wart Twój portfel (od początku historii: tyle, ile wtedy wpłaciłeś); każda wpłata tego samego dnia kupuje "
-        "indeks, a wypłata go sprzedaje. Wszystko jest w złotych, razem z kursem dolara, tak jak kafelek „Wynik w "
-        "okresie”. **Wybór inwestycji** to różnica bez wpływu kursów: czy Twoje spółki, obligacje, gotówka i momenty "
-        "zakupów dały więcej niż indeks. **Waluty** to skutek tego, że nie wszystko trzymasz w dolarach: na minusie, "
-        "gdy dolar zyskał więcej niż Twoje waluty. Przy samych aktywach w USD jest to prawie zero, a cały wynik na "
-        "kursach pokazuje kafelek „Wynik na walutach”. Konta bankowe się nie liczą."
+        "Sprawdza, czy Twoje inwestycje dały więcej, niż gdybyś te same pieniądze w te same dni wkładał w indeks S&P "
+        "500 (500 największych spółek z USA, z dywidendami). Konta bankowe się nie liczą.\n\n"
+        "Nie ocenia walut: indeks jest kupiony dokładnie w tych walutach, w których masz inwestycje, więc kursy "
+        "działają tak samo po obu stronach. Walutą funduszu jest ta, w której jest notowany. Ile dały same kursy, "
+        "pokazuje kafelek „Wynik na walutach”, a wynik indeksu razem z kursem dolara strona „Co by było, gdyby…”."
     ),
     "beat_market_no_investments": (
         "Do porównania z S&P 500 liczą się tylko inwestycje (rachunki XTB i obligacje), a w wybranej części portfela "
         "są same konta bankowe."
     ),
     "beat_market_day": (
-        "W 1D indeks to S&P 500 bez dywidend, bo tylko dla niego są notowania co 5 minut (dywidendy z jednego dnia "
-        "są pomijalne), a kursy walut są rynkowe."
+        "W 1D indeks jest bez dywidend, bo tylko taki ma notowania co 5 minut (z jednego dnia są pomijalne)."
     ),
     "beat_market_hours": (
-        "W 1T i 1M indeks to S&P 500 bez dywidend, bo tylko dla niego są notowania co godzinę (dywidendy z miesiąca "
-        "to około 0,1%), a kursy walut są rynkowe."
+        "W 1T i 1M indeks jest bez dywidend (z miesiąca to około 0,1%), bo tylko taki ma notowania co godzinę."
     ),
     "beat_market_quoted": (
-        "Indeks z dywidendami ma tylko notowania zamknięcia, więc od ostatniego z nich porównanie idzie dalej za "
-        "bieżącymi notowaniami S&P 500 bez dywidend (dywidendy z kilku dni są pomijalne)."
+        "Od ostatniego zamknięcia indeks idzie za bieżącymi notowaniami S&P 500 bez dywidend (z kilku dni są "
+        "pomijalne)."
     ),
     "beat_market_missing": (
         "Brak notowań indeksu S&P 500 za ten okres. Pobierz dane rynkowe na stronie Dane rynkowe: indeks "
@@ -511,9 +506,9 @@ G: dict[str, str] = {
     ),
     "sp500_reference": (
         "Dodaje do wykresu linię S&P 500 z kafelka „Czy pobiłeś giełdę?”: te same wpłaty i wypłaty w te same "
-        "dni, ale w indeksie S&P 500 (z dywidendami), w złotych razem z kursem dolara; na kontach bankowych "
-        "ma ona takie same salda jak Ty. Na wykresie wyniku obie linie startują od zera, na wykresie wartości od "
-        "wartości portfela na początku okresu."
+        "dni, ale w indeksie S&P 500 (z dywidendami), kupionym w tych samych walutach co Twoje inwestycje; na "
+        "kontach bankowych ma ona takie same salda jak Ty. Na wykresie wyniku obie linie startują od zera, na wykresie "
+        "wartości od wartości portfela na początku okresu."
     ),
     "compare_series": (
         "Do 8 linii naraz: cały portfel, klasy aktywów, pojedyncze instrumenty (łącznie ze wszystkich rachunków) i "

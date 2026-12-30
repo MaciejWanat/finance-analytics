@@ -569,9 +569,9 @@ def _index_closes(db_path: str, version: tuple) -> tuple[pd.Series, pd.DatetimeI
 
 
 def load_index_to_now(settings: Settings, calendar: pd.DatetimeIndex, now: datetime, *, live: bool) -> IndexToNow:
-    """The S&P 500 (total return) in dollars on every day of `calendar`, for "Czy pobiłeś giełdę?", which takes the
-    dollar from the valuation (D-166): the closes, cached per data version, then the quotes up to `now` (D-167), a few
-    index lookups on every run. `live`: the valuation has live prices too; without them only the closes count."""
+    """The S&P 500 (total return) in dollars on every day of `calendar`, for "Czy pobiłeś giełdę?", which holds it
+    in the portfolio's currencies (D-169): the closes, cached per data version, then the quotes up to `now` (D-167), a
+    few index lookups on every run. `live`: the valuation has live prices too; without them only the closes count."""
     close, unconfirmed = _index_closes(str(settings.db_path), data_version(settings.db_path))
     with quote_lookup(settings.db_path) as lookup:
         return index_to_now(close, unconfirmed, lookup if live else None, calendar, now)

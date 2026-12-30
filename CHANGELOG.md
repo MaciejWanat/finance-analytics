@@ -6,6 +6,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- "Czy pobiłeś giełdę?" is one number again, without currencies: how much more or less your investments gave than the
+  S&P 500 bought with the same deposits in exactly the currencies you invest in. The badges "wybór" and "waluty" are
+  gone; what the rates gave or took is on "Wynik na walutach". The tooltip is shorter, and the S&P 500 line on the chart
+  follows and is called "S&P 500 w Twoich walutach". What the index would have given with the dollar stays on "Co by
+  było, gdyby…" (D-169).
+- USD/PLN is again followed only when something you hold needs it (D-168).
+
 ## [0.19.0] - 2026-12-29
 
 ### Added

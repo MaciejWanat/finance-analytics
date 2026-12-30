@@ -147,15 +147,15 @@ def test_sp500_is_followed_for_1d_but_values_nothing(imported):
     assert "^GSPC" not in prices
 
 
-def test_the_dollar_is_followed_with_the_index_when_nothing_is_held_in_it(imported):
-    """D-166: the S&P 500 is compared in złoty, so its dollar is needed even by a portfolio in złoty alone."""
+def test_the_dollar_is_not_followed_for_the_index_alone(imported):
+    """D-168: the S&P 500 is compared without the dollar of its own, so a portfolio in złoty alone asks for no rate."""
     with closing(sqlite3.connect(imported.db_path)) as conn:
         conn.execute("DELETE FROM ticker_info")
         conn.execute("UPDATE accounts SET currency = 'PLN'")
         conn.execute("UPDATE instruments SET twin = NULL")
         conn.commit()
         held = live.held_tickers(conn)
-    assert held and live.live_symbols(imported) == [*held, "USDPLN=X", "^GSPC"]
+    assert held and live.live_symbols(imported) == [*held, "^GSPC"]
     with closing(sqlite3.connect(imported.db_path)) as conn:  # nothing to value: nothing to compare either
         conn.execute("UPDATE instruments SET yahoo_ticker = NULL")
         conn.commit()

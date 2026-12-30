@@ -1,19 +1,17 @@
-"""The portfolio against the S&P 500 (D-080, D-166): "Czy pobiłeś giełdę?".
+"""The portfolio against the S&P 500 (D-080, D-090, D-169): "Czy pobiłeś giełdę?".
 
 The comparison is a shadow portfolio: on the first day of the period it holds the S&P 500 worth exactly what the
 portfolio was worth, and every later deposit buys the index (a withdrawal sells it) on the day it happened. The index
 is the total-return one (dividends reinvested).
 
-On Portfel (`against_index`, within one day `day_against_index`) the shadow is worth what the index was worth in PLN,
-the dollar included: the gap is how much more or less money the investor would have. A second shadow, which takes on
-the portfolio's own currency mix (D-090), splits that gap in two: against it currency moves count the same on both
-sides, so what is left is the choice of investments; the rest of the gap comes from not holding everything in dollars.
+On Portfel (`against_index`, within one day `day_against_index`) the shadow takes on the portfolio's own currency mix
+(D-090): currency moves count the same on both sides, so the gap is about the investments alone.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -26,7 +24,6 @@ BENCHMARK_CURRENCY = "USD"
 # Within one day (1D) the price index: Yahoo has no 5-minute bars of the total-return one, and a day's dividends
 # are too small to matter (D-091).
 INTRADAY_TICKER = "^GSPC"
-DOLLAR_TICKER = "USDPLN=X"  # the dollar at market rates, within a day and every hour
 AT_CLOSE = timedelta(minutes=10)  # a quote this close to the end of a session, or later, is its close
 Lookup = Callable[[str, datetime], tuple[datetime, float] | None]  # `market.intraday.quote_lookup`
 
@@ -185,8 +182,7 @@ class DayComparison:
         return curve - self.shadow.reindex(curve.index)
 
 
-def compare_day(curve: pd.Series, index_quotes: pd.Series, fx_part: pd.Series, *, dollar: pd.Series | None = None,
-                first: float | None = None) -> DayComparison | None:
+def compare_day(curve: pd.Series, index_quotes: pd.Series, fx_part: pd.Series) -> DayComparison | None:
     """The shadow within one day, with the portfolio's currency mix as in `compare(..., fx_daily=)`.
 
     It starts with the portfolio's value at the window start, the first point of `curve` (`Intraday.total`), not
@@ -199,38 +195,30 @@ def compare_day(curve: pd.Series, index_quotes: pd.Series, fx_part: pd.Series, *
     window, so a day before the US open starts from the previous close). `fx_part`: the portfolio's currency gain
     since the window start (`Intraday.fx_part`), at the moments of `curve`. None without a quote at or before the
     window start, or without a positive first value.
-
-    `dollar` (PLN per dollar at the moments of `curve`): the shadow then carries the dollar instead of the portfolio's
-    currencies. `first`: what it holds at the window start, when it is not the portfolio's value.
     """
     quotes = index_quotes.dropna()
     quotes = quotes[quotes > 0]
     if curve.empty or quotes.empty or fx_part.empty or float(curve.iloc[0]) <= 0:
         return None
-    first = float(curve.iloc[0]) if first is None else first
+    first = float(curve.iloc[0])
     moments = curve.index
     level = quotes.reindex(quotes.index.union(moments.tz_convert("UTC"))).sort_index().ffill()
     level = pd.Series(level.reindex(moments.tz_convert("UTC")).to_numpy(), index=moments)
     if pd.isna(level.iloc[0]):
         return None
     level = level.ffill()
-    if dollar is not None:
-        currency = dollar.reindex(moments) / float(dollar.iloc[0])
-    else:
-        currency = 1 + fx_part.reindex(moments).fillna(0.0).astype(float) / first
-    growth = (level / level.iloc[0]) * currency
+    growth = (level / level.iloc[0]) * (1 + fx_part.reindex(moments).fillna(0.0).astype(float) / first)
     return DayComparison(shadow=first * growth, growth=growth, index_return=float(level.iloc[-1] / level.iloc[0] - 1))
 
 
-# ------------------------------------------------------------------------------------ the tile's answer (D-166)
+# ------------------------------------------------------------------------------------ the tile's answer (D-169)
 
 
 @dataclass(frozen=True)
 class Verdict:
-    """How the investments did against the same money in the S&P 500, in PLN with the dollar included."""
+    """How the investments did against the same money in the S&P 500, held in the portfolio's own currencies."""
 
     gap: pd.Series  # the portfolio's value minus the shadow's in PLN, by day or moment
-    choice: float  # the part of the last gap that comes from the choice of investments: currencies count the same
     growth: pd.Series  # the return of the shadow since the start, plus 1; deposits do not move it
     own_return: float  # the portfolio's return without currency moves
     index_return: float  # the index's own return, in dollars
@@ -240,11 +228,6 @@ class Verdict:
         return float(self.gap.iloc[-1])
 
     @property
-    def currency(self) -> float:
-        """The rest of the gap: what the portfolio's currencies gave more or less than the dollar."""
-        return self.last - self.choice
-
-    @property
     def beaten(self) -> bool:
         return self.last > 0.005  # more than rounding noise: half a grosz
 
@@ -252,69 +235,42 @@ class Verdict:
         """In today's złoty ("Po inflacji"): the comparison itself is nominal, as the index is (D-080, D-127). `factor`:
         by the days or moments of `gap`."""
         factor = factor.reindex(self.gap.index).fillna(1.0)
-        return Verdict(gap=self.gap * factor, choice=self.choice * float(factor.iloc[-1]),
-                       growth=self.growth * factor / float(factor.iloc[0]), own_return=self.own_return,
-                       index_return=self.index_return)
+        return replace(self, gap=self.gap * factor, growth=self.growth * factor / float(factor.iloc[0]))
 
 
-def rate_path(quotes: pd.Series, moments: pd.DatetimeIndex, at_end: float) -> pd.Series | None:
-    """PLN per unit of a currency at `moments` (aware), the way the holdings in it are valued (`portfolio.intraday`):
-    the market rate's moves, ending at `at_end`, the rate of the last day's valuation. `quotes`: UTC moments x rate.
-    None without quotes or without that rate."""
-    quotes = quotes.dropna()
-    quotes = quotes[quotes > 0]
-    if quotes.empty or not len(moments) or not at_end > 0:
-        return None
-    times = moments.tz_convert("UTC")
-    path = quotes.reindex(quotes.index.union(times)).ffill().reindex(times).bfill().to_numpy(dtype=float)
-    return pd.Series(path / path[-1] * at_end, index=moments)
+def against_index(total: pd.Series, flows: pd.Series, index_usd: pd.Series, start: pd.Timestamp, *,
+                  fx_daily: pd.Series, opening: float, close: float | None = None) -> Verdict | None:
+    """The portfolio in PLN against the index in the portfolio's currency mix from `start` on, by day or by moment.
 
+    `total`, `flows`, `fx_daily`: as in `compare`. `index_usd`: the index in dollars, on the index of `total`.
+    `opening`: the money both start with. None as in `compare`.
 
-def against_index(total: pd.Series, flows: pd.Series, index_usd: pd.Series, dollar: pd.Series, start: pd.Timestamp, *,
-                  fx_daily: pd.Series, opening: float, close: float | None = None,
-                  dollar_close: float | None = None) -> Verdict | None:
-    """The portfolio against the index in PLN from `start` on, by day or by moment (D-166).
-
-    `total`, `flows`, `fx_daily`: as in `compare`. `index_usd`: the index in dollars; `dollar`: PLN per dollar, both on
-    the index of `total`. `opening`: the money both start with. None as in `compare`.
-
-    Over moments the first one is not the close the period is measured from: the market rate has moved since the NBP
-    rate of that close. `close` and `dollar_close` are the portfolio's value and the dollar at that close. The shadow
-    is bought then, so it carries the dollar's move since, as the portfolio's value carries that of its own currencies;
-    the gap is drawn from the close (`pinned`, like the portfolio's own curve, D-097) and ends where it ends.
+    Over moments the first one is not the close the period is measured from: the market rates have moved since the NBP
+    rates of that close. `close` is the portfolio's value at that close. That move is currency luck, so the shadow has
+    it too: the gap starts at zero, and `growth` includes it, starting from the close (`pinned`, like the portfolio's
+    own curve, D-097).
     """
-    first = float(total.asof(start)) if close is None else close
-    bought_at = float(dollar.asof(start)) if dollar_close is None else dollar_close
-    at_start = float(dollar.asof(start))
-    if not (bought_at > 0 and at_start > 0):  # no rate of the dollar then (NaN included)
+    at_start = float(total.asof(start))
+    close = at_start if close is None else close
+    vs = compare(total, flows, index_usd, start, fx_daily=fx_daily, opening=at_start - (close - opening))
+    if vs is None:
         return None
-    mix = compare(total, flows, index_usd, start, fx_daily=fx_daily,
-                  opening=float(total.asof(start)) - (first - opening))
-    since_close = at_start / bought_at
-    plain = compare(total, flows, index_usd * dollar, start, opening=opening * since_close)
-    if mix is None or plain is None:
-        return None
-    return Verdict(gap=pinned(plain.gap, first - opening), choice=float(mix.gap.iloc[-1]),
-                   growth=pinned(plain.growth * since_close, 1.0), own_return=mix.own_return,
-                   index_return=mix.index_return)
+    since_close = at_start / close if close > 0 else 1.0
+    return Verdict(gap=vs.gap, growth=pinned(vs.growth * since_close, 1.0), own_return=vs.own_return,
+                   index_return=vs.index_return)
 
 
-def day_against_index(curve: pd.Series, index_quotes: pd.Series, dollar: pd.Series | None, fx_part: pd.Series, *,
-                      opening: float, paid: float, dollar_close: float) -> Verdict | None:
-    """`against_index` within one day, every 5 minutes (D-091, D-166).
+def day_against_index(curve: pd.Series, index_quotes: pd.Series, fx_part: pd.Series, *, opening: float,
+                      paid: float) -> Verdict | None:
+    """`against_index` within one day, every 5 minutes (D-091).
 
-    `curve`, `index_quotes`, `fx_part`: as in `compare_day`; `dollar`: `rate_path` at the moments of `curve`. `opening`:
-    the portfolio's value at the close the day is measured from, and `dollar_close` the dollar then; `paid`: the day's
-    deposits, held all day in the curve and so in the shadow. As in the portfolio's own curve, the move from that close
-    to the first moment is in it. None without quotes of the index or the dollar at the window start."""
-    if dollar is None or curve.empty or not dollar_close > 0:
-        return None
-    mix = compare_day(curve, index_quotes, fx_part)
-    first = opening * float(dollar.iloc[0]) / dollar_close + paid
-    plain = compare_day(curve, index_quotes, fx_part, dollar=dollar, first=first)
-    if mix is None or plain is None:
+    `curve`, `index_quotes`, `fx_part`: as in `compare_day`. `opening`: the portfolio's value at the close the day is
+    measured from; `paid`: the day's deposits, held all day in the curve and so in the shadow. As in the portfolio's own
+    curve, the move from that close to the first moment is in the shadow's growth. None without quotes of the index at
+    the window start."""
+    vs = compare_day(curve, index_quotes, fx_part)
+    if vs is None:
         return None
     own = (float(curve.iloc[-1]) / float(curve.iloc[0])) / (1 + float(fx_part.iloc[-1]) / float(curve.iloc[0])) - 1
-    growth = (plain.shadow - paid) / opening if opening > 0 else plain.growth
-    return Verdict(gap=plain.gap(curve), choice=float(mix.gap(curve).iloc[-1]), growth=growth, own_return=own,
-                   index_return=mix.index_return)
+    growth = (vs.shadow - paid) / opening if opening > 0 else vs.growth
+    return Verdict(gap=vs.gap(curve), growth=growth, own_return=own, index_return=vs.index_return)

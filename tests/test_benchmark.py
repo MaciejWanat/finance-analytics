@@ -1,5 +1,5 @@
-"""The portfolio against the S&P 500 (D-080, D-090, D-166): the shadow portfolio, the index in PLN and in its own
-currency, and the split of the gap."""
+"""The portfolio against the S&P 500 (D-080, D-090, D-169): the shadow portfolio, the index in PLN and in its own
+currency, and the answer of the tile."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from finance_analytics.portfolio.benchmark import (
     index_in_own_currency,
     index_in_pln,
     index_to_now,
-    rate_path,
 )
 
 DAYS = pd.date_range("2026-01-01", periods=5, freq="D")
@@ -172,87 +171,71 @@ def test_the_first_deposit_starts_both_when_given():
     assert vs.own_return == pytest.approx(0.089) and vs.index_return == pytest.approx(0.10)
 
 
-# ------------------------------------------------------------------------- the gap in złoty and its two parts (D-166)
+# ---------------------------------------------------------- the tile's answer: the index in the same currencies (D-169)
 
 
-def against(total, index, dollar, fx=None, flows=NO_FLOWS):
+def against(total, index, fx=None, flows=NO_FLOWS):
     def daily(values):
         return pd.Series(values, index=DAYS, dtype=float)
-    return against_index(daily(total), flows, daily(index), daily(dollar), DAYS[0],
-                         fx_daily=daily(fx or [0.0] * 5), opening=float(total[0]))
+    return against_index(daily(total), flows, daily(index), DAYS[0], fx_daily=daily(fx or [0.0] * 5),
+                         opening=float(total[0]))
 
 
-def test_a_stronger_dollar_is_money_the_portfolio_did_not_make():
-    """Nothing moved but the dollar, and nothing was held in it: the index would have earned that 10 %."""
-    vs = against([1000] * 5, [100] * 5, [4.0, 4.1, 4.2, 4.3, 4.4])
-    assert vs.last == pytest.approx(-100) and not vs.beaten
-    assert vs.choice == pytest.approx(0) and vs.currency == pytest.approx(-100)
-    assert vs.growth.iloc[-1] == pytest.approx(1.10)
+def test_a_currency_gain_does_not_beat_the_market():
+    """Euro stocks and the index both stand still, the euro rises 10 %: the index held in euro gains the same."""
+    vs = against([1000, 1025, 1050, 1075, 1100], [100] * 5, fx=[0, 25, 25, 25, 25])
+    assert vs.last == pytest.approx(0) and not vs.beaten
+    assert vs.growth.iloc[-1] == pytest.approx(1.1)
 
 
-def test_the_parts_can_have_opposite_signs_and_add_up():
-    """Polish bonds +10 %, the S&P 500 +20 % in dollars, the dollar −10 %: 1100 zł against 1000 × 1.2 × 0.9."""
-    vs = against([1000, 1000, 1000, 1000, 1100], [100, 100, 100, 100, 120], [4.0, 4.0, 4.0, 4.0, 3.6])
-    assert vs.last == pytest.approx(20) and vs.beaten
-    assert vs.choice == pytest.approx(1100 - 1200) and vs.currency == pytest.approx(120)
-    assert vs.own_return == pytest.approx(0.10) and vs.index_return == pytest.approx(0.20)
+def test_a_result_ahead_of_the_index_only_by_the_rate_has_not_beaten_it():
+    """Euro stocks +10 % and then the euro +20 %, the S&P 500 +15 % in dollars: 1320 zł against 1380 zł in euro."""
+    vs = against([1000, 1100, 1100, 1100, 1320], [100, 115, 115, 115, 115], fx=[0, 0, 0, 0, 220])
+    assert vs.last == pytest.approx(1320 - 1000 * 1.15 * 1.2) and not vs.beaten
+    assert vs.own_return == pytest.approx(0.10) and vs.index_return == pytest.approx(0.15)
 
 
-def test_a_portfolio_in_dollars_has_no_currency_part():
-    """1000 zł, then 500 zł more; stocks +5 % and the index +10 %, then the dollar +10 % on both."""
-    vs = against([1000, 1500, 1575, 1732.5, 1732.5], [100, 100, 110, 110, 110], [4.0, 4.0, 4.0, 4.4, 4.4],
-                 fx=[0, 0, 0, 157.5, 0], flows=pd.Series([500.0], index=[DAYS[1]]))
-    assert vs.last == pytest.approx(1732.5 - 1500 * 1.1 * 1.1)
-    assert vs.currency == pytest.approx(0) and vs.choice == pytest.approx(-82.5)
+def test_the_index_itself_leaves_no_gap_in_any_currency():
+    """1000 zł, then 500 zł more, all in the S&P 500: +10 %, then the dollar +10 %."""
+    vs = against([1000, 1500, 1650, 1815, 1815], [100, 100, 110, 110, 110], fx=[0, 0, 0, 165, 0],
+                 flows=pd.Series([500.0], index=[DAYS[1]]))
+    assert vs.gap.tolist() == pytest.approx([0] * 5, abs=1e-9)
 
 
-def test_no_dollar_rate_is_no_comparison():
-    assert against([1000] * 5, [100] * 5, [float("nan")] * 5) is None
-
-
-def test_restated_in_todays_zloty_the_parts_still_add_up():
-    vs = against([1000, 1000, 1000, 1000, 1100], [100, 100, 100, 100, 120], [4.0, 4.0, 4.0, 4.0, 3.6])
+def test_restated_in_todays_zloty_the_last_amount_stays():
+    vs = against([1000, 1100, 1100, 1100, 1320], [100, 115, 115, 115, 115], fx=[0, 0, 0, 0, 220])
     real = vs.restated(pd.Series([1.25, 1.2, 1.1, 1.05, 1.0], index=DAYS))
-    assert (real.last, real.choice, real.currency) == pytest.approx((20, -100, 120))  # the last day's złoty is today's
-    assert real.growth.iloc[0] == pytest.approx(1) and real.growth.iloc[-1] == pytest.approx(1.08 / 1.25)
+    assert real.last == pytest.approx(vs.last)  # the last day's złoty is today's
+    assert real.growth.iloc[0] == pytest.approx(1) and real.growth.iloc[-1] == pytest.approx(1.38 / 1.25)
     assert real.gap.iloc[1] == pytest.approx(vs.gap.iloc[1] * 1.2)
+    assert (real.own_return, real.index_return) == (vs.own_return, vs.index_return)
 
 
 MOMENTS = pd.date_range("2026-12-11 00:00", periods=3, freq="h", tz="Europe/Warsaw")
 
 
-def test_over_hours_the_index_is_bought_at_the_close_before():
-    """D-097, D-166: 1000 zł at the close (NBP 4,00). By the first moment the dollar is 2 % up and the portfolio's own
-    currencies 1 %; then the index gains 10 %. The gap starts at zero, with both lines, and ends at the true amount."""
+def test_over_hours_the_move_of_the_rates_since_the_close_is_on_both_sides():
+    """D-097: 1000 zł at the close, at NBP rates. By the first moment the portfolio's currencies are 1 % up at market
+    rates; then the index gains 10 %. The gap starts at zero, and the index line at the close, like the portfolio's."""
     total = pd.Series([1010.0, 1010.0, 1010.0], index=MOMENTS)
     vs = against_index(total, pd.Series(0.0, index=MOMENTS), pd.Series([100.0, 100.0, 110.0], index=MOMENTS),
-                       pd.Series(4.08, index=MOMENTS), MOMENTS[0], fx_daily=pd.Series(0.0, index=MOMENTS),
-                       opening=1000.0, close=1000.0, dollar_close=4.0)
-    assert vs.gap.iloc[0] == pytest.approx(0) and vs.last == pytest.approx(1010 - 1000 * 1.02 * 1.1)
-    assert vs.choice == pytest.approx(1010 - 1010 * 1.1) and vs.currency == pytest.approx(-11)
-    assert vs.growth.iloc[0] == pytest.approx(1) and vs.growth.iloc[-1] == pytest.approx(1.122)
+                       MOMENTS[0], fx_daily=pd.Series(0.0, index=MOMENTS), opening=1000.0, close=1000.0)
+    assert vs.gap.iloc[0] == pytest.approx(0) and vs.last == pytest.approx(1010 - 1010 * 1.1)
+    # The line of the index is the result less the gap: 10 + 101 zł on 1000 zł.
+    assert vs.growth.iloc[0] == pytest.approx(1) and vs.growth.iloc[-1] == pytest.approx(1.111)
 
 
-def test_within_a_day_the_index_is_bought_at_the_close_before():
-    """1000 zł at yesterday's close and 100 zł paid in today, which both hold all day; the dollar opens 2 % up, the
-    index gains 1 % at the end."""
+def test_within_a_day_the_move_of_the_rates_since_the_close_is_on_both_sides():
+    """1000 zł at yesterday's close and 100 zł paid in today, which both hold all day; the portfolio's currencies open
+    1 % up, the index gains 1 % at the end."""
     quotes = pd.Series([100.0, 101.0], index=pd.DatetimeIndex(["2026-12-10 21:00", "2026-12-11 00:30"], tz="UTC"))
     curve = pd.Series([1110.0, 1110.0, 1120.0], index=MOMENTS)
-    dollar, still = pd.Series(4.08, index=MOMENTS), pd.Series(0.0, index=MOMENTS)
-    vs = day_against_index(curve, quotes, dollar, still, opening=1000.0, paid=100.0, dollar_close=4.0)
-    assert vs.gap.tolist() == pytest.approx([-10, -10, 1120 - 1120 * 1.01])
-    assert vs.choice == pytest.approx(1120 - 1110 * 1.01) and vs.currency == pytest.approx(-10.1)
-    assert vs.growth.iloc[-1] == pytest.approx((1120 * 1.01 - 100) / 1000)
+    vs = day_against_index(curve, quotes, pd.Series(0.0, index=MOMENTS), opening=1000.0, paid=100.0)
+    assert vs.gap.tolist() == pytest.approx([0, 0, 1120 - 1110 * 1.01])
+    assert vs.growth.iloc[-1] == pytest.approx((1110 * 1.01 - 100) / 1000)
     assert vs.own_return == pytest.approx(1120 / 1110 - 1)
-    assert day_against_index(curve, quotes, None, still, opening=1000.0, paid=0.0, dollar_close=4.0) is None
-
-
-def test_the_dollar_moves_with_the_market_and_ends_at_the_rate_of_the_valuation():
-    quotes = pd.Series([4.0, 4.2], index=pd.DatetimeIndex(["2026-12-10 23:30", "2026-12-11 00:30"], tz="UTC"))
-    # 00:00, 01:00 and 02:00 in Warsaw are 23:00, 00:00 and 01:00 in UTC: before the first quote the next one known.
-    assert rate_path(quotes, MOMENTS, 4.1).tolist() == pytest.approx([4.0 / 4.2 * 4.1, 4.0 / 4.2 * 4.1, 4.1])
-    assert rate_path(pd.Series(dtype=float), MOMENTS, 4.1) is None
-    assert rate_path(quotes, MOMENTS, float("nan")) is None
+    assert day_against_index(curve, pd.Series(dtype=float), pd.Series(0.0, index=MOMENTS), opening=1000.0,
+                             paid=0.0) is None
 
 
 # ---------------------------------------------------------------------------- the index up to now, from quotes (D-167)

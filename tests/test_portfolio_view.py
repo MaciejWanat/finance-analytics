@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 import json
+import re
 import shutil
 import sqlite3
 from contextlib import closing
@@ -627,12 +628,9 @@ def test_the_index_starts_with_the_first_deposit(live, real):
 
 
 def amounts(tile) -> dict[str, float]:
-    """The amounts in the tooltip of "Czy pobiłeś giełdę?" (D-166)."""
-    import re
-
+    """The amounts in the tooltip of "Czy pobiłeś giełdę?" (D-169)."""
     found = {}
-    for name, label in (("own", "Ty"), ("index", "S&P 500"), ("gap", "Różnica"), ("choice", "wybór inwestycji"),
-                        ("currency", "waluty")):
+    for name, label in (("own", "Ty"), ("index", "S&P 500 w Twoich walutach"), ("gap", "Różnica")):
         text = re.search(rf"{label}: ([+−-]?[\d\s]+)\szł", tile.help).group(1)
         found[name] = float(re.sub(r"\s", "", text).replace("−", "-"))
     return found
@@ -641,8 +639,8 @@ def amounts(tile) -> dict[str, float]:
 @pytest.mark.parametrize("period", PERIODS)
 @pytest.mark.parametrize("part, real, us", [(WHOLE, False, False), (WHOLE, True, True), (STOCKS, False, False)])
 def test_the_gap_to_the_market_adds_up_with_the_result(live, period, part, real, us):
-    """D-166: the result in the period less the S&P 500's is the gap, which is the sum of its two badges, and the two
-    lines on the chart are as far apart."""
+    """D-169: the result in the period less the S&P 500's is the gap, the tile's only amount, and the two lines on the
+    chart are as far apart."""
     from ui.data import live_key
     from ui.portfolio_view import INDEX_NAME, compute_headline
 
@@ -652,8 +650,8 @@ def test_the_gap_to_the_market_adds_up_with_the_result(live, period, part, real,
                             datetime.now(UTC))
     tile, result = tile_of(view, "Czy pobiłeś giełdę?"), tile_of(view, "Wynik w okresie")
     shown = amounts(tile)
-    assert shown["own"] - shown["index"] == shown["gap"] == shown["choice"] + shown["currency"]
-    assert [number for _, number in tile.badges] == [shown["choice"], shown["currency"]]
+    assert shown["own"] - shown["index"] == shown["gap"]
+    assert not tile.badges and tile.delta.startswith("+") == (shown["gap"] > 0)
     assert tile.value == ("Tak" if shown["gap"] > 0 else "Nie")
     from ui.fmt import fmt_money
     assert result.value == fmt_money(shown["own"], decimals=0, signed=True)
@@ -751,36 +749,55 @@ def test_offline_the_index_does_not_follow_quotes_the_holdings_do_not(before_the
         assert all("Stan na" in tile.help and "bez dywidend (" not in tile.help for tile in shown)
 
 
-def test_the_market_result_is_the_deposits_in_the_index_at_the_rates_of_the_holdings(live):
-    """D-166, by hand: every deposit buys the index in dollars at the NBP rate of its day, and today all of it is worth
-    the last close at the live rate, the one the dollar holdings are valued at."""
+def test_the_market_result_is_the_deposits_in_the_index_and_the_same_currencies(live):
+    """D-169, by hand: day by day the money in the index grows like the index in dollars and by the return the
+    portfolio's currencies gave that day; every deposit joins it on its day."""
     from ui.data import cached_valuation, live_key
-    from ui.portfolio_view import compute_headline
+    from ui.portfolio_view import compute_headline, gains
 
-    quotes = moved(base_quotes(live), 67)
-    store_quotes(live, quotes, datetime.now(UTC))
+    store_quotes(live, moved(base_quotes(live), 67), datetime.now(UTC))
     key, live_at = live_key(live)
     v = cached_valuation(key, WHOLE)
     invest, flows, _ = investments(live, v)
     with closing(sqlite3.connect(live.db_path)) as conn:
         closes = pd.read_sql("SELECT date, close FROM prices WHERE ticker = ? ORDER BY date", conn,
                              params=(BENCHMARK_TICKER,), parse_dates=["date"]).set_index("date")["close"]
-        nbp = pd.read_sql("SELECT date, mid FROM fx_rates WHERE currency = 'USD' ORDER BY date", conn,
-                          parse_dates=["date"]).set_index("date")["mid"]
-    units = sum(amount / closes.asof(day) / nbp.asof(day) for day, amount in flows.items())
-    worth = units * closes.iloc[-1] * quotes["USDPLN=X"][0]
+    level, currency = closes.reindex(invest.total.index, method="ffill"), gains(invest).sources["fx"]
+    paid = flows.groupby(level=0).sum()  # several deposits on one day, also on the first
+    worth = float(paid[invest.total.index[0]])
+    for before, day in zip(invest.total.index, invest.total.index[1:], strict=False):
+        worth *= level[day] / level[before] * (1 + currency.get(day, 0.0) / invest.total[before])
+        worth += paid.get(day, 0.0)
     shown = amounts(tile_of(compute_headline(live, page_state(live, "Maks."), key, live_at, datetime.now(UTC)),
                             "Czy pobiłeś giełdę?"))
     assert shown["index"] == pytest.approx(worth - flows.sum(), abs=1.01)
     assert shown["own"] == pytest.approx(invest.total.iloc[-1] - flows.sum(), abs=0.51)
 
 
+@pytest.mark.parametrize("period", ["1T", "1M", "1R"])
+def test_a_move_of_the_dollar_is_on_both_sides(live, period):
+    """D-169: with the dollar 2 % up on the last day the S&P 500 gains what the portfolio's currencies do, so the gap
+    only moves by the same 2 % at most."""
+    from ui.data import live_key
+    from ui.portfolio_view import compute_headline
+
+    quotes, shown, currencies = base_quotes(live), [], []
+    for factor in (1.0, 1.02):
+        store_quotes(live, quotes | {"USDPLN=X": (quotes["USDPLN=X"][0] * factor, "PLN")}, datetime.now(UTC))
+        key, live_at = live_key(live)
+        view = compute_headline(live, page_state(live, period), key, live_at, datetime.now(UTC))
+        shown.append(amounts(tile_of(view, "Czy pobiłeś giełdę?")))
+        currencies.append(float(tile_of(view, "Wynik na walutach").series.iloc[-1]))
+    before, after = shown
+    assert currencies[1] - currencies[0] > 100
+    assert after["own"] - before["own"] == pytest.approx(currencies[1] - currencies[0], abs=2.01)
+    assert abs(after["gap"] - before["gap"]) <= 0.02 * abs(before["gap"]) + 2.01
+
+
 @pytest.mark.parametrize("period", ["1T", "1M"])
 def test_beating_the_market_every_hour_is_the_same_after_inflation(live, period):
     """D-127: the index is nominal, so both sides are compared in nominal złoty and the gap is restated afterwards. The
     last day's złoty is today's, so the final gap and both returns do not depend on "Po inflacji"."""
-    import re
-
     from ui.data import live_key
     from ui.portfolio_view import compute_headline
 
@@ -791,7 +808,7 @@ def test_beating_the_market_every_hour_is_the_same_after_inflation(live, period)
         view = compute_headline(live, page_state(live, period, real=real), key, live_at, datetime.now(UTC))
         assert not view.hours_missing
         tile = tile_of(view, "Czy pobiłeś giełdę?")
-        shown[real] = (tile.value, tile.delta, re.search(r"walut zarobił .* w dolarach", tile.help).group(0))
+        shown[real] = (tile.value, tile.delta, re.search(r"bez walut: Ty .*%, S&P 500 .*%", tile.help).group(0))
     assert shown[True] == shown[False]
 
 
